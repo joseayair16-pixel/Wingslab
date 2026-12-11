@@ -18,7 +18,7 @@ test('reclama la conciliación distribuida con ventana de diez segundos', async 
   const now = new Date('2026-11-24T12:00:00.000Z');
   expect(await claimCheckoutPaymentReconciliation(db, 'intent', now)).toBe(true);
   expect(tx.checkoutPaymentIntent.updateMany).toHaveBeenCalledWith({
-    where: { id: 'intent', state: 'SUBMITTING', OR: [
+    where: { id: 'intent', state: { in: ['SUBMITTING', 'VERIFIED'] }, OR: [
       { lastReconciledAt: null }, { lastReconciledAt: { lte: new Date(now.getTime() - 10_000) } },
     ] },
     data: { lastReconciledAt: now },

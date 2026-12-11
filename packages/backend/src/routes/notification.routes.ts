@@ -1,7 +1,10 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { authenticate } from '../middleware/auth';
+import { validateDriverAccountSession } from '../services/driver-account-session.service';
 import { z } from 'zod';
 import { prisma } from '../config/database';
 import { sendPushNotification, isVapidConfigured } from '../services/notification.service';
+import { randomUUID } from 'node:crypto';
 
 const subscribeSchema = z.object({
   endpoint: z.string().url().max(2048).refine((value) => {
@@ -31,28 +34,33 @@ const fcmTokenSchema = z.object({
 
 const fcmTokenRevokeSchema = z.object({
   token: z.string().min(1).max(4096),
+  bindingId: z.string().uuid().optional(),
 });
 
 const subscriptionRevokeSchema = z.object({
   endpoint: z.string().url().max(2048),
+  bindingId: z.string().uuid().optional(),
 });
+
+async function authenticateNotification(request: FastifyRequest, reply: FastifyReply) {
+  try { await request.jwtVerify(); } catch { return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } }); }
+  const principal = request.user as { sub?: string; role?: string; scope?: string; sid?: string };
+  if (principal.scope === 'wingslab-driver-account' && principal.role === 'DRIVER' && principal.sub) {
+    try {
+      if (await validateDriverAccountSession(principal.sid, principal.sub)) return;
+      return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+    } catch { return reply.status(503).send({ success: false, error: { code: 'AUTH_VALIDATION_ERROR' } }); }
+  }
+  return authenticate(request, reply);
+}
 
 export async function registerNotificationRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post('/notifications/subscribe', async (request, reply) => {
     if (!isVapidConfigured()) {
       return reply.status(503).send({ success: false, error: { code: 'WEB_PUSH_DISABLED', message: 'Web Push no está habilitado en este servidor.' } });
     }
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Debes iniciar sesión para suscribirte a las notificaciones.',
-        },
-      });
-    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
 
     const parsed = subscribeSchema.safeParse(request.body);
 
@@ -68,6 +76,7 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
 
     const payload = request.user as { sub: string };
     const { endpoint, keys } = parsed.data;
+    const bindingId = randomUUID();
 
     try {
       await prisma.pushSubscription.upsert({
@@ -76,18 +85,21 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
           userId: payload.sub,
           p256dh: keys.p256dh,
           auth: keys.auth,
+          bindingId,
         },
         create: {
           userId: payload.sub,
           endpoint,
           p256dh: keys.p256dh,
           auth: keys.auth,
+          bindingId,
         },
       });
 
       return reply.send({
         success: true,
         message: 'Suscripción guardada correctamente.',
+        bindingId,
       });
     } catch (error) {
       return reply.status(500).send({
@@ -101,17 +113,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
   });
 
   fastify.post('/notifications/fcm-token', async (request, reply) => {
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Debes iniciar sesión para registrar tu dispositivo.',
-        },
-      });
-    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
 
     const parsed = fcmTokenSchema.safeParse(request.body);
 
@@ -127,6 +130,7 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
 
     const payload = request.user as { sub: string };
     const { token, platform, appVersion } = parsed.data;
+    const bindingId = randomUUID();
 
     try {
       await prisma.fcmToken.upsert({
@@ -134,11 +138,13 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
         update: {
           userId: payload.sub,
           platform: platform || 'android',
+          bindingId,
           ...(appVersion !== undefined ? { appVersion } : {}),
         },
         create: {
           userId: payload.sub,
           token,
+          bindingId,
           platform: platform || 'android',
           appVersion: appVersion ?? null,
         },
@@ -147,6 +153,7 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       return reply.send({
         success: true,
         message: 'Token FCM registrado correctamente.',
+        bindingId,
       });
     } catch (error) {
       return reply.status(500).send({
@@ -166,17 +173,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
    * puede ser de quien llama (evita borrar tokens ajenos).
    */
   fastify.delete('/notifications/fcm-token', async (request, reply) => {
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Debes iniciar sesión para gestionar tus dispositivos.',
-        },
-      });
-    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
 
     const parsed = fcmTokenRevokeSchema.safeParse(request.body);
 
@@ -194,7 +192,7 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
 
     try {
       const removed = await prisma.fcmToken.deleteMany({
-        where: { token: parsed.data.token, userId: payload.sub },
+        where: { token: parsed.data.token, userId: payload.sub, bindingId: parsed.data.bindingId ?? null },
       });
 
       return reply.send({ success: true, removed: removed.count });
@@ -214,17 +212,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
    * el endpoint anterior, para el canal web/PWA).
    */
   fastify.delete('/notifications/subscription', async (request, reply) => {
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Debes iniciar sesión para gestionar tus dispositivos.',
-        },
-      });
-    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
 
     const parsed = subscriptionRevokeSchema.safeParse(request.body);
 
@@ -242,7 +231,7 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
 
     try {
       const removed = await prisma.pushSubscription.deleteMany({
-        where: { endpoint: parsed.data.endpoint, userId: payload.sub },
+        where: { endpoint: parsed.data.endpoint, userId: payload.sub, bindingId: parsed.data.bindingId ?? null },
       });
 
       return reply.send({ success: true, removed: removed.count });
@@ -261,6 +250,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
     .object({
       fcmToken: z.string().min(1).max(4096).optional(),
       endpoint: z.string().url().max(2048).optional(),
+      fcmBindingId: z.string().uuid().optional(),
+      endpointBindingId: z.string().uuid().optional(),
     })
     .refine((data) => Boolean(data.fcmToken || data.endpoint), {
       message: 'Debes proporcionar al menos un token FCM o endpoint.',
@@ -285,12 +276,10 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
     }
 
     let authenticatedUserId: string | null = null;
-    try {
-      await request.jwtVerify();
-      const payload = request.user as { sub?: string };
-      authenticatedUserId = payload?.sub || null;
-    } catch {
-      authenticatedUserId = null;
+    if (request.headers.authorization) {
+      await authenticateNotification(request, reply);
+      if (reply.sent) return;
+      authenticatedUserId = (request.user as { sub: string }).sub;
     }
 
     const { fcmToken, endpoint } = parsed.data;
@@ -301,8 +290,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       if (fcmToken) {
         const res = await prisma.fcmToken.deleteMany({
           where: authenticatedUserId
-            ? { token: fcmToken, userId: authenticatedUserId }
-            : { token: fcmToken },
+            ? { token: fcmToken, userId: authenticatedUserId, bindingId: parsed.data.fcmBindingId ?? null }
+            : { token: fcmToken, bindingId: parsed.data.fcmBindingId ?? null },
         });
         removedFcm = res.count;
       }
@@ -310,8 +299,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       if (endpoint) {
         const res = await prisma.pushSubscription.deleteMany({
           where: authenticatedUserId
-            ? { endpoint, userId: authenticatedUserId }
-            : { endpoint },
+            ? { endpoint, userId: authenticatedUserId, bindingId: parsed.data.endpointBindingId ?? null }
+            : { endpoint, bindingId: parsed.data.endpointBindingId ?? null },
         });
         removedWeb = res.count;
       }
@@ -354,14 +343,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
   });
 
   fastify.post('/notifications/test-push', async (request, reply) => {
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: { code: 'UNAUTHORIZED', message: 'Debes iniciar sesión para probar notificaciones.' },
-      });
-    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
 
     const payload = request.user as { sub: string; role?: string };
     request.log.info(`[PushTest] Enviando notificación de prueba a usuario ${payload.sub}`);

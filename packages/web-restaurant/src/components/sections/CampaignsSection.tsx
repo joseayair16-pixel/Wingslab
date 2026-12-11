@@ -1,6 +1,6 @@
 'use client';
 
-import { SectionHeader } from '../SectionHeader';
+import styles from './CampaignContent.module.css';
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Copy, Eye, FileText, Info, Layers, Megaphone, Plus, Search, Tag, Users } from 'lucide-react';
 
@@ -23,8 +23,8 @@ export function CampaignsSection({ apiBase, token }: { apiBase:string; token:str
     return matchesSearch && matchesStatus && matchesDate;
   });
   const reset = () => { setEditing(null); setTitle(''); setBody(''); setSegment('subscribed'); };
-  return <section className="wl-campaigns" aria-labelledby="campaigns-title">
-    <SectionHeader title="Campañas" titleId="campaigns-title" icon={<Megaphone />} description="Crea mensajes para los clientes que aceptaron notificaciones." />
+  return <section className={`wl-campaigns ${styles.section}`} aria-labelledby="campaigns-title">
+    <header className={styles.header}><span className={styles.headerIcon}><Megaphone aria-hidden="true" /></span><div><h1 id="campaigns-title">Campañas</h1><p>Crea mensajes para los clientes que aceptaron notificaciones.</p></div></header>
     <div className="wl-campaign-notice is-blocked" role="note"><Info aria-hidden="true"/><p><strong>Envío push desconectado.</strong> Puedes guardar borradores, pero ahora mismo no se enviarán campañas.</p></div>
     {error && <div className="wl-campaign-feedback is-error" role="alert">{error}</div>}{notice && <div className="wl-campaign-feedback" role="status">{notice}</div>}
     <div className="wl-campaign-workspace">

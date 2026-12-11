@@ -45,9 +45,13 @@ function isPublicRestaurant(value: unknown): value is PublicRestaurantDetail {
   );
 }
 
-function withoutInlineMedia(restaurant: PublicRestaurantDetail): PublicRestaurantDetail {
+function withoutInlineMedia(restaurant: PublicRestaurantDetail, apiUrl: string): PublicRestaurantDetail {
   const withoutDataUrl = (value: string | null | undefined) =>
     value?.trim().toLowerCase().startsWith('data:') ? null : value;
+  const absoluteMediaUrl = (value: string | null | undefined) => {
+    const safe = withoutDataUrl(value);
+    return safe?.startsWith('/public/menu/products/') ? new URL(safe, apiUrl).toString() : safe;
+  };
 
   return {
     ...restaurant,
@@ -57,8 +61,8 @@ function withoutInlineMedia(restaurant: PublicRestaurantDetail): PublicRestauran
       ...category,
       products: category.products.map((product) => ({
         ...product,
-        image: withoutDataUrl(product.image),
-        images: product.images?.filter((image) => !image.trim().toLowerCase().startsWith('data:')),
+        image: absoluteMediaUrl(product.image),
+        images: product.images?.map(image => absoluteMediaUrl(image)).filter((image): image is string => Boolean(image)),
       })),
     })),
   };
@@ -76,7 +80,7 @@ async function fetchPublicRestaurant(): Promise<PublicRestaurantDetail | null> {
 
     const payload: unknown = await response.json();
     if (!isRecord(payload) || payload.success !== true || !isPublicRestaurant(payload.data)) return null;
-    return withoutInlineMedia(payload.data);
+    return withoutInlineMedia(payload.data, apiUrl);
   } catch {
     // SEO generation must not make the public menu unavailable when the API is down.
     return null;

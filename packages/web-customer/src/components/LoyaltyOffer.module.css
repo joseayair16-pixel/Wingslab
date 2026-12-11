@@ -1,0 +1,78 @@
+.dialog {
+  width: min(30rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 0;
+  border-radius: 1.75rem;
+  color: #211b1b;
+  background: #fff;
+  box-shadow: 0 24px 80px #0005;
+}
+
+.dialog::backdrop { background: #17100ec2; backdrop-filter: blur(4px); }
+.modalContent { position: relative; overflow: hidden; padding: 28px 28px 24px; text-align: center; background: radial-gradient(ellipse at 100% 0%, #fff0ef 0%, transparent 48%), #fff; }
+.modalContent h2 { margin: 10px auto 0; max-width: 350px; font-size: clamp(24px, 6vw, 31px); line-height:1.12; letter-spacing:-.045em; font-weight:850; }
+.modalContent > p:not(.eyebrow):not(.notice) { margin:10px auto 0; max-width:340px; color:#615859; font-size:14px; line-height:1.5; }
+.close { position: absolute; top: 14px; right: 14px; display:grid; place-items:center; width:44px; height:44px; padding:0; border:1px solid #eee7e5; border-radius:50%; background:#fff; color:#40393a; cursor:pointer; }
+.close svg { display: block; width: 1.25rem; height: 1.25rem; }
+.icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: .8rem; background: #fff0ed; color: #a4161a; }
+.icon svg { width: 1.35rem; height: 1.35rem; }
+.heroIcon { display:grid; place-items:center; width:64px; height:64px; margin:0 auto; border-radius:21px; background:#fff0ef; color:#bb0a0e; box-shadow:0 8px 22px #bb0a0e12; }
+.heroIcon svg { width:30px; height:30px; stroke-width:1.8; }
+.eyebrow { display:inline-block; margin:14px 0 0; padding:5px 12px; border-radius:999px; background:#fff0ef; color:#a4161a; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.12em; }
+.reward { display:flex; align-items:center; gap:13px; min-height:94px; margin-top:20px; padding:14px; border:1px solid #f4d4d1; border-radius:18px; background:linear-gradient(115deg,#fff0ef,#fff8f7); text-align:left; overflow:hidden; }
+.rewardIcon { display:grid; flex:none; place-items:center; width:42px; height:42px; border-radius:13px; background:#fff; color:#b20b12; }
+.rewardIcon svg { width:21px; height:21px; }
+.rewardCopy { flex:1; min-width:0; display:grid; justify-items:start; gap:6px; }
+.rewardCopy strong { font-size:17px; line-height:1.2; overflow-wrap:anywhere; }
+.rewardCopy span { padding:3px 10px; border-radius:999px; background:#b90c17; color:white; font-size:11px; font-weight:800; }
+.rewardImage { flex:none; width:76px; height:76px; object-fit:cover; border-radius:14px; background:#fff; }
+.notice { display:flex; gap:9px; margin:15px 2px 0; color:#6b6667; font-size:12px; line-height:1.5; text-align:left; }
+.notice svg { flex:none; width:17px; height:17px; margin-top:1px; }
+.actions { display: grid; gap: .5rem; margin-top: 18px; }
+.primary, .secondary, .lineAction { min-height: 2.75rem; padding: .65rem 1rem; border: 0; border-radius: .65rem; font: inherit; font-weight: 700; cursor: pointer; }
+.primary { display:flex; align-items:center; justify-content:center; gap:10px; min-height:50px; background:#b90c17; color:#fff; box-shadow:0 5px 14px #b90c1730; }
+.primary:hover:not(:disabled) { background:#960a12; }
+.primary svg { width:18px; height:18px; }
+.secondary { background: #f5f2f2; color: #332b2b; }
+.line { display:flex; align-items:flex-start; gap:14px; padding:16px; border:1px solid #f0d7d4; border-radius:22px; background:#fffaf9; color:#211b1b; box-shadow:0 1px 3px #0000000a; }
+.lineImage,.lineImageFallback { flex:none; width:56px; height:56px; border-radius:16px; }
+.lineImage { object-fit:cover; }
+.lineImageFallback { display:grid; place-items:center; background:#fff0ed; color:#a4161a; }
+.lineImageFallback svg { width:23px; height:23px; }
+.lineBody { flex:1; min-width:0; }
+.lineTop { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+.lineText { display:grid; min-width:0; gap:5px; overflow-wrap:anywhere; }
+.lineText strong { font-size:14px; line-height:1.3; }
+.lineLabel { display:inline-flex; align-items:center; gap:4px; color:#a4161a; font-size:11px; font-weight:700; line-height:1.3; }
+.lineLabel svg { width:13px; height:13px; flex:none; }
+.linePrice { flex:none; padding:5px 9px; border-radius:8px; background:#e8f7ef; color:#166534; font-size:11px; font-weight:800; }
+.lineBottom { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; color:#6b6262; font-size:11px; line-height:1.35; }
+.lineAction { flex:none; min-height:44px; padding:6px 10px; background:transparent; color:#a4161a; font-size:12px; }
+.primary:disabled, .lineAction:disabled { opacity: .5; cursor: not-allowed; }
+.close:focus-visible, .primary:focus-visible, .secondary:focus-visible, .lineAction:focus-visible { outline: 3px solid #d96a35; outline-offset: 2px; }
+
+:global(html.dark.pure-dark) .dialog, :global(html.dark.pure-dark) .line { background: #211d1e; color: #faf5f4; }
+:global(html.dark.pure-dark) .line { border-color: #514040; }
+:global(html.dark.pure-dark) .lineImageFallback { background:#512b2c; color:#ffc5bd; }
+:global(html.dark.pure-dark) .lineLabel { color:#ffada3; }
+:global(html.dark.pure-dark) .linePrice { background:#183d2c; color:#a7ebc2; }
+:global(html.dark.pure-dark) .lineBottom { color:#d3c5c4; }
+:global(html.dark.pure-dark) .notice, :global(html.dark.pure-dark) .lineText span { color: #d3c5c4; }
+:global(html.dark.pure-dark) .icon { background: #512b2c; color: #ffc5bd; }
+:global(html.dark.pure-dark) .eyebrow, :global(html.dark.pure-dark) .lineAction { color: #ffada3; }
+:global(html.dark.pure-dark) .secondary { background: #403839; color: #faf5f4; }
+:global(html.dark.pure-dark) .modalContent { background:radial-gradient(ellipse at 100% 0%,#3b2224,transparent 50%),#211d1e; }
+:global(html.dark.pure-dark) .modalContent > p:not(.eyebrow):not(.notice) { color:#d3c5c4; }
+:global(html.dark.pure-dark) .close { border-color:#514040; background:#332d2e; color:#faf5f4; }
+:global(html.dark.pure-dark) .heroIcon,:global(html.dark.pure-dark) .eyebrow { background:#512b2c; color:#ffc5bd; }
+:global(html.dark.pure-dark) .reward { border-color:#704347; background:linear-gradient(115deg,#44282b,#302326); }
+:global(html.dark.pure-dark) .rewardIcon { background:#5a3437; color:#ffb7b2; }
+
+@media (max-width: 360px) {
+  .modalContent { padding: 20px 18px; }
+  .heroIcon { width:54px; height:54px; border-radius:17px; }
+  .reward { margin-top:15px; }
+  .rewardImage { width:60px; height:60px; }
+  .line { gap:10px; padding:12px; }
+}

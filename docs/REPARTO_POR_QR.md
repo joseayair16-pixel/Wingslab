@@ -1,6 +1,20 @@
 # Reparto WingsLab: enlace/QR sin cuentas de repartidor
 
-La interfaz activa es `packages/web-customer/src/app/reparto/ver/[token]/page.tsx`.
+> **Nuevo objetivo de producto, aún no implementado:** el restaurante dará de
+> alta y administrará las cuentas de sus repartidores y les entregará sus
+> credenciales directamente. Cada repartidor iniciará sesión en su panel y
+> usará el QR para agregar entregas. Hasta implementar y validar ese cambio,
+> el funcionamiento efectivo sigue siendo el descrito a continuación: el QR
+> concede acceso mediante un token, sin inicio de sesión de repartidor.
+
+> **Decisión de diciembre de 2026.** Esta interfaz con token es la app del
+> repartidor (PWA instalable y, en una fase posterior, APK), conservando el
+> modelo sin cuentas descrito aquí. Ver
+> [`DISTRIBUCION_MOVIL.md`](DISTRIBUCION_MOVIL.md).
+
+La pantalla de entrada de la PWA es `packages/web-customer/src/app/reparto/page.tsx`.
+El enlace con token abre la interfaz activa en
+`packages/web-customer/src/app/reparto/ver/[token]/page.tsx`.
 El restaurante genera el enlace y el repartidor confirma recogida, llegada y
 entrega. La ubicación se comparte mediante la capacidad limitada del token.
 

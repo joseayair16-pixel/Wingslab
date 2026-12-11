@@ -12,34 +12,38 @@ datasource db {
 
 // ============== Users ==============
 model User {
-  id           String     @id @default(cuid())
+  id                 String     @id @default(cuid())
   // Case-insensitive email uniqueness is enforced by the expression index
   // User_email_ci_key (Prisma cannot model it).
-  email        String     @unique
-  password     String
-  phone        String
+  email              String?    @unique
+  password           String
+  phone              String
   // Canonical 10-digit MX number for customer account uniqueness.
   // Legacy/staff records may remain null while their phone formats are unknown.
-  phoneNormalized String?
-  name         String
-  lastName     String?
-  dateOfBirth  DateTime?
-  role         UserRole
-  region       String
-  status       UserStatus @default(ACTIVE)
-  profilePhoto String?
-  mustChangePassword Boolean @default(false)
+  phoneNormalized    String?
+  name               String
+  lastName           String?
+  dateOfBirth        DateTime?
+  role               UserRole
+  region             String
+  status             UserStatus @default(ACTIVE)
+  profilePhoto       String?
+  mustChangePassword Boolean    @default(false)
 
   // Relations
-  admin             Admin?
-  restaurant        Restaurant?
-  customer          Customer?
-  driver            Driver?
-  marketingConsent  MarketingConsent?
-  pushSubscriptions PushSubscription[]
-  fcmTokens         FcmToken[]
-  sentMessages      OrderMessage[]
-  refreshTokens     RefreshToken[]
+  admin                  Admin?
+  restaurant             Restaurant?
+  customer               Customer?
+  driver                 Driver?
+  marketingConsent       MarketingConsent?
+  pushSubscriptions      PushSubscription[]
+  fcmTokens              FcmToken[]
+  sentMessages           OrderMessage[]
+  refreshTokens          RefreshToken[]
+  accountSessions        AccountSession[]
+  wingslabDriverSessions WingslabDriverSession[]
+  deliveryConfirmations  DeliveryConfirmationAudit[]
+  deliveryReassignments  DeliveryReassignmentAudit[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -123,9 +127,6 @@ model Restaurant {
   acceptsCard             Boolean          @default(false) // opt-in explícito para checkout con tarjeta
   contactPhone            String
   email                   String
-  transferBankName        String?
-  transferAccountNumber   String?
-  transferBeneficiaryName String?
   billingCycle            BillingCycle     @default(WEEKLY)
   platformFeeRate         Float            @default(0.12)
   platformFeePerOrder     Float            @default(0)
@@ -141,23 +142,24 @@ model Restaurant {
 
   // Promociones a nivel de pedido
   promoFreeDeliveryThreshold Float? // envío gratis en pedidos >= este monto
-  promoMinOrderAmount       Float? // descuento si el subtotal >= este monto
-  promoMinOrderPercent      Float? // % de descuento aplicado encima del monto mínimo
+  promoMinOrderAmount        Float? // descuento si el subtotal >= este monto
+  promoMinOrderPercent       Float? // % de descuento aplicado encima del monto mínimo
 
   // Relations
-  categories         MenuCategory[]
-  products           Product[]
-  orders             Order[]
-  promoCodes         PromoCode[]
-  operatingHours     OperatingHours[]
-  stats              RestaurantStats?
-  billingSettlements RestaurantBillingSettlement[]
-  supportedOrders    Order[]                       @relation("SupportRestaurant")
-  ownDrivers         Driver[]                      @relation("RestaurantDrivers")
-  driverEarnings     DriverEarning[]               @relation("RestaurantDriverEarnings")
-  driverPayouts      DriverPayout[]                @relation("RestaurantDriverPayouts")
-  storeCategories    RestaurantStoreCategory[]
-  featuredPurchases  FeaturedPurchase[]
+  categories            MenuCategory[]
+  products              Product[]
+  orders                Order[]
+  promoCodes            PromoCode[]
+  operatingHours        OperatingHours[]
+  stats                 RestaurantStats?
+  billingSettlements    RestaurantBillingSettlement[]
+  supportedOrders       Order[]                       @relation("SupportRestaurant")
+  ownDrivers            Driver[]                      @relation("RestaurantDrivers")
+  driverEarnings        DriverEarning[]               @relation("RestaurantDriverEarnings")
+  driverPayouts         DriverPayout[]                @relation("RestaurantDriverPayouts")
+  storeCategories       RestaurantStoreCategory[]
+  deliveryConfirmations DeliveryConfirmationAudit[]
+  deliveryReassignments DeliveryReassignmentAudit[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -184,25 +186,24 @@ enum BusinessType {
 }
 
 model RestaurantBillingSettlement {
-  id               String                  @id @default(cuid())
-  restaurantId     String
-  restaurant       Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  billingCycle     BillingCycle
-  feeRate          Float
-  periodStart      DateTime
-  periodEnd        DateTime
-  dueDate          DateTime?
-  settledAt        DateTime?
-  deliveredOrders  Int
-  deliveredRevenue Float
-  amount           Float
-  serviceFeeTotal  Float                   @default(0)
-  platformFeeTotal Float                   @default(0)
-  status           BillingSettlementStatus @default(PENDING)
-  reference        String                  @unique
-  notes            String?
-  paymentProofUrl  String?
-  reminderSentAt   DateTime?
+  id                      String                  @id @default(cuid())
+  restaurantId            String
+  restaurant              Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  billingCycle            BillingCycle
+  feeRate                 Float
+  periodStart             DateTime
+  periodEnd               DateTime
+  dueDate                 DateTime?
+  settledAt               DateTime?
+  deliveredOrders         Int
+  deliveredRevenue        Float
+  amount                  Float
+  serviceFeeTotal         Float                   @default(0)
+  platformFeeTotal        Float                   @default(0)
+  status                  BillingSettlementStatus @default(PENDING)
+  reference               String                  @unique
+  notes                   String?
+  reminderSentAt          DateTime?
   suspendedReminderSentAt DateTime?
 
   createdAt DateTime @default(now())
@@ -228,7 +229,6 @@ model DriverBillingSettlement {
   platformFeeTotal Float                   @default(0)
   status           BillingSettlementStatus @default(PENDING)
   notes            String?
-  paymentProofUrl  String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -238,18 +238,17 @@ model DriverBillingSettlement {
 }
 
 model CustomerBillingSettlement {
-  id              String                  @id @default(cuid())
-  customerId      String
-  customer        Customer                @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  reference       String                  @unique
-  orderId         String?
-  order           Order?                  @relation(fields: [orderId], references: [id])
-  amount          Float
-  status          BillingSettlementStatus @default(PENDING)
-  notes           String?
-  paymentProofUrl String?
-  dueDate         DateTime?
-  settledAt       DateTime?
+  id         String                  @id @default(cuid())
+  customerId String
+  customer   Customer                @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  reference  String                  @unique
+  orderId    String?
+  order      Order?                  @relation(fields: [orderId], references: [id])
+  amount     Float
+  status     BillingSettlementStatus @default(PENDING)
+  notes      String?
+  dueDate    DateTime?
+  settledAt  DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -321,8 +320,8 @@ model Product {
 
   // Promoción por cantidad (2x1, 3x2, ...). Solo aplica para sellBy=UNIT.
   promoType        String? // null | "MULTI_BUY"
-  promoBuyQuantity Int?    // compra N ...
-  promoPayQuantity Int?    // ... paga M (M < N)
+  promoBuyQuantity Int? // compra N ...
+  promoPayQuantity Int? // ... paga M (M < N)
 
   sellBy        String  @default("UNIT") // "UNIT" | "WEIGHT"
   unitPrice     Float? // precio por kg cuando sellBy=WEIGHT
@@ -331,21 +330,21 @@ model Product {
   stepWeightG   Int?    @default(100) // incremento en gramos
   weightPresets String? // JSON array ej. "[100,200,300,500,1000]"
 
-  image           String?
-  images          String[] @default([])
-  imagePosition   String?
+  image         String?
+  images        String[] @default([])
+  imagePosition String?
 
   // Inventario opcional por producto (solo para sellBy=UNIT).
   // trackStock=false -> sin control de stock (se usa isAvailable).
-  trackStock        Boolean @default(false)
-  stock             Int     @default(0)
-  lowStockThreshold Int     @default(5)
-  imageZoom       Int?
-  isAdultOnly     Boolean  @default(false)
-  isAvailable     Boolean  @default(true)
-  deleted         Boolean  @default(false)
-  calories        Int?
-  allergens       String[]
+  trackStock        Boolean  @default(false)
+  stock             Int      @default(0)
+  lowStockThreshold Int      @default(5)
+  imageZoom         Int?
+  isAdultOnly       Boolean  @default(false)
+  isAvailable       Boolean  @default(true)
+  deleted           Boolean  @default(false)
+  calories          Int?
+  allergens         String[]
 
   orderItems   OrderItem[]
   optionGroups ProductOptionGroup[]
@@ -361,9 +360,9 @@ model Product {
 
 // ============== Customers ==============
 model Customer {
-  id     String @id @default(cuid())
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                    String  @id @default(cuid())
+  userId                String  @unique
+  user                  User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   // Mercado Pago vault reference only. PAN, CVV and card tokens are never stored.
   mercadoPagoCustomerId String? @unique
 
@@ -375,7 +374,7 @@ model Customer {
   debtAmount        Float   @default(0)
 
   // Preferencias de entrega
-  deliveryPreference    DeliveryPreference?
+  deliveryPreference DeliveryPreference?
 
   addresses          Address[]
   orders             Order[]
@@ -385,6 +384,7 @@ model Customer {
   billingSettlements CustomerBillingSettlement[]
   loyaltyCards       LoyaltyCard[]
   loyaltyVisits      LoyaltyVisit[]
+  removedSavedCards  RemovedSavedCard[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -421,74 +421,76 @@ model Address {
 
 // ============== Orders ==============
 model CheckoutPaymentIntent {
-  id          String   @id @db.Uuid
-  customerId  String
-  restaurantId String
-  requestKey  String
-  fingerprint String
-  providerOrderId String? @unique
+  id               String    @id @db.Uuid
+  customerId       String
+  restaurantId     String
+  requestKey       String
+  fingerprint      String
+  providerOrderId  String?   @unique
   lastReconciledAt DateTime?
   // Código cerrado derivado de status_detail; nunca el detalle crudo del proveedor.
-  declineReason String?
-  amountCents Int
-  snapshot    Json
-  stock       Json
-  state       String   @default("RESERVED")
-  expiresAt   DateTime
-  createdAt   DateTime @default(now())
+  declineReason    String?
+  amountCents      Int
+  snapshot         Json
+  stock            Json
+  state            String    @default("RESERVED")
+  expiresAt        DateTime
+  createdAt        DateTime  @default(now())
 
   @@unique([customerId, requestKey])
   @@index([state, expiresAt])
 }
 
 model KitchenOrderOutbox {
-  orderId       String   @id
-  restaurantId  String
+  orderId        String    @id
+  restaurantId   String
   orderCreatedAt DateTime
-  status        String   @default("PENDING")
-  attempts      Int      @default(0)
-  nextAttemptAt DateTime @default(now())
-  leaseUntil    DateTime?
-  lastError     String?
-  deliveredAt   DateTime?
-  createdAt     DateTime @default(now())
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  leaseUntil     DateTime?
+  lastError      String?
+  deliveredAt    DateTime?
+  createdAt      DateTime  @default(now())
 
   @@index([status, nextAttemptAt])
 }
 
 model CheckoutRefundRequest {
-  id             String   @id @db.Uuid
-  orderId        String   @unique
-  intentId       String   @db.Uuid
+  id              String    @id @db.Uuid
+  orderId         String    @unique
+  intentId        String    @db.Uuid
   providerOrderId String
-  state          String   @default("PENDING")
-  attempts       Int      @default(0)
-  nextAttemptAt  DateTime @default(now())
-  leaseUntil     DateTime?
-  lastError      String?
-  refundedAt     DateTime?
-  createdAt      DateTime @default(now())
+  state           String    @default("PENDING")
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @default(now())
+  leaseUntil      DateTime?
+  lastError       String?
+  refundedAt      DateTime?
+  createdAt       DateTime  @default(now())
 
   @@index([state, nextAttemptAt])
 }
 
 model Order {
-  id             String     @id @default(cuid())
-  orderReference String     @unique // For human readable reference
-  clientOrderKey String?    @unique // Client-generated idempotency key to prevent duplicate orders
-  dailyCounter   Int?
-  restaurantId   String
-  restaurant     Restaurant @relation(fields: [restaurantId], references: [id])
+  id                    String                      @id @default(cuid())
+  orderReference        String                      @unique // For human readable reference
+  clientOrderKey        String?                     @unique // Client-generated idempotency key to prevent duplicate orders
+  dailyCounter          Int?
+  restaurantId          String
+  restaurant            Restaurant                  @relation(fields: [restaurantId], references: [id])
+  deliveryConfirmation  DeliveryConfirmationAudit?
+  deliveryReassignments DeliveryReassignmentAudit[]
 
   customerId String
   customer   Customer @relation(fields: [customerId], references: [id])
 
   driverId           String?
-  driver             Driver?   @relation(fields: [driverId], references: [id])
-  driverCompensation Decimal?  @db.Decimal(10, 2)
+  driver             Driver?        @relation(fields: [driverId], references: [id])
+  driverCompensation Decimal?       @db.Decimal(10, 2)
   driverEarning      DriverEarning?
   driverAssignedAt   DateTime?
-  isAcceptedByDriver Boolean   @default(false)
+  isAcceptedByDriver Boolean        @default(false)
 
   supportRestaurantId   String?
   supportRestaurant     Restaurant? @relation("SupportRestaurant", fields: [supportRestaurantId], references: [id])
@@ -524,13 +526,13 @@ model Order {
 
   // Promociones aplicadas (persistencia para auditoría/reportes)
   promoCode           String?
-  promoDiscountAmount Float    @default(0)
+  promoDiscountAmount Float   @default(0)
   discountBreakdown   String?
 
-  status          OrderStatus   @default(PENDING)
-  paymentMethod   PaymentMethod
-  paymentStatus   PaymentStatus @default(PENDING)
-  paymentProofUrl String?
+  status        OrderStatus   @default(PENDING)
+  // Text preserves legacy payment values; API/service contracts restrict new writes.
+  paymentMethod String
+  paymentStatus PaymentStatus @default(PENDING)
 
   estimatedDeliveryTime               DateTime
   scheduledDeliveryAt                 DateTime?
@@ -563,14 +565,14 @@ model Order {
   deliveredAt DateTime?
 
   // Última posición conocida del repartidor (persistida para snapshot del comensal)
-  lastDriverLatitude  Float?
-  lastDriverLongitude Float?
+  lastDriverLatitude   Float?
+  lastDriverLongitude  Float?
   lastDriverLocationAt DateTime?
 
   // Driver pickup tracking
-  readyAt                 DateTime?
-  driverArrivedAt         DateTime?
-  driverArrivedAtCustomer DateTime?
+  readyAt                   DateTime?
+  driverArrivedAt           DateTime?
+  driverArrivedAtCustomer   DateTime?
   lastArrivalReminderSentAt DateTime?
   noShowReleasedAt          DateTime?
   lastPickupAlertedAt       DateTime?
@@ -596,10 +598,11 @@ model Order {
   messages                   OrderMessage[]
   customerBillingSettlements CustomerBillingSettlement[]
 
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  DeliveryToken DeliveryToken?
-  loyaltyStamp LoyaltyStamp?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  DeliveryToken     DeliveryToken?
+  qrDeliveryClaim   QrDeliveryClaim?
+  loyaltyStamp      LoyaltyStamp?
   loyaltyRedemption LoyaltyRedemption?
 
   @@index([restaurantId])
@@ -620,12 +623,52 @@ model Order {
   @@index([isSupportRequested, supportRestaurantId])
 }
 
+// Only confirmations with an authenticated, verified actor. Historical and
+// anonymous confirmations must not be inferred from order status or notes.
+model DeliveryConfirmationAudit {
+  orderId      String                    @id
+  order        Order                     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  restaurantId String
+  restaurant   Restaurant                @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  actorUserId  String
+  actor        User                      @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorType    DeliveryConfirmationActor
+  confirmedAt  DateTime
+
+  @@index([restaurantId, actorType, actorUserId, confirmedAt])
+  @@index([restaurantId, actorType, actorUserId, confirmedAt, orderId], map: "DeliveryConfirmationAudit_driver_history_idx")
+}
+
+model DeliveryReassignmentAudit {
+  newVersion   String     @id @db.Uuid
+  oldVersion   String     @db.Uuid
+  orderId      String
+  order        Order      @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  actorUserId  String
+  actor        User       @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  oldDriverId  String
+  oldDriver    Driver     @relation("PreviousReassignmentDriver", fields: [oldDriverId], references: [id], onDelete: Restrict)
+  newDriverId  String
+  newDriver    Driver     @relation("NextReassignmentDriver", fields: [newDriverId], references: [id], onDelete: Restrict)
+  recordedAt   DateTime   @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+
+  @@index([orderId, recordedAt])
+}
+
+enum DeliveryConfirmationActor {
+  AUTHENTICATED_DRIVER
+  RESTAURANT
+  RESTAURANT_EMERGENCY
+}
+
 // Snapshots are immutable after issuance. A new configuration never changes
 // a customer's current card or a previously earned reward.
 model LoyaltyCard {
-  id                String @id @default(cuid())
+  id                String             @id @default(cuid())
   customerId        String
-  customer          Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer          Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
   restaurantId      String
   sequence          Int
   programVersion    Int
@@ -636,10 +679,10 @@ model LoyaltyCard {
   rewardProductName String?
   rewardDescription String
   terms             String
-  state             String @default("OPEN")
+  state             String             @default("OPEN")
   stamps            LoyaltyStamp[]
   redemption        LoyaltyRedemption?
-  createdAt         DateTime @default(now())
+  createdAt         DateTime           @default(now())
   completedAt       DateTime?
 
   @@unique([restaurantId, customerId, sequence])
@@ -647,75 +690,75 @@ model LoyaltyCard {
 }
 
 model LoyaltyStamp {
-  id        String @id @default(cuid())
-  cardId    String
-  card      LoyaltyCard @relation(fields: [cardId], references: [id], onDelete: Restrict)
-  source    String @default("ONLINE")
-  orderId   String? @unique
-  order     Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  visitId   String? @unique
-  visit     LoyaltyVisit? @relation(fields: [visitId], references: [id], onDelete: Restrict)
-  earnedAt  DateTime @default(now())
+  id       String        @id @default(cuid())
+  cardId   String
+  card     LoyaltyCard   @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  source   String        @default("ONLINE")
+  orderId  String?       @unique
+  order    Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  visitId  String?       @unique
+  visit    LoyaltyVisit? @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  earnedAt DateTime      @default(now())
 
   @@index([cardId])
   @@index([visitId])
 }
 
 model LoyaltyRedemption {
-  id             String @id @default(cuid())
-  cardId         String @unique
-  card           LoyaltyCard @relation(fields: [cardId], references: [id], onDelete: Restrict)
-  orderId        String? @unique
-  order          Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  visitId        String? @unique
-  visit          LoyaltyVisit? @relation(fields: [visitId], references: [id], onDelete: Restrict)
-  state          String @default("RESERVED")
-  discountCents  Int
-  reservedAt     DateTime @default(now())
-  completedAt    DateTime?
+  id            String        @id @default(cuid())
+  cardId        String        @unique
+  card          LoyaltyCard   @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  orderId       String?       @unique
+  order         Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  visitId       String?       @unique
+  visit         LoyaltyVisit? @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  state         String        @default("RESERVED")
+  discountCents Int
+  reservedAt    DateTime      @default(now())
+  completedAt   DateTime?
 
   @@index([state])
   @@index([visitId])
 }
 
 model LoyaltyVisit {
-  id                String @id @default(cuid())
-  customerId        String
-  customer          Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  restaurantId      String
-  amountCents       Int
-  rewardAppliedCents Int @default(0)
-  rewardDescription String?
-  rewardProductId   String?
+  id                   String              @id @default(cuid())
+  customerId           String
+  customer             Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  restaurantId         String
+  amountCents          Int
+  rewardAppliedCents   Int                 @default(0)
+  rewardDescription    String?
+  rewardProductId      String?
   giftStockDecremented Boolean?
-  itemsJson         String @default("[]") @db.Text
-  totalCents        Int?
-  paymentMethod     String?
-  scanSessionId     String? @unique
-  scanSession       LoyaltyScanSession? @relation(fields: [scanSessionId], references: [id], onDelete: SetNull)
-  requestHash       String?
-  resultJson        String? @db.Text
-  createdBy         String
-  note              String?
-  voidedAt          DateTime?
-  voidedBy          String?
-  stamps            LoyaltyStamp[]
-  redemptions       LoyaltyRedemption[]
-  createdAt         DateTime @default(now())
+  itemsJson            String              @default("[]") @db.Text
+  totalCents           Int?
+  paymentMethod        String?
+  scanSessionId        String?             @unique
+  scanSession          LoyaltyScanSession? @relation(fields: [scanSessionId], references: [id], onDelete: SetNull)
+  requestHash          String?
+  resultJson           String?             @db.Text
+  createdBy            String
+  note                 String?
+  voidedAt             DateTime?
+  voidedBy             String?
+  stamps               LoyaltyStamp[]
+  redemptions          LoyaltyRedemption[]
+  createdAt            DateTime            @default(now())
 
   @@index([restaurantId, customerId, createdAt])
   @@index([createdBy])
 }
 
 model LoyaltyScanSession {
-  id          String @id @default(cuid())
-  customerId  String
+  id           String        @id @default(cuid())
+  customerId   String
   restaurantId String
-  code        String @unique
-  expiresAt   DateTime
-  consumedAt  DateTime?
-  visit       LoyaltyVisit?
-  createdAt   DateTime @default(now())
+  code         String        @unique
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  visit        LoyaltyVisit?
+  createdAt    DateTime      @default(now())
 
   @@index([expiresAt])
   @@index([customerId])
@@ -738,14 +781,6 @@ enum OrderStatus {
 enum FulfillmentType {
   DELIVERY
   PICKUP
-}
-
-enum PaymentMethod {
-  CASH
-  TRANSFER
-  CREDIT_CARD
-  DEBIT_CARD
-  DIGITAL_WALLET
 }
 
 enum PaymentStatus {
@@ -790,24 +825,24 @@ model OrderItem {
 
 // ============== Promo Codes (cupones por restaurante) ==============
 model PromoCode {
-  id           String   @id @default(cuid())
+  id           String     @id @default(cuid())
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
 
-  code        String // código que escribe el cliente (uppercase, sin espacios)
-  description String?
-  type          String  // "PERCENT" | "AMOUNT" | "FREE_DELIVERY" | "FREE_PRODUCT"
-  value         Float   // % (PERCENT 0-100) o monto (AMOUNT $)
+  code          String // código que escribe el cliente (uppercase, sin espacios)
+  description   String?
+  type          String // "PERCENT" | "AMOUNT" | "FREE_DELIVERY" | "FREE_PRODUCT"
+  value         Float // % (PERCENT 0-100) o monto (AMOUNT $)
   giftProductId String? // Producto regalo cuando type = FREE_PRODUCT
 
-  minOrderAmount Float?
-  validFrom      DateTime?
-  validUntil     DateTime?
-  maxUses        Int?
+  minOrderAmount     Float?
+  validFrom          DateTime?
+  validUntil         DateTime?
+  maxUses            Int?
   maxUsesPerCustomer Int?
-  firstPurchaseOnly  Boolean  @default(false)
-  usesCount      Int      @default(0)
-  isActive       Boolean  @default(true)
+  firstPurchaseOnly  Boolean   @default(false)
+  usesCount          Int       @default(0)
+  isActive           Boolean   @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -855,20 +890,21 @@ model Driver {
   licensePhoto   String?
   licenseExpiry  DateTime?
 
-  bankAccount String? // JSON stored
-
   currentLatitude      Float?
   currentLongitude     Float?
   platformFeePerOrder  Float     @default(0)
   lastBillingSettledAt DateTime?
-  deliveryCompensation Decimal @default(0) @db.Decimal(10, 2)
+  deliveryCompensation Decimal   @default(0) @db.Decimal(10, 2)
 
-  orders      Order[]
-  stats       DriverStats?
-  reviews     Review[]
-  settlements DriverBillingSettlement[]
-  earnings    DriverEarning[]              @relation("DriverEarnings")
-  payouts     DriverPayout[]               @relation("DriverPayouts")
+  orders                Order[]
+  stats                 DriverStats?
+  reviews               Review[]
+  settlements           DriverBillingSettlement[]
+  earnings              DriverEarning[]             @relation("DriverEarnings")
+  payouts               DriverPayout[]              @relation("DriverPayouts")
+  qrDeliveryClaims      QrDeliveryClaim[]
+  previousReassignments DeliveryReassignmentAudit[] @relation("PreviousReassignmentDriver")
+  nextReassignments     DeliveryReassignmentAudit[] @relation("NextReassignmentDriver")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -884,34 +920,34 @@ model Driver {
 // A delivered order creates exactly one immutable earning; payouts group
 // selected pending earnings without involving the marketplace settlement model.
 model DriverEarning {
-  id           String       @id @default(cuid())
+  id           String        @id @default(cuid())
   driverId     String
-  driver       Driver       @relation("DriverEarnings", fields: [driverId], references: [id], onDelete: Restrict)
+  driver       Driver        @relation("DriverEarnings", fields: [driverId], references: [id], onDelete: Restrict)
   restaurantId String
-  restaurant   Restaurant   @relation("RestaurantDriverEarnings", fields: [restaurantId], references: [id], onDelete: Restrict)
-  orderId      String       @unique
-  order        Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  amount       Decimal      @db.Decimal(10, 2)
+  restaurant   Restaurant    @relation("RestaurantDriverEarnings", fields: [restaurantId], references: [id], onDelete: Restrict)
+  orderId      String        @unique
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  amount       Decimal       @db.Decimal(10, 2)
   payoutId     String?
   payout       DriverPayout? @relation(fields: [payoutId], references: [id], onDelete: Restrict)
-  earnedAt     DateTime     @default(now())
+  earnedAt     DateTime      @default(now())
 
   @@index([driverId, earnedAt])
   @@index([restaurantId, payoutId])
 }
 
 model DriverPayout {
-  id           String      @id @default(cuid())
+  id           String          @id @default(cuid())
   driverId     String
-  driver       Driver      @relation("DriverPayouts", fields: [driverId], references: [id], onDelete: Restrict)
+  driver       Driver          @relation("DriverPayouts", fields: [driverId], references: [id], onDelete: Restrict)
   restaurantId String
-  restaurant   Restaurant  @relation("RestaurantDriverPayouts", fields: [restaurantId], references: [id], onDelete: Restrict)
-  reference    String      @unique
-  amount       Decimal     @db.Decimal(10, 2)
+  restaurant   Restaurant      @relation("RestaurantDriverPayouts", fields: [restaurantId], references: [id], onDelete: Restrict)
+  reference    String          @unique
+  amount       Decimal         @db.Decimal(10, 2)
   notes        String?
-  paidAt       DateTime    @default(now())
+  paidAt       DateTime        @default(now())
   earnings     DriverEarning[]
-  createdAt    DateTime    @default(now())
+  createdAt    DateTime        @default(now())
 
   @@index([restaurantId, driverId, paidAt])
 }
@@ -1083,8 +1119,8 @@ model Region {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([isActive])
   @@unique([state, city, name])
+  @@index([isActive])
 }
 
 // ============== Push Notifications ==============
@@ -1093,9 +1129,10 @@ model PushSubscription {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  endpoint String @unique
-  p256dh   String
-  auth     String
+  endpoint  String  @unique
+  p256dh    String
+  auth      String
+  bindingId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1106,27 +1143,28 @@ model PushSubscription {
 // Marketing consent is separate from device/browser notification permission.
 // Only explicit account-level opt-in allows a user into commercial audiences.
 model MarketingConsent {
-  userId    String   @id
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  enabled   Boolean  @default(false)
+  userId    String    @id
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled   Boolean   @default(false)
   grantedAt DateTime?
   revokedAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 }
 
 // Tokens de dispositivos móviles (FCM) para la app nativa Android.
 // Aditivo: convive con PushSubscription (web-push) sin tocarlo.
 model FcmToken {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  token     String   @unique
-  platform  String   @default("android")
+  token      String  @unique
+  platform   String  @default("android")
   // versionCode nativo del APK que registró el token (null = desconocido/legacy).
   // Permite enviar data-messages de alarma continua solo a apps compatibles.
   appVersion Int?
+  bindingId  String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1139,20 +1177,20 @@ model FcmToken {
 // job lo reintenta en diferido hasta entregarse o expirar el TTL. Así nunca
 // se pierde un aviso importante aunque el servicio tenga un bajón momentáneo.
 model NotificationRetry {
-  id           String   @id @default(cuid())
-  userId       String
+  id     String @id @default(cuid())
+  userId String
 
   // Clave de dedupe `<userId>:<orderId>:<evento>`: el mismo evento se deduplica
   // por destinatario sin suprimir avisos de los demás usuarios. Null sin orderId.
-  dedupeKey    String?  @unique
+  dedupeKey String? @unique
 
-  payload      String // JSON de NotificationPayload (title/body/data/sound/...)
+  payload String // JSON de NotificationPayload (title/body/data/sound/...)
 
-  attempts     Int      @default(0)
-  maxAttempts  Int      @default(10)
+  attempts      Int      @default(0)
+  maxAttempts   Int      @default(10)
   nextAttemptAt DateTime @default(now())
-  lastError    String?
-  expiresAt    DateTime
+  lastError     String?
+  expiresAt     DateTime
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1163,17 +1201,61 @@ model NotificationRetry {
 
 // ============== Refresh Tokens ==============
 model RefreshToken {
-  id        String    @id @default(cuid())
-  token     String    @unique
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime  @default(now())
-  revokedAt DateTime?
+  id                    String          @id @default(cuid())
+  token                 String          @unique
+  userId                String
+  user                  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt             DateTime
+  createdAt             DateTime        @default(now())
+  revokedAt             DateTime?
+  sessionId             String?
+  session               AccountSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  recoveryOperationHash String?
+  recoveryKeyVersion    String?
+  recoveryExpiresAt     DateTime?
 
   @@index([userId])
   @@index([token])
   @@index([expiresAt])
+  @@index([sessionId])
+}
+
+// Preparatory schema only: application enforcement must be activated as a
+// coordinated change across every HTTP and socket authentication path.
+model AccountSession {
+  id        String         @id
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime       @default(now())
+  tokens    RefreshToken[]
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model WingslabDriverSession {
+  id             String                       @id
+  userId         String
+  user           User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash    String                       @unique
+  credentialHash String
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime                     @default(now())
+  tokens         WingslabDriverSessionToken[]
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model WingslabDriverSessionToken {
+  hash      String                @id
+  sessionId String
+  session   WingslabDriverSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 // ============== Support Tickets ==============
@@ -1211,6 +1293,23 @@ enum SupportTicketStatus {
   RESOLVED
 }
 
+// ============== Saved Card Removals ==============
+// The vault lives at Mercado Pago. When the provider refuses to delete a card
+// (for example, a test credential that only authorizes reads and card creation),
+// WingsLab records the user's decision here so the card is never listed again
+// nor accepted for payment. The record does not claim the provider deleted it.
+model RemovedSavedCard {
+  id              String   @id @default(cuid())
+  customerId      String
+  customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  cardId          String
+  providerDeleted Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@unique([customerId, cardId])
+  @@index([customerId])
+}
+
 // ============== System Settings ==============
 model SystemSetting {
   id        String   @id @default(cuid())
@@ -1232,6 +1331,18 @@ model DeliveryToken {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// Independent of Order.driverId and of the legacy driver assignment workflow.
+model QrDeliveryClaim {
+  orderId      String   @id
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  driverId     String
+  driver       Driver   @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  claimedAt    DateTime @default(now())
+  claimVersion String   @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+
+  @@index([driverId])
 }
 
 // ============== Product Option Groups ==============
@@ -1403,32 +1514,17 @@ model Billboard {
   @@index([sortIndex])
 }
 
+// Runtime has no access to this retained snapshot. It preserves data removed
+// from the active transfer/manual-payment schema during the migration.
+model RetiredPaymentDataArchive {
+  id          String   @id
+  sourceTable String
+  sourceId    String
+  payload     Json
+  archivedAt  DateTime @default(now())
+
+  @@unique([sourceTable, sourceId])
+  @@ignore
+}
+
 // ============== Featured Purchases (Monetización por visibilidad) ==============
-enum FeaturedPurchaseStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  EXPIRED
-}
-
-model FeaturedPurchase {
-  id            String                 @id @default(cuid())
-  restaurantId  String
-  restaurant    Restaurant             @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  daysRequested Int
-  totalPrice    Float
-  status        FeaturedPurchaseStatus @default(PENDING)
-  paymentProof  String? // URL del comprobante de pago
-  adminNotes    String?
-  startDate     DateTime? // Cuándo empieza a ser destacado
-  endDate       DateTime? // Cuándo termina
-  reviewedBy    String? // Admin ID
-  reviewedAt    DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([restaurantId])
-  @@index([status])
-  @@index([startDate, endDate])
-}

@@ -1,12 +1,14 @@
 {
-  "name": "@sadel/restaurant-android",
+  "name": "@wingslab/restaurant-android",
   "version": "1.0.0",
   "private": true,
-  "description": "App nativa Android del panel de restaurante SaDeL (Capacitor + FCM).",
+  "description": "App nativa Android del panel de restaurante WingsLab (Capacitor + FCM).",
   "scripts": {
-    "sync": "node ../../scripts/blocked-operation.cjs",
-    "open:android": "node ../../scripts/blocked-operation.cjs",
-    "build:apk": "node ../../scripts/blocked-operation.cjs"
+    "sync": "cap sync android",
+    "open:android": "cap open android",
+    "build:apk": "cap sync android && ./android/gradlew -p android assembleRelease",
+    "build:apk:debug": "cap sync android && ./android/gradlew -p android assembleDebug",
+    "build:apk:debug:no-push": "cap sync android && ./android/gradlew -p android assembleDebug -PwingslabSkipGoogleServices=true"
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "^8.0.1",

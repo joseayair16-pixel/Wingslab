@@ -10,3 +10,10 @@ test('mantiene distintos los cambios reales del pedido', () => {
   const base = { items: [{ productId: 'p1', quantity: 1 }], fulfillmentType: 'DELIVERY' };
   expect(checkoutRequestFingerprint(base)).not.toBe(checkoutRequestFingerprint({ ...base, items: [{ productId: 'p1', quantity: 2 }] }));
 });
+
+test('incluye opciones y notas del regalo en la identidad del pago', () => {
+  const loyalty = { cardId: 'card', discountCents: 0, expectedTotalCents: 1000, optionIds: ['a'], specialInstructions: 'sin sal' };
+  const hash = checkoutRequestFingerprint({ loyalty });
+  expect(hash).not.toBe(checkoutRequestFingerprint({ loyalty: { ...loyalty, optionIds: ['b'] } }));
+  expect(hash).not.toBe(checkoutRequestFingerprint({ loyalty: { ...loyalty, specialInstructions: 'con sal' } }));
+});

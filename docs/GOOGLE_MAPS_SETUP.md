@@ -23,7 +23,7 @@ Los ejemplos versionados (`config/wingslab.frontend.example.json` y `config/wing
 
 ## APIs y restricciones
 
-Para búsqueda de domicilios y mapas se requieren **Maps JavaScript API** y **Places API (New)**. La búsqueda y la selección usan Places API (New), no Places legacy. El geocodificado inverso que rellena el domicilio al mover el marcador o usar GPS requiere además **Geocoding API**; esta integración no llama Routes API.
+Para búsqueda de domicilios y mapas se requieren **Maps JavaScript API** y **Places API (New)**. La búsqueda y la selección usan Places API (New), no Places legacy. El geocodificado inverso y la ubicación aproximada de la zona requieren **Geocoding API**. El trazado de recorridos usa **Routes API**, que debe estar habilitada y permitida para la clave del navegador.
 
 Restringe la clave por API y por referente HTTP a los orígenes locales durante las pruebas (`http://localhost:3102/*`, `http://localhost:3103/*`, `http://localhost:3104/*`; agrega `127.0.0.1` si también se usa ese hostname). Antes de producción, cambia las restricciones a los dominios HTTPS definitivos y habilita solo las APIs realmente usadas.
 
@@ -35,7 +35,7 @@ La búsqueda Places espera al menos cuatro caracteres, aplica debounce de 500 ms
 
 ## GPS y rutas existentes
 
-El seguimiento de ubicación usa la geolocalización nativa del navegador/dispositivo con permiso del usuario; **no necesita una API de Google**. Dibujar mapas requiere Maps JavaScript; buscar domicilios requiere Places; convertir coordenadas a texto requiere Geocoding API. El código de navegación de repartidor usa `google.maps.DirectionsService`; no llama directamente a Routes API. Si ese recorrido muestra `REQUEST_DENIED`, comprobar si hace falta Directions API (Legacy) o migrar explícitamente el cálculo a Routes API. No se habilita ni se llama Routes API desde esta integración de búsqueda.
+El seguimiento de ubicación usa la geolocalización nativa del navegador/dispositivo con permiso del usuario; **no necesita una API de Google**. Dibujar mapas requiere Maps JavaScript; buscar domicilios requiere Places; geocodificar zonas requiere Geocoding API. La navegación usa `Route.computeRoutes` de Routes API. Si devuelve 403, revisar restricciones HTTP referrer, APIs permitidas, habilitación, facturación y cuota en Google Cloud.
 
 ## Verificación local
 

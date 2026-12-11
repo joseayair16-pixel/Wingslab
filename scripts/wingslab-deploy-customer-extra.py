@@ -78,6 +78,16 @@ def main():
         qr_stage = SOURCE / 'node_modules' / 'qrcode.react'
         qr_stage.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(qr_source, qr_stage)
+        # The customer app also added Phosphor icons after the pinned base
+        # image was built. Stage only the locked package, still fully offline.
+        phosphor_source = ROOT / 'node_modules' / '@phosphor-icons' / 'react'
+        assert phosphor_source.is_dir() and not phosphor_source.is_symlink(), '@phosphor-icons/react must exist in the reviewed local dependency tree'
+        phosphor_version = json.loads((phosphor_source / 'package.json').read_text())['version']
+        lock = json.loads((ROOT / 'package-lock.json').read_text())
+        assert lock['packages']['node_modules/@phosphor-icons/react']['version'] == phosphor_version, '@phosphor-icons/react must match package-lock.json'
+        phosphor_stage = SOURCE / 'node_modules' / '@phosphor-icons' / 'react'
+        phosphor_stage.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(phosphor_source, phosphor_stage)
     # No local JSON configuration (including *.local.host.json) enters the
     # build container; only the reviewed policy module is needed for the build.
     for config in (SOURCE / 'config').glob('*.json'):
@@ -94,7 +104,9 @@ rm -rf /work/node_modules/@sadel
 mkdir -p /work/node_modules/@sadel
 ln -s ../../packages/shared /work/node_modules/@sadel/shared
 if [ '{ROLE}' = 'customer' ]; then
-  rm -rf /work/node_modules/qrcode.react /work/node_modules/firebase /work/node_modules/@firebase /work/node_modules/idb
+  rm -rf /work/node_modules/qrcode.react /work/node_modules/@phosphor-icons/react /work/node_modules/firebase /work/node_modules/@firebase /work/node_modules/idb
+  mkdir -p /work/node_modules/@phosphor-icons
+  cp -a /src/node_modules/@phosphor-icons/react /work/node_modules/@phosphor-icons/react
   cp -a /src/node_modules/qrcode.react /work/node_modules/qrcode.react
   cp -a /src/node_modules/firebase /work/node_modules/firebase
   cp -a /src/node_modules/@firebase /work/node_modules/@firebase

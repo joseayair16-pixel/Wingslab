@@ -16,6 +16,8 @@ export type UnpairDeviceParams = {
   jwt?: string | null;
   fcmToken?: string | null;
   endpoint?: string | null;
+  fcmBindingId?: string | null;
+  endpointBindingId?: string | null;
   timeoutMs?: number;
 };
 
@@ -78,6 +80,8 @@ export async function revokeDevicePush({
   jwt,
   fcmToken,
   endpoint,
+  fcmBindingId,
+  endpointBindingId,
   timeoutMs = 3500,
 }: UnpairDeviceParams): Promise<{ attempted: boolean; success: boolean }> {
   const cleanFcm = fcmToken?.trim() || null;
@@ -111,7 +115,7 @@ export async function revokeDevicePush({
           fetchWithTimeout(`${normalizedApiBase}/notifications/fcm-token`, {
             method: 'DELETE',
             headers: authHeaders,
-            body: JSON.stringify({ token: cleanFcm }),
+            body: JSON.stringify({ token: cleanFcm, ...(fcmBindingId ? { bindingId: fcmBindingId } : {}) }),
             timeoutMs,
           }).then((r) => ({ kind: 'fcm' as const, ok: r.ok }))
         );
@@ -122,7 +126,7 @@ export async function revokeDevicePush({
           fetchWithTimeout(`${normalizedApiBase}/notifications/subscription`, {
             method: 'DELETE',
             headers: authHeaders,
-            body: JSON.stringify({ endpoint: cleanEndpoint }),
+            body: JSON.stringify({ endpoint: cleanEndpoint, ...(endpointBindingId ? { bindingId: endpointBindingId } : {}) }),
             timeoutMs,
           }).then((r) => ({ kind: 'web' as const, ok: r.ok }))
         );
@@ -136,6 +140,8 @@ export async function revokeDevicePush({
           body: JSON.stringify({
             ...(cleanFcm ? { fcmToken: cleanFcm } : {}),
             ...(cleanEndpoint ? { endpoint: cleanEndpoint } : {}),
+            ...(fcmBindingId && cleanFcm ? { fcmBindingId } : {}),
+            ...(endpointBindingId && cleanEndpoint ? { endpointBindingId } : {}),
           }),
           timeoutMs,
         }).then((r) => ({ kind: 'all' as const, ok: r.ok }))
@@ -163,6 +169,8 @@ export async function revokeDevicePush({
           body: JSON.stringify({
             ...(cleanFcm ? { fcmToken: cleanFcm } : {}),
             ...(cleanEndpoint ? { endpoint: cleanEndpoint } : {}),
+            ...(fcmBindingId && cleanFcm ? { fcmBindingId } : {}),
+            ...(endpointBindingId && cleanEndpoint ? { endpointBindingId } : {}),
           }),
           timeoutMs,
         });
@@ -188,9 +196,9 @@ export async function revokeDevicePush({
     savePendingDeviceUnpair({
       fcmToken: fcmOk ? null : cleanFcm,
       endpoint: webOk ? null : cleanEndpoint,
+      fcmBindingId: fcmOk ? null : fcmBindingId,
+      endpointBindingId: webOk ? null : endpointBindingId,
     });
-  } else {
-    clearPendingDeviceUnpair();
   }
 
   return { attempted: true, success: anySuccess };
@@ -199,18 +207,17 @@ export async function revokeDevicePush({
 /**
  * Guarda identificadores de dispositivo pendientes de desvincular cuando falla la red durante logout.
  */
-export function savePendingDeviceUnpair(data: { fcmToken?: string | null; endpoint?: string | null }): void {
+export function savePendingDeviceUnpair(data: PendingDevice): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    const existingRaw = window.localStorage.getItem(PENDING_UNPAIR_STORAGE_KEY);
-    const existing = existingRaw ? JSON.parse(existingRaw) : {};
-    const next = {
-      fcmToken: data.fcmToken || existing.fcmToken || null,
-      endpoint: data.endpoint || existing.endpoint || null,
-    };
-    if (next.fcmToken || next.endpoint) {
-      window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(next));
+    const queue = readPendingQueue();
+    for (const item of [
+      data.fcmToken ? { fcmToken: data.fcmToken, ...(data.fcmBindingId ? { fcmBindingId: data.fcmBindingId } : {}) } : null,
+      data.endpoint ? { endpoint: data.endpoint, ...(data.endpointBindingId ? { endpointBindingId: data.endpointBindingId } : {}) } : null,
+    ]) {
+      if (item && !queue.some((entry) => JSON.stringify(entry) === JSON.stringify(item))) queue.push(item);
     }
+    if (queue.length) window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(queue));
   } catch {
     /* noop */
   }
@@ -220,12 +227,21 @@ export function savePendingDeviceUnpair(data: { fcmToken?: string | null; endpoi
  * Lee identificadores pendientes de desvincular.
  */
 export function readPendingDeviceUnpair(): { fcmToken?: string | null; endpoint?: string | null } | null {
+  return readPendingQueue()[0] || null;
+}
+
+type PendingDevice = { fcmToken?: string | null; endpoint?: string | null; fcmBindingId?: string | null; endpointBindingId?: string | null };
+
+function readPendingQueue(): PendingDevice[] {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
+    if (typeof window === 'undefined' || !window.localStorage) return [];
     const raw = window.localStorage.getItem(PENDING_UNPAIR_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const parsed = raw ? JSON.parse(raw) : [];
+    return (Array.isArray(parsed) ? parsed : [parsed]).filter(
+      (entry): entry is PendingDevice => Boolean(entry && (typeof entry.fcmToken === 'string' || typeof entry.endpoint === 'string')),
+    );
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -246,12 +262,10 @@ export function clearPendingDeviceUnpair(): void {
  * Procesa cualquier desvinculación pendiente cuando vuelve la red.
  */
 export async function flushPendingDeviceUnpair(apiBase: string): Promise<boolean> {
-  const pending = readPendingDeviceUnpair();
-  if (!pending || (!pending.fcmToken && !pending.endpoint)) {
-    return false;
-  }
-
-  try {
+  const snapshot = readPendingQueue();
+  if (!snapshot.length) return false;
+  let allSucceeded = true;
+  for (const pending of snapshot) try {
     const normalizedApiBase = apiBase.replace(/\/+$/, '');
     const res = await fetchWithTimeout(`${normalizedApiBase}/notifications/unpair`, {
       method: 'POST',
@@ -259,18 +273,26 @@ export async function flushPendingDeviceUnpair(apiBase: string): Promise<boolean
       body: JSON.stringify({
         ...(pending.fcmToken ? { fcmToken: pending.fcmToken } : {}),
         ...(pending.endpoint ? { endpoint: pending.endpoint } : {}),
+        ...(pending.fcmBindingId ? { fcmBindingId: pending.fcmBindingId } : {}),
+        ...(pending.endpointBindingId ? { endpointBindingId: pending.endpointBindingId } : {}),
       }),
       timeoutMs: 4000,
     });
 
     if (res.ok) {
-      clearPendingDeviceUnpair();
-      return true;
+      // Another logout may have queued different identifiers during the request.
+      const remaining = readPendingQueue().filter((entry) =>
+        JSON.stringify(entry) !== JSON.stringify(pending),
+      );
+      if (remaining.length) window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(remaining));
+      else clearPendingDeviceUnpair();
+    } else {
+      allSucceeded = false;
     }
   } catch {
-    /* noop */
+    allSucceeded = false;
   }
-  return false;
+  return allSucceeded;
 }
 
 /**
@@ -351,4 +373,48 @@ export function clearStoredPushEndpoint(appPrefix: string): void {
       window.localStorage.removeItem(getPushEndpointStorageKey(appPrefix));
     }
   } catch {}
+}
+
+/** The generation is meaningful only together with the exact device identifier. */
+export function savePushBinding(prefix: string, kind: 'fcm' | 'web', identifier: string, bindingId: unknown): void {
+  try {
+    if (typeof bindingId === 'string' && /^[0-9a-f-]{36}$/i.test(bindingId)) {
+      window.localStorage.setItem(`${prefix}.push_binding.${kind}`, JSON.stringify({ identifier, bindingId }));
+    }
+  } catch {}
+}
+
+export function readPushBinding(prefix: string, kind: 'fcm' | 'web', identifier: string | null): string | null {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(`${prefix}.push_binding.${kind}`) || 'null');
+    return identifier && value?.identifier === identifier && typeof value.bindingId === 'string' ? value.bindingId : null;
+  } catch { return null; }
+}
+
+/**
+ * A late registration response must not publish its binding into another
+ * session. Revoke only the exact generation returned by that response.
+ */
+export async function finishPushRegistration(params: {
+  apiBase: string; prefix: string; kind: 'fcm' | 'web'; identifier: string;
+  authToken: string; bindingId: unknown;
+}): Promise<boolean> {
+  const { apiBase, prefix, kind, identifier, authToken, bindingId } = params;
+  const current = window.localStorage.getItem(`${prefix}.token`);
+  if (current !== authToken) {
+    if (typeof bindingId === 'string') {
+      await revokeDevicePush({
+        apiBase,
+        ...(kind === 'fcm'
+          ? { fcmToken: identifier, fcmBindingId: bindingId }
+          : { endpoint: identifier, endpointBindingId: bindingId }),
+      });
+    }
+    if (window.localStorage.getItem(`${prefix}.token`)) {
+      window.dispatchEvent(new Event('sadel:push-reconcile'));
+    }
+    return false;
+  }
+  savePushBinding(prefix, kind, identifier, bindingId);
+  return true;
 }

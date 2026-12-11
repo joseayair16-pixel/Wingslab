@@ -1,15 +1,14 @@
-throw new GradleException('WingsLab Phase 1: Android blocked pending independent applicationId, Firebase and signing identity.')
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "app.sadel.restaurant"
+    namespace = "com.wingslab.restaurante"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.sadel.restaurant"
+        applicationId "com.wingslab.restaurante"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 1
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -19,10 +18,10 @@ android {
     }
     signingConfigs {
         release {
-            storeFile file(System.getenv('SADEL_KEYSTORE_PATH') ?: '../../../../android-keystore/restaurant-release.keystore')
-            storePassword System.getenv('SADEL_KEYSTORE_PASSWORD')
-            keyAlias 'sadel-restaurant'
-            keyPassword System.getenv('SADEL_KEYSTORE_PASSWORD')
+            storeFile file(System.getenv('WINGSLAB_KEYSTORE_PATH') ?: '../../../../android-keystore/wingslab-restaurante-release.keystore')
+            storePassword System.getenv('WINGSLAB_KEYSTORE_PASSWORD')
+            keyAlias 'wingslab-restaurante'
+            keyPassword System.getenv('WINGSLAB_KEYSTORE_PASSWORD')
         }
     }
     buildTypes {
@@ -53,7 +52,7 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
-    // Necesario para SaDelMessagingService (receptor FCM propio de la alarma
+    // Necesario para WingsLabMessagingService (receptor FCM propio de la alarma
     // continua). El plugin de push lo expone como `implementation`, por lo que
     // no es visible desde el módulo app salvo que se declare aquí.
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
@@ -61,11 +60,40 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
+// Firebase solo puede aplicarse si google-services.json declara ESTE
+// applicationId. Un archivo de un paquete anterior hace fallar la tarea
+// processDebugGoogleServices con un mensaje que no explica nada, así que aquí se
+// detecta y se explica cómo resolverlo. Con -PwingslabSkipGoogleServices=true
+// se permite compilar para probar el panel (sin push) mientras se regenera el
+// archivo en Firebase.
 try {
     def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
+    def currentApplicationId = android.defaultConfig.applicationId
+    if (servicesJSON.exists() && servicesJSON.text) {
+        def configuredPackages = []
+        try {
+            def parsed = new groovy.json.JsonSlurper().parse(servicesJSON)
+            configuredPackages = (parsed.client ?: [])
+                .collect { it?.client_info?.android_client_info?.package_name }
+                .findAll { it }
+        } catch (Exception ignored) {
+            configuredPackages = []
+        }
+        if (configuredPackages.contains(currentApplicationId)) {
+            apply plugin: 'com.google.gms.google-services'
+        } else if (project.hasProperty('wingslabSkipGoogleServices') &&
+                project.property('wingslabSkipGoogleServices').toString() == 'true') {
+            logger.warn("[WingsLab] google-services.json no corresponde a ${currentApplicationId} " +
+                "(${configuredPackages.join(', ')}); se compila SIN notificaciones push.")
+        } else {
+            throw new GradleException(
+                "[WingsLab] google-services.json declara ${configuredPackages.join(', ') ?: 'ningún paquete'} " +
+                "pero la app usa ${currentApplicationId}. Regenera el archivo en Firebase para ese paquete " +
+                "o compila con -PwingslabSkipGoogleServices=true (sin push).")
+        }
     }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+} catch (GradleException failure) {
+    throw failure
+} catch (Exception missing) {
+    logger.info("google-services.json no encontrado; se compila sin notificaciones push.")
 }

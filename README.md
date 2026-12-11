@@ -1,108 +1,71 @@
-# 🚀 SaDeL - Multi-Region Delivery Platform
+# WingsLab
 
-> **WingsLab — aislamiento en curso.** Las instrucciones SaDeL siguientes son
-> históricas: no iniciar servicios, restaurar datos ni desplegar con ellas.
-> Consultar [el protocolo de aislamiento](docs/AISLAMIENTO_WINGSLAB.md).
-> La ejecución local todavía no está autorizada.
+WingsLab es una plataforma local-first para pedidos y operación de restaurante,
+con aplicaciones web para comensales y restaurantes, una API backend y servicios
+auxiliares para persistencia y tiempo real.
 
-**Professional-Grade Delivery Management System** designed for robustness, scalability, and zero technical debt.
+> Este repositorio conserva documentación y artefactos históricos de SaDeL.
+> Para instrucciones vigentes, empieza por [`AGENTS.md`](AGENTS.md) y
+> [`docs/README.md`](docs/README.md). No uses guías antiguas de despliegue,
+> Docker o configuración como si describieran el entorno actual.
 
-## 📋 Project Structure
+## Desarrollo local
 
-```
-sadel-monorepo/
-├── packages/
-│   ├── backend/              # Fastify + Node.js API
-│   ├── shared/               # Shared types & utilities
-│   ├── web-restaurant/       # Restaurant portal (Next.js)
-│   ├── web-customer/         # Customer portal (Next.js)
-│   └── web-driver/           # Driver portal (Next.js)
-├── infrastructure/
-│   ├── docker/               # Docker configurations
-│   └── database/             # Database migrations & schemas
-├── .github/workflows/        # CI/CD pipelines
-└── docs/                     # Documentation
+Requisitos: macOS, Docker Desktop con el contexto `desktop-linux`, Node.js y npm.
+
+```sh
+bash scripts/wingslab-dev.sh all start
 ```
 
-## 🏗️ Technology Stack
+Servicios web/API:
 
-### Backend
-- **Runtime**: Node.js 18+
-- **Framework**: Fastify
-- **Language**: TypeScript
-- **Database**: PostgreSQL 16
-- **Cache**: Redis 7
-- **ORM**: Prisma
-- **Real-time**: Socket.io
-- **Task Queue**: Bull/BullMQ
-- **Authentication**: JWT
+| Servicio | URL local |
+| --- | --- |
+| Backend | http://localhost:3101 |
+| Restaurante | http://localhost:3102 |
+| Comensal | http://localhost:3103 |
 
-### Frontend
-- **Framework**: Next.js 14 (App Router)
-- **UI Library**: React 18
-- **Language**: TypeScript
-- **Styling**: TailwindCSS
-- **State Management**: Zustand
-- **HTTP Client**: Axios + SWR
-- **Real-time**: Socket.io Client
-- **Maps**: Mapbox / Google Maps
+Para cambios de backend:
 
-## 🚀 Quick Start
-
-### Prerequisites
-- Node.js >= 18.0.0
-- npm >= 9.0.0
-- Docker & Docker Compose
-- Git
-
-### Development Setup
-
-1. **Install dependencies**
-```bash
-npm install
+```sh
+bash scripts/wingslab-dev.sh backend compile
 ```
 
-2. **Setup environment variables**
-```bash
-cp .env.example .env.local
+Consulta [`docs/DESARROLLO_WEB_LOCAL.md`](docs/DESARROLLO_WEB_LOCAL.md) para
+detalles del ciclo de desarrollo. No ejecutes comandos de producción, limpiezas
+de imágenes, migraciones manuales o flujos que generen pedidos/notificaciones
+reales sin autorización explícita.
+
+## Componentes principales
+
+- `packages/backend`: API Fastify, Prisma, PostgreSQL y Redis.
+- `packages/web-customer`: aplicación web para comensales.
+- `packages/web-restaurant`: panel web para restaurantes.
+- `packages/shared`: código compartido entre paquetes.
+- `infrastructure/runtime`: runtime local/aislado basado en Docker Compose.
+- `scripts/wingslab-dev.sh`: entrada recomendada para desarrollo local.
+
+Las aplicaciones Android y algunas carpetas auxiliares se conservan como
+material heredado o trabajo pendiente; no forman parte del flujo web local
+descrito arriba.
+
+## Configuración y seguridad
+
+La configuración local vive en archivos ignorados por git. Usa los ejemplos
+aprobados y las instrucciones del protocolo; nunca copies secretos a `.env`,
+documentación, capturas o commits. No publiques credenciales ni el contenido de
+`config/wingslab.local.json`.
+
+## Validación
+
+Las pruebas herméticas del backend pueden ejecutarse con:
+
+```sh
+cd packages/backend
+WINGSLAB_MODE=test NODE_ENV=test ../../node_modules/.bin/jest \
+  --config jest.hermetic.config.cjs --runInBand
 ```
 
-3. **Start services with Docker**
-```bash
-npm run docker:up
-```
-
-4. **Run migrations**
-```bash
-npm run db:migrate
-```
-
-5. **Start development servers**
-```bash
-npm run dev
-```
-
-## 🔧 Available Commands
-
-```bash
-npm run dev              # Start all services in development
-npm run build            # Build all packages
-npm run lint             # Run ESLint
-npm run format           # Format code with Prettier
-npm run type-check       # TypeScript type checking
-npm run docker:up        # Start Docker services
-npm run docker:down      # Stop Docker services
-```
-
-## 📊 Scalability Features
-
-- **Horizontal Scaling**: Microservices-ready architecture
-- **Caching Layer**: Redis for performance
-- **Database Optimization**: Indexed queries, connection pooling
-- **Real-time Updates**: WebSocket-based notifications
-- **Async Processing**: Background jobs with Bull
-
----
-
-**Version**: 1.0.0-alpha
-**Last Updated**: April 2026
+Consulta [`docs/VALIDACION_PREPRODUCCION.md`](docs/VALIDACION_PREPRODUCCION.md)
+antes de considerar cualquier lanzamiento. La validación local no autoriza ni
+sustituye una publicación.

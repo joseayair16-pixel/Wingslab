@@ -2,12 +2,19 @@ import { UserRole } from '@prisma/client';
 import { buildApp } from '../app';
 import { prisma } from '../config/database';
 
+jest.mock('../services/account-session.service', () => ({
+  ...jest.requireActual('../services/account-session.service'),
+  // Estas suites prueban reglas de negocio; la verificación de sesión HTTP
+  // tiene su propia suite en middleware/account-session-auth.unit.test.ts.
+  verifyAccountSession: jest.fn().mockResolvedValue(true),
+}));
+
 describe('directorio de clientes', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   beforeAll(async () => { app = await buildApp({ enableRateLimit: false, enableSocketIO: false, enableJobs: false }); });
   afterAll(async () => { await app.close(); });
   beforeEach(() => {
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE', role: 'RESTAURANT' } as never);
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({ id: 'restaurant-1', userId: 'owner', status: 'ACTIVE' } as never);
   });
   afterEach(() => jest.restoreAllMocks());
@@ -26,6 +33,7 @@ describe('directorio de clientes', () => {
 
   it('exige rol de restaurante y valida el motivo antes de escribir', async () => {
     const tx = jest.spyOn(prisma, '$transaction');
+    jest.mocked(prisma.user.findUnique).mockResolvedValueOnce({ status: 'ACTIVE', role: 'CUSTOMER' } as never);
     const denied = await app.inject({ method: 'POST', url: '/restaurant-panel/directorio-clientes/customer-1/suspender', headers: { authorization: `Bearer ${token(UserRole.CUSTOMER)}` }, payload: { reason: 'Motivo válido' } });
     expect(denied.statusCode).toBe(403);
     const invalid = await app.inject({ method: 'POST', url: '/restaurant-panel/directorio-clientes/customer-1/suspender', headers: { authorization: `Bearer ${token()}` }, payload: { reason: 'no' } });

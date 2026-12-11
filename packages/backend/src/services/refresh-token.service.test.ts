@@ -8,7 +8,6 @@ import {
 
 const mockFindUnique = jest.spyOn(prisma.refreshToken, 'findUnique');
 const mockCreate = jest.spyOn(prisma.refreshToken, 'create');
-const mockUpdate = jest.spyOn(prisma.refreshToken, 'update');
 const mockUpdateMany = jest.spyOn(prisma.refreshToken, 'updateMany');
 const mockTransaction = jest.spyOn(prisma, '$transaction');
 
@@ -18,6 +17,7 @@ function storedRow(overrides: { token: string; revokedAt?: Date | null; expiresA
     userId: 'user-1',
     revokedAt: overrides.revokedAt ?? null,
     createdAt: new Date(),
+    expiresAt: new Date(Date.now() + 999_999),
     ...overrides,
   };
 }
@@ -46,10 +46,10 @@ describe('refresh-token.service', () => {
         ? (Promise.resolve(storedRow({ token: hashToken(rawOld) })) as never)
         : (Promise.resolve(null) as never);
     });
-    mockUpdate.mockResolvedValue(storedRow({ token: hashToken(rawOld) }) as never);
+    mockUpdateMany.mockResolvedValue({ count: 1 } as never);
     mockCreate.mockResolvedValue(storedRow({ token: 'new-hash' }) as never);
     mockTransaction.mockImplementation(
-      (fn: any) => Promise.resolve(fn({ refreshToken: { update: mockUpdate, create: mockCreate } })),
+      (fn: any) => Promise.resolve(fn({ refreshToken: { updateMany: mockUpdateMany, create: mockCreate } })),
     );
 
     const result = await validateAndRotateRefreshToken(rawOld);
@@ -58,8 +58,11 @@ describe('refresh-token.service', () => {
     expect(result?.userId).toBe('user-1');
     expect(result?.refreshToken).toBeTruthy();
     expect(mockTransaction).toHaveBeenCalledTimes(1);
-    expect(mockUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'refresh-1' }, data: { revokedAt: expect.any(Date) } }),
+    expect(mockUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'refresh-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+        data: { revokedAt: expect.any(Date) },
+      }),
     );
     const createdToken = mockCreate.mock.calls[0][0]?.data?.token;
     expect(createdToken).toBe(hashToken(result?.refreshToken as string));
@@ -74,10 +77,10 @@ describe('refresh-token.service', () => {
           ) as never)
         : (Promise.resolve(null) as never);
     });
-    mockUpdate.mockResolvedValue({} as never);
+    mockUpdateMany.mockResolvedValue({ count: 1 } as never);
     mockCreate.mockResolvedValue({} as never);
     mockTransaction.mockImplementation(
-      (fn: any) => Promise.resolve(fn({ refreshToken: { update: mockUpdate, create: mockCreate } })),
+      (fn: any) => Promise.resolve(fn({ refreshToken: { updateMany: mockUpdateMany, create: mockCreate } })),
     );
 
     const result = await validateAndRotateRefreshToken(legacyRaw);
@@ -94,13 +97,53 @@ describe('refresh-token.service', () => {
       storedRow({ token: 'h', revokedAt: new Date() }) as never,
     );
     expect(await validateAndRotateRefreshToken('anything')).toBeNull();
-    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockUpdateMany).not.toHaveBeenCalled();
 
     mockFindUnique.mockResolvedValue(
       storedRow({ token: 'h2', expiresAt: new Date(Date.now() - 1000) }) as never,
     );
     expect(await validateAndRotateRefreshToken('anything')).toBeNull();
-    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('solo crea un sucesor cuando dos peticiones leen el mismo token', async () => {
+    mockFindUnique.mockResolvedValue(storedRow({ token: 'hash' }) as never);
+    mockUpdateMany.mockResolvedValueOnce({ count: 1 } as never).mockResolvedValueOnce({ count: 0 } as never);
+    mockCreate.mockResolvedValue({} as never);
+    mockTransaction.mockImplementation(
+      (fn: any) => Promise.resolve(fn({ refreshToken: { updateMany: mockUpdateMany, create: mockCreate } })),
+    );
+
+    const results = await Promise.all([
+      validateAndRotateRefreshToken('raw-token'),
+      validateAndRotateRefreshToken('raw-token'),
+    ]);
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(results.filter((result) => result === null)).toHaveLength(1);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('no crea sucesor si el token deja de estar vigente antes de reclamarlo', async () => {
+    mockFindUnique.mockResolvedValue(storedRow({ token: 'hash' }) as never);
+    mockUpdateMany.mockResolvedValue({ count: 0 } as never);
+    mockTransaction.mockImplementation(
+      (fn: any) => Promise.resolve(fn({ refreshToken: { updateMany: mockUpdateMany, create: mockCreate } })),
+    );
+
+    expect(await validateAndRotateRefreshToken('raw-token')).toBeNull();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('propaga errores al crear el sucesor dentro de la transacción', async () => {
+    mockFindUnique.mockResolvedValue(storedRow({ token: 'hash' }) as never);
+    mockUpdateMany.mockResolvedValue({ count: 1 } as never);
+    mockCreate.mockRejectedValue(new Error('create failed') as never);
+    mockTransaction.mockImplementation(
+      (fn: any) => Promise.resolve(fn({ refreshToken: { updateMany: mockUpdateMany, create: mockCreate } })),
+    );
+
+    await expect(validateAndRotateRefreshToken('raw-token')).rejects.toThrow('create failed');
   });
 
   it('revoca por hash y también por valor en claro (legado)', async () => {

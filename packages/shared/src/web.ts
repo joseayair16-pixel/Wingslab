@@ -73,8 +73,7 @@ export type AuthResponse = {
 export type UploadAssetKind =
   | 'restaurant-logo'
   | 'restaurant-cover'
-  | 'product-image'
-  | 'payment-proof';
+  | 'product-image';
 
 export type UploadAssetResponse = {
   success: true;
@@ -86,7 +85,7 @@ export type UploadAssetResponse = {
     height?: number;
     bytes?: number;
     provider: 'cloudinary' | 'memory';
-    deliveryType: 'upload' | 'authenticated';
+    deliveryType: 'upload';
   };
 };
 
@@ -299,15 +298,23 @@ export function persistStoredSession(params: {
   token: string;
   refreshToken?: string;
   user: AuthUser;
+  replaceRefreshToken?: boolean;
 }): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(`${params.storageKey}.apiBase`, params.apiBase);
-      window.localStorage.setItem(`${params.storageKey}.token`, params.token);
+      if (params.replaceRefreshToken) {
+        window.localStorage.setItem(`${params.storageKey}.sessionId`, `${Date.now()}-${Math.random()}-${Math.random()}`);
+      }
       if (params.refreshToken) {
         window.localStorage.setItem(`${params.storageKey}.refreshToken`, params.refreshToken);
+      } else if (params.replaceRefreshToken) {
+        window.localStorage.removeItem(`${params.storageKey}.refreshToken`);
       }
       window.localStorage.setItem(`${params.storageKey}.user`, JSON.stringify(params.user));
+      // Token is the cross-tab commit notification: publish it only after the
+      // matching identity and refresh credential have been stored.
+      window.localStorage.setItem(`${params.storageKey}.token`, params.token);
     }
   } catch (error) {
     console.error('Error writing session to localStorage:', error);
@@ -330,6 +337,7 @@ export function clearStoredSession(storageKey: string): void {
       window.localStorage.removeItem(`${storageKey}.token`);
       window.localStorage.removeItem(`${storageKey}.refreshToken`);
       window.localStorage.removeItem(`${storageKey}.user`);
+      window.localStorage.removeItem(`${storageKey}.sessionId`);
     }
   } catch (error) {
     console.error('Error clearing session from localStorage:', error);
@@ -344,9 +352,11 @@ function getCacheKey(apiBase: string, path: string): string {
 }
 
 export type RefreshConfig = {
+  storageKey?: string;
   refreshToken: string | (() => string | null | undefined);
   onRefreshed: (accessToken: string, newRefreshToken: string) => void;
   onRefreshFailed: () => void;
+  isCurrent?: (accessToken: string, refreshToken: string | null | undefined) => boolean;
 };
 
 // Optional app-wide default used when an individual call doesn't supply its own
@@ -391,6 +401,10 @@ export async function refreshAccessToken(
 
   const task = (async (): Promise<RefreshOutcome> => {
     const maxAttempts = 3;
+    // A failed transport or server response does not prove that the server
+    // rolled back. If a later retry rejects the old credential, the first
+    // attempt may have committed and lost its response.
+    let ambiguousAttempt = false;
     for (let i = 0; i < maxAttempts; i += 1) {
       let res: Response;
       try {
@@ -407,6 +421,7 @@ export async function refreshAccessToken(
           clearTimeout(timer);
         }
       } catch {
+        ambiguousAttempt = true;
         // Red caída o timeout: reintentar con backoff, nunca desloguear por esto.
         if (i < maxAttempts - 1) {
           await wait(400 * (i + 1));
@@ -416,6 +431,7 @@ export async function refreshAccessToken(
       }
 
       if (res.status === 429 || res.status >= 500) {
+        ambiguousAttempt = true;
         if (i < maxAttempts - 1) {
           await wait(500 * (i + 1));
           continue;
@@ -434,7 +450,7 @@ export async function refreshAccessToken(
         return { ok: true, token: payload.data.token, refreshToken: payload.data.refreshToken || refreshToken };
       }
       // 4xx o 200 inválido: el servidor rechazó el refresh de forma definitiva.
-      return { ok: false, definitive: true };
+      return { ok: false, definitive: !ambiguousAttempt };
     }
     return { ok: false, definitive: false };
   })();
@@ -447,6 +463,65 @@ export async function refreshAccessToken(
   }
 }
 
+/** Serialize refresh and logout across tabs. Never rotate without cross-tab locking. */
+async function coordinatedRefresh(apiBase: string, storageKey: string, token: string, refreshToken: string, timeoutMs: number): Promise<RefreshOutcome> {
+  if (typeof navigator === 'undefined' || !navigator.locks?.request) return { ok: false, definitive: false };
+  const sessionId = window.localStorage.getItem(`${storageKey}.sessionId`);
+  return navigator.locks.request(`wingslab:session:${storageKey}`, async () => {
+    const current = readStoredSession(storageKey);
+    if (window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId || !current.token || !current.refreshToken) {
+      return { ok: false, definitive: false };
+    }
+    if (current.token !== token || current.refreshToken !== refreshToken) {
+      // Legacy sessions without an identity marker cannot safely adopt another tab's session.
+      return sessionId ? { ok: true, token: current.token, refreshToken: current.refreshToken } : { ok: false, definitive: false };
+    }
+    const outcome = await refreshAccessToken(apiBase, refreshToken, timeoutMs);
+    const latest = readStoredSession(storageKey);
+    if (window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId || latest.token !== token || latest.refreshToken !== refreshToken) {
+      return { ok: false, definitive: false };
+    }
+    if (outcome.ok) {
+      window.localStorage.setItem(`${storageKey}.refreshToken`, outcome.refreshToken);
+      // Publish the access token last: other tabs use its storage event as
+      // the notification that the corresponding refresh token is available.
+      window.localStorage.setItem(`${storageKey}.token`, outcome.token);
+    }
+    return outcome;
+  });
+}
+
+/** Remote logout retains the local session if revocation cannot be confirmed. */
+export async function logoutStoredSession(apiBase: string, storageKey: string, expectedToken: string): Promise<'closed' | 'changed'> {
+  const initial = readStoredSession(storageKey);
+  const sessionId = window.localStorage.getItem(`${storageKey}.sessionId`);
+  if (!initial.token || initial.token !== expectedToken) return 'changed';
+  if (typeof navigator === 'undefined' || !navigator.locks?.request) throw new Error('No se puede cerrar la sesión de forma segura en este navegador.');
+  return navigator.locks.request(`wingslab:session:${storageKey}`, async () => {
+    const current = readStoredSession(storageKey);
+    if (!current.token || window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId ||
+        (!sessionId && (current.token !== initial.token || current.refreshToken !== initial.refreshToken))) return 'changed';
+    if (!current.refreshToken) throw new Error('La sesión no admite cierre remoto.');
+    if (current.refreshToken) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch(`${apiBase}/auth/logout`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ refreshToken: current.refreshToken }), signal: controller.signal,
+          cache: 'no-store', credentials: 'omit',
+        });
+        if (!response.ok) throw new Error('No se confirmó el cierre remoto.');
+      } finally { clearTimeout(timer); }
+    }
+    const latest = readStoredSession(storageKey);
+    if (latest.token !== current.token || latest.refreshToken !== current.refreshToken ||
+        window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId) return 'changed';
+    clearStoredSession(storageKey);
+    return 'closed';
+  });
+}
+
 /** Socket mínimo necesario para la recuperación de autenticación. */
 export type ReconnectableSocket = {
   disconnect: () => void;
@@ -457,6 +532,40 @@ export type ReconnectableSocket = {
 export type SocketSessionOutcome =
   | { ok: true; token: string }
   | { ok: false; definitive: boolean };
+
+/** Bind control events to the session that created this socket, not a later login. */
+export function createSocketSessionHandler(params: {
+  apiBase: string;
+  storageKey: string;
+  socket: ReconnectableSocket;
+  isActive?: () => boolean;
+  onLoggedOut: () => void;
+  onStatus?: (status: 'reconnecting' | 'idle') => void;
+}): (event: { reason?: string }) => void {
+  const initial = readStoredSession(params.storageKey);
+  const sessionId = window.localStorage.getItem(`${params.storageKey}.sessionId`);
+  let handling = false;
+  const current = () => {
+    const session = readStoredSession(params.storageKey);
+    return !!session.token && (params.isActive?.() ?? true) &&
+      window.localStorage.getItem(`${params.storageKey}.sessionId`) === sessionId &&
+      (sessionId !== null || session.token === initial.token);
+  };
+  return (event) => {
+    if (!current() || (event?.reason !== 'expired' && event?.reason !== 'revoked')) return;
+    if (event.reason === 'revoked') {
+      params.socket.disconnect();
+      clearStoredSession(params.storageKey);
+      params.onLoggedOut();
+      return;
+    }
+    if (handling) return;
+    handling = true;
+    void handleSocketUnauthorized({ ...params, isActive: current, onLoggedOut: () => {
+      if (current()) params.onLoggedOut();
+    } }).finally(() => { handling = false; });
+  };
+}
 
 /**
  * Renueva la sesión guardada para reautenticar un socket rechazado
@@ -477,19 +586,23 @@ export async function refreshStoredSessionForSocket(params: {
       return { ok: false, definitive: true };
     }
     const stored = readStoredSession(params.storageKey);
+    const sessionId = window.localStorage.getItem(`${params.storageKey}.sessionId`);
     if (!stored.refreshToken) return { ok: false, definitive: true };
-    const outcome = await refreshAccessToken(
+    const outcome = await coordinatedRefresh(
       params.apiBase,
+      params.storageKey,
+      stored.token || '',
       stored.refreshToken,
       Math.max(0, params.timeoutMs ?? 15_000),
     );
-    if (!outcome.ok) return { ok: false, definitive: outcome.definitive };
-    try {
-      window.localStorage.setItem(`${params.storageKey}.token`, outcome.token);
-      window.localStorage.setItem(`${params.storageKey}.refreshToken`, outcome.refreshToken);
-    } catch {
-      /* almacenamiento bloqueado: se sigue con el token en memoria */
+    const current = readStoredSession(params.storageKey);
+    if (window.localStorage.getItem(`${params.storageKey}.sessionId`) !== sessionId) {
+      return { ok: false, definitive: false };
     }
+    const unchanged = current.token === stored.token && current.refreshToken === stored.refreshToken;
+    const alreadyApplied = outcome.ok && current.token === outcome.token && current.refreshToken === outcome.refreshToken;
+    if (!unchanged && !alreadyApplied) return { ok: false, definitive: false };
+    if (!outcome.ok) return { ok: false, definitive: outcome.definitive };
     try {
       if (typeof CustomEvent !== 'undefined') {
         window.dispatchEvent(new CustomEvent<string>('sadel:token-refreshed', { detail: outcome.token }));
@@ -620,24 +733,37 @@ export async function requestJson<T>(params: {
       }
 
       const refreshConfig = params.refreshConfig ?? defaultRefreshConfig;
-      if (!response.ok && response.status === 401 && refreshConfig && attempt === 0) {
+      const sessionRequest = !!params.token && !/^\/auth\/(?:login|complete-register|reset-password|sms-otp|refresh)(?:[/?]|$)/.test(params.path);
+      let staleSession = false;
+      if (sessionRequest && refreshConfig?.isCurrent &&
+          !refreshConfig.isCurrent(currentToken!, resolveRefreshToken(refreshConfig))) {
+        staleSession = true;
+      }
+      if (!staleSession && !response.ok && response.status === 401 && sessionRequest && refreshConfig && attempt === 0) {
         const storedRefreshToken = resolveRefreshToken(refreshConfig);
-        if (!storedRefreshToken) {
+        if (refreshConfig.isCurrent && !refreshConfig.isCurrent(currentToken!, storedRefreshToken)) {
+          staleSession = true;
+        } else if (!storedRefreshToken) {
           refreshConfig.onRefreshFailed();
         } else {
-          const outcome = await refreshAccessToken(params.apiBase, storedRefreshToken, timeoutMs);
-          if (outcome.ok) {
+          const outcome = refreshConfig.storageKey
+            ? await coordinatedRefresh(params.apiBase, refreshConfig.storageKey, currentToken!, storedRefreshToken, timeoutMs)
+            : await refreshAccessToken(params.apiBase, storedRefreshToken, timeoutMs);
+          const unchanged = !refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken!, storedRefreshToken);
+          const alreadyApplied = outcome.ok && refreshConfig.isCurrent?.(outcome.token, outcome.refreshToken);
+          if (!unchanged && !alreadyApplied) {
+            staleSession = true;
+          } else if (outcome.ok) {
             refreshConfig.onRefreshed(outcome.token, outcome.refreshToken);
             currentToken = outcome.token;
             continue;
-          }
-          if (outcome.definitive) {
+          } else if (outcome.definitive) {
             // Otra pestaña o contexto pudo rotar mientras tanto (la rotación
             // es single-use y el vuelo compartido solo cubre un contexto JS):
             // si lo almacenado cambió, reintentar UNA vez con el vigente antes
             // de sentenciar la sesión. Acotado: un solo reintento extra.
             const current = resolveRefreshToken(refreshConfig);
-            if (current && current !== storedRefreshToken) {
+            if (!refreshConfig.isCurrent && current && current !== storedRefreshToken) {
               const retry = await refreshAccessToken(params.apiBase, current, timeoutMs);
               if (retry.ok) {
                 refreshConfig.onRefreshed(retry.token, retry.refreshToken);
@@ -651,12 +777,15 @@ export async function requestJson<T>(params: {
           }
         }
       }
+      if (staleSession) {
+        throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
+      }
 
       const rawBody = await response.text();
       const payload = rawBody ? (JSON.parse(rawBody) as T | ApiErrorResponse) : null;
 
       if (!response.ok) {
-        if (response.status === 401 && !refreshTransientFailure) {
+        if (response.status === 401 && sessionRequest && !refreshTransientFailure) {
           // Session no longer valid (e.g. user deleted): notify the app to log out.
           notifySessionExpired();
         }
@@ -813,9 +942,20 @@ export async function submitReview(params: {
   // Igual que en requestJson: un refresh que falla por causa transitoria no
   // debe cerrar la sesión; solo un rechazo definitivo lo justifica.
   let refreshTransientFailure = false;
+  let expectedSessionToken = initialToken;
 
   if (response.status === 401 && refreshToken) {
-    const outcome = await refreshAccessToken(params.apiBase, refreshToken, timeoutMs);
+    const beforeRefresh = readStoredSession(params.storageKey);
+    if (beforeRefresh.token !== initialToken || beforeRefresh.refreshToken !== refreshToken) {
+      return { ok: false, message: 'La sesión cambió durante la solicitud.' };
+    }
+    const outcome = await coordinatedRefresh(params.apiBase, params.storageKey, initialToken, refreshToken, timeoutMs);
+    const current = readStoredSession(params.storageKey);
+    const unchanged = current.token === initialToken && current.refreshToken === refreshToken;
+    const alreadyApplied = outcome.ok && current.token === outcome.token && current.refreshToken === outcome.refreshToken;
+    if (!unchanged && !alreadyApplied) {
+      return { ok: false, message: 'La sesión cambió durante la solicitud.' };
+    }
     if (outcome.ok) {
       const newToken = outcome.token;
       const newRefreshToken = outcome.refreshToken;
@@ -830,6 +970,7 @@ export async function submitReview(params: {
         });
       }
       params.onTokenRefreshed?.(newToken, newRefreshToken);
+      expectedSessionToken = newToken;
       response = await doSubmit(newToken);
     } else if (!outcome.definitive) {
       // Fallo transitorio (red/timeout/5xx): no desloguear; el 401 original se
@@ -848,6 +989,9 @@ export async function submitReview(params: {
     // Non-JSON body — fall back to generic message
   }
 
+  if (readStoredSession(params.storageKey).token !== expectedSessionToken) {
+    return { ok: false, message: 'La sesión cambió durante la solicitud.' };
+  }
   if (response.ok && body?.success !== false) {
     return { ok: true };
   }
@@ -858,6 +1002,10 @@ export async function submitReview(params: {
   }
 
   if (response.status === 401) {
+    const current = readStoredSession(params.storageKey);
+    if (current.token !== expectedSessionToken) {
+      return { ok: false, message: 'La sesión cambió durante la solicitud.' };
+    }
     if (!refreshTransientFailure) {
       params.onSessionExpired?.();
       return { ok: false, message: 'Tu sesión ha expirado. Inicia sesión de nuevo.' };
@@ -940,7 +1088,7 @@ export async function uploadMediaAsset(params: {
   url: string;
   publicId: string;
   provider: 'cloudinary' | 'memory' | 'inline';
-  deliveryType?: 'upload' | 'authenticated';
+  deliveryType?: 'upload';
 }> {
   try {
     const payload = await requestJson<UploadAssetResponse>({

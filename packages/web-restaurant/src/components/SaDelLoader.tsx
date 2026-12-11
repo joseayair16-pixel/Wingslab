@@ -3,6 +3,7 @@
 import { memo, useState } from 'react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
+import { RestaurantLoadingContent } from './RestaurantLoadingContent';
 
 export const SaDelLoader = memo(function SaDelLoader({
   className = '',
@@ -16,6 +17,14 @@ export const SaDelLoader = memo(function SaDelLoader({
   fullScreen?: boolean;
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
+
+  if (fullScreen) {
+    return (
+      <div className={`wl-restaurant-loading-screen ${className}`} role="status" aria-label="Cargando WingsLab Restaurante">
+        <RestaurantLoadingContent />
+      </div>
+    );
+  }
 
   const logoHeightClass = size === 'sm' ? 'h-7' : size === 'lg' ? 'h-16' : 'h-11';
   const textClass =

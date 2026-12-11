@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, Check, Gift, ScanLine, X } from 'lucide-react';
 import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
-import { SectionHeader } from '../SectionHeader';
+import styles from './SectionSurfaces.module.css';
 
 type Preview = {
   customerName: string;
@@ -216,8 +216,10 @@ export function InPersonSalesSection({ apiBase, token }: { apiBase: string; toke
     };
   }, [showScanner, verify]);
 
-  return <section className="wl-campaigns wl-inperson" aria-labelledby="inperson-title">
-    <SectionHeader title="Ventas en el local" titleId="inperson-title" icon={<Award />} />
+  return <section className={`wl-campaigns wl-inperson ${styles.inPerson}`} aria-labelledby="inperson-title">
+    <header className="wl-orders-heading">
+      <div className="wl-orders-heading-copy"><span className="wl-orders-heading-icon"><Award aria-hidden="true" /></span><div><h1 id="inperson-title">Ventas en el local</h1><p>Registra sellos y consulta la actividad reciente.</p></div></div>
+    </header>
     {error && <p role="alert" className="wl-campaign-feedback is-error">{error}</p>}
     {notice && <p role="status" className="wl-campaign-feedback">{notice}</p>}
     <div className="wl-inperson-grid">

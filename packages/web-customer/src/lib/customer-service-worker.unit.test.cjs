@@ -15,8 +15,80 @@ function loadHandlers(overrides = {}, globals = {}) {
   const context = { self, URL, Response, AbortSignal, console, ...globals };
   vm.runInNewContext(source, context);
   handlers.reportSubscription = context.reportSubscriptionToBackend;
+  handlers.rememberWorkerBinding = context.rememberWorkerBinding;
+  handlers.flushWorkerUnpairs = context.flushWorkerUnpairs;
   return handlers;
 }
+
+test('push replaces legacy branding but preserves custom images and payload data', async () => {
+  for (const [icon, badge, expectedIcon, expectedBadge] of [
+    [undefined, undefined, '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
+    ['/app-icon-192.png?v=1', '/badge.png', '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
+    ['https://example.com/custom.png', '/custom.png', 'https://example.com/custom.png', '/custom.png'],
+  ]) {
+    let shown;
+    const { push } = loadHandlers({ registration: {
+      async showNotification(title, options) { shown = { title, options }; },
+    } });
+    let completed;
+    push({ data: { json: () => ({ icon, badge, data: { orderId: '123' } }) }, waitUntil: (p) => { completed = p; } });
+    await completed;
+    assert.equal(shown.options.icon, expectedIcon);
+    assert.equal(shown.options.badge, expectedBadge);
+    assert.equal(shown.options.data.orderId, '123');
+  }
+});
+
+test('worker journals a late generation while offline and retries without deleting newer entries', async () => {
+  const records = new Map([['push', { token: 'new-session' }]]);
+  function database() {
+    return {
+      close() {},
+      transaction() {
+        const tx = {};
+        const store = {
+          get(key) {
+            const request = { result: records.get(key) };
+            queueMicrotask(() => request.onsuccess?.());
+            return request;
+          },
+          getAllKeys() { return { result: [...records.keys()].sort() }; },
+          getAll() { return { result: [...records.keys()].sort().map(key => records.get(key)) }; },
+          put(value, key) { records.set(key, value); },
+          delete(key) { records.delete(key); },
+        };
+        tx.objectStore = () => store;
+        setImmediate(() => tx.oncomplete?.());
+        return tx;
+      },
+    };
+  }
+  let online = false;
+  const bodies = [];
+  const handlers = loadHandlers({}, {
+    indexedDB: { open() {
+      const request = { result: database() };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    } },
+    fetch: async (_, options) => {
+      bodies.push(JSON.parse(options.body));
+      if (!online) throw Error('offline');
+      return new Response('{}', { status: 200 });
+    },
+  });
+  const old = '11111111-1111-4111-8111-111111111111';
+  const newer = '22222222-2222-4222-8222-222222222222';
+  assert.equal(await handlers.rememberWorkerBinding('old-session', 'https://push.example/old', old), false);
+  await handlers.flushWorkerUnpairs();
+  assert.ok(records.has(`pending-unpair:${old}`));
+  assert.equal(await handlers.rememberWorkerBinding('old-session', 'https://push.example/new', newer), false);
+  online = true;
+  await handlers.flushWorkerUnpairs();
+  assert.equal(records.has(`pending-unpair:${old}`), false);
+  assert.equal(records.has(`pending-unpair:${newer}`), false);
+  assert.equal(bodies.at(-1).endpointBindingId, newer);
+});
 
 test('customer worker never intercepts private API requests for offline cache fallback', () => {
   const fetchHandler = loadHandlers().fetch;
@@ -39,16 +111,22 @@ test('rotated subscription retries HTTP 503 but not HTTP 401', async () => {
       indexedDB: { open() {
         const request = { result: {
           close() {},
-          transaction: () => ({ objectStore: () => ({ get() {
+          transaction: () => {
+            const transaction = { objectStore: () => ({ get() {
             const read = { result: { token: 'test-session' } };
-            queueMicrotask(() => read.onsuccess());
+            queueMicrotask(() => { read.onsuccess(); queueMicrotask(() => transaction.oncomplete?.()); });
             return read;
-          } }) }),
+            }, put() {} }) };
+            return transaction;
+          },
         } };
         queueMicrotask(() => request.onsuccess());
         return request;
       } },
-      fetch: async () => new Response(null, { status: statuses[requests++] }),
+      fetch: async () => {
+        const status = statuses[requests++];
+        return new Response(status === 200 ? JSON.stringify({ bindingId: '11111111-1111-4111-8111-111111111111' }) : null, { status });
+      },
       setTimeout: queueMicrotask,
     });
     const subscription = { endpoint: 'https://push.example/test', toJSON: () => ({ keys: { p256dh: 'test', auth: 'test' } }) };
@@ -69,6 +147,44 @@ test('customer worker leaves timestamped Next development assets to the browser'
     respondWith: () => { intercepted = true; },
   });
   assert.equal(intercepted, false);
+});
+
+test('customer worker precaches the separate driver PWA shell and manifest', async () => {
+  const cached = [];
+  const { install } = loadHandlers({ skipWaiting: () => {} }, {
+    caches: {
+      open: async () => ({
+        add: async (url) => { cached.push(url); },
+      }),
+    },
+  });
+  let completed;
+  install({ waitUntil: (promise) => { completed = promise; } });
+  await completed;
+
+  assert.ok(cached.includes('/reparto/'));
+  assert.ok(cached.includes('/reparto/manifest.webmanifest'));
+});
+
+test('offline driver deep links fall back to the driver entry, not customer home', async () => {
+  const driverEntry = new Response('driver-entry');
+  const { fetch: fetchHandler } = loadHandlers({}, {
+    fetch: async () => { throw new Error('offline'); },
+    caches: {
+      match: async (url) => (url === '/reparto/' ? driverEntry : null),
+    },
+  });
+  let responsePromise;
+  fetchHandler({
+    request: {
+      url: 'https://customer.wingslab.example/reparto/ver/valid-delivery-token',
+      method: 'GET',
+      mode: 'navigate',
+    },
+    respondWith: (promise) => { responsePromise = promise; },
+  });
+
+  assert.equal(await responsePromise, driverEntry);
 });
 
 test('customer worker displays one order notification and preserves its destination', async () => {

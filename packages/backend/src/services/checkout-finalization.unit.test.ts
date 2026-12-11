@@ -28,6 +28,7 @@ test('finaliza una reserva acreditada sin volver a descontar inventario', async 
   expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dailyCounter: 5 }) }));
   expect(tx.kitchenOrderOutbox.create).toHaveBeenCalledTimes(1);
   expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentStatus: 'COMPLETED', totalAmount: 140, clientOrderKey: `mp:${id}` }) }));
+  expect(tx.order.create.mock.calls[0][0].data.pickupPin).toMatch(/^\d{4}$/);
   expect(tx.product.updateMany).not.toHaveBeenCalled();
   tx.checkoutPaymentIntent.findUnique.mockResolvedValue({ state: 'SUBMITTING' });
   await expect(finalizeVerifiedCustomerCheckout(db, id)).rejects.toMatchObject({ code: 'PAYMENT_NOT_VERIFIED' });

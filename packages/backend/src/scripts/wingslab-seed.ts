@@ -12,7 +12,6 @@
  */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import crypto from 'node:crypto';
 
 const prisma = new PrismaClient({
   datasourceUrl: process.env.WINGSLAB_DATABASE_URL,
@@ -20,12 +19,27 @@ const prisma = new PrismaClient({
 });
 
 const ALLOWED_DATABASES = ['wingslab_migration_test', 'wingslab_local'];
-const FICTIONAL_PASSWORD = 'WingsLab-Local-Only-2026';
+const railwayStaging = process.env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+  process.env.WINGSLAB_PROFILE === 'railway' &&
+  process.env.WINGSLAB_ENVIRONMENT === 'staging';
+const FICTIONAL_PASSWORD = railwayStaging
+  ? (process.env.WINGSLAB_SEED_PASSWORD || '')
+  : 'WingsLab-Local-Only-2026';
 const FICTIONAL_PHONE = '5500000001';
 
 async function assertSafeTarget(): Promise<void> {
   const url = new URL(process.env.WINGSLAB_DATABASE_URL || '');
-  if (!ALLOWED_DATABASES.includes(url.pathname.replace('/', ''))) {
+  if (railwayStaging) {
+    if (process.env.WINGSLAB_SEED_CONFIRM !== 'staging' ||
+        !url.hostname.endsWith('.railway.internal') ||
+        process.env.WINGSLAB_ENVIRONMENT === 'production' ||
+        (process.env.WINGSLAB_SEED_ORDERS === 'true' && process.env.WINGSLAB_SEED_ORDERS_CONFIRM !== 'staging')) {
+      throw new Error('[WingsLab] Railway seeding requires staging-only confirmation; production is never a seed target.');
+    }
+    if (FICTIONAL_PASSWORD.length < 20 || /replace|sample|changeme/i.test(FICTIONAL_PASSWORD)) {
+      throw new Error('[WingsLab] Railway staging requires a unique WINGSLAB_SEED_PASSWORD of at least 20 characters.');
+    }
+  } else if (!ALLOWED_DATABASES.includes(url.pathname.replace('/', ''))) {
     throw new Error('[WingsLab] Refusing to seed a database outside the disposable set.');
   }
   const expected = process.env.WINGSLAB_INSTANCE_ID;
@@ -33,14 +47,19 @@ async function assertSafeTarget(): Promise<void> {
   // The identity marker lives in the primary WingsLab database, not in the
   // disposable one. Verify it there before touching the disposable target.
   const identity = new PrismaClient({
-    datasourceUrl: process.env.WINGSLAB_IDENTITY_DATABASE_URL,
+    datasourceUrl: railwayStaging
+      ? process.env.WINGSLAB_DATABASE_URL
+      : process.env.WINGSLAB_IDENTITY_DATABASE_URL,
     log: ['error'],
   });
   try {
-    const rows = await identity.$queryRaw<Array<{ instance_id: string }>>`
-      SELECT instance_id FROM wingslab_identity.runtime WHERE singleton = true`;
+    const rows = await identity.$queryRaw<Array<{ instance_id: string; database: string; username: string }>>`
+      SELECT instance_id, current_database() AS database, current_user AS username
+      FROM wingslab_identity.runtime WHERE singleton = true`;
     if (rows.length !== 1) throw new Error('[WingsLab] Missing instance identity marker.');
-    if (rows[0].instance_id !== expected) {
+    if (rows[0].instance_id !== expected ||
+        (railwayStaging && (rows[0].database !== decodeURIComponent(url.pathname.slice(1)) ||
+          rows[0].username !== decodeURIComponent(url.username)))) {
       throw new Error('[WingsLab] Instance identity mismatch; refusing to seed.');
     }
   } finally {
@@ -148,7 +167,7 @@ async function main(): Promise<void> {
     { id: 'wl_order_preparando', status: 'PREPARING' as const, productId: 'wl_prod_alitas_12', quantity: 2, dailyCounter: 2 },
     { id: 'wl_order_entregado', status: 'DELIVERED' as const, productId: 'wl_prod_papas', quantity: 1, dailyCounter: 3 },
   ];
-  for (const seed of orders) {
+  for (const seed of process.env.WINGSLAB_SEED_ORDERS === 'true' || !railwayStaging ? orders : []) {
     const product = products.find(item => item.id === seed.productId)!;
     const subtotal = product.price * seed.quantity;
     const total = subtotal + 35 + 8;
@@ -195,5 +214,9 @@ async function main(): Promise<void> {
 }
 
 main()
-  .catch(error => { console.error('[WingsLab] Fixture creation failed:', error); process.exitCode = 1; })
+  .catch(error => {
+    if (railwayStaging) console.error('[WingsLab] Railway staging fixture creation failed; details withheld.');
+    else console.error('[WingsLab] Fixture creation failed:', error);
+    process.exitCode = 1;
+  })
   .finally(() => prisma.$disconnect());

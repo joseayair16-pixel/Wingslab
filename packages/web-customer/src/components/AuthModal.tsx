@@ -161,6 +161,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         apiBase,
         token: payload.data.token,
         refreshToken: payload.data.refreshToken,
+        replaceRefreshToken: true,
         user: payload.data.user,
       });
 
@@ -297,6 +298,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         apiBase,
         token: payload.data.token,
         refreshToken: payload.data.refreshToken,
+        replaceRefreshToken: true,
         user: payload.data.user,
       });
 

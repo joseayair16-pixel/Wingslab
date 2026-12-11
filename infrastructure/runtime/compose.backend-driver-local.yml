@@ -1,0 +1,4 @@
+# Operator explicitly declares legacy writers controlled; this is not isolation.
+services:
+  backend:
+    command: ["node", "scripts/wingslab-backend-dev.cjs", "--local-driver-writers-controlled"]

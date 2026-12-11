@@ -1,8 +1,8 @@
 {
-  "name": "@sadel/customer-android",
+  "name": "@wingslab/customer-android",
   "version": "1.0.0",
   "private": true,
-  "description": "App nativa Android del comensal SaDeL (Capacitor + FCM).",
+  "description": "App nativa Android del comensal WingsLab (Capacitor + FCM).",
   "scripts": {
     "sync": "node ../../scripts/blocked-operation.cjs",
     "open:android": "node ../../scripts/blocked-operation.cjs",

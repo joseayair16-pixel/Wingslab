@@ -54,6 +54,7 @@ export default function DeliveryRouteMap({ origin, destination, userPos, height 
   const userMarkerRef = useRef<any>(null);
   const [google, setGoogle] = useState<any>(null);
   const [mapError, setMapError] = useState(false);
+  const [routeError, setRouteError] = useState(false);
 
   useEffect(() => {
     const existing = getGoogleMaps();
@@ -70,6 +71,12 @@ export default function DeliveryRouteMap({ origin, destination, userPos, height 
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    const onAuthError = () => setMapError(true);
+    window.addEventListener('wingslab:maps-auth-error', onAuthError);
+    return () => window.removeEventListener('wingslab:maps-auth-error', onAuthError);
   }, []);
 
   useEffect(() => {
@@ -107,11 +114,12 @@ export default function DeliveryRouteMap({ origin, destination, userPos, height 
 
     let directionsRenderer: any = null;
     let cancelled = false;
+    setRouteError(false);
     if (origin) {
       void computeDrivingRoute(google, origin, destination).then(result => {
         if (cancelled) return;
         directionsRenderer = new google.maps.Polyline({ map, path: result.path, strokeColor: '#0ea5e9', strokeWeight: 5, strokeOpacity: 0.9 });
-      }).catch(() => { if (!cancelled) map.fitBounds(bounds); });
+      }).catch(() => { if (!cancelled) { setRouteError(true); map.fitBounds(bounds); } });
     }
 
     let userMarker: any = null;
@@ -178,10 +186,13 @@ export default function DeliveryRouteMap({ origin, destination, userPos, height 
       <span className="text-xl">🗺️</span>
       <p className="mt-2 text-xs font-bold text-neutral-600 dark:text-zinc-300">No se pudo cargar el mapa</p>
       <p className="mt-1 text-[10px] text-neutral-500 dark:text-zinc-500">
-        Verifica tu conexión; la navegación por voz sigue disponible.
+        Verifica la conexión y la configuración de Google Maps.
       </p>
     </div>
   ) : (
-    <div ref={mapRef} style={{ width: '100%', height }} className="rounded-[20px]" />
+    <div>
+      <div ref={mapRef} style={{ width: '100%', height }} className="rounded-[20px]" />
+      {routeError && <p role="status" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">No se pudo calcular la ruta. Los puntos del mapa no indican un recorrido.</p>}
+    </div>
   );
 }

@@ -1,7 +1,10 @@
 import { assertOrigin } from './wingslab-policy';
 
-/** Re-enable each external browser provider only after independent configuration/review. */
-export function wingslabExternalServicesEnabled(): boolean { return false; }
+/** Remote client actions require the matching staging-only operator opt-in. */
+export function wingslabExternalServicesEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_WINGSLAB_ENVIRONMENT === 'staging' &&
+    process.env.NEXT_PUBLIC_WINGSLAB_EXTERNAL_SERVICES_ENABLED === 'true';
+}
 
 /** Maps is opt-in independently; enabling it never enables unrelated providers. */
 export function wingslabGoogleMapsEnabled(): boolean {

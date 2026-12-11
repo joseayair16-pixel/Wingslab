@@ -1,26 +1,40 @@
 /** External capabilities are deliberately unavailable throughout Phase 2A. */
-export function externalServicesEnabled(): boolean {
-  return false;
+export function externalServicesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+    env.WINGSLAB_PROFILE === 'railway' &&
+    env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
+    env.WINGSLAB_ENVIRONMENT === 'staging' &&
+    env.WINGSLAB_EXTERNAL_SERVICES_ENABLED === 'true' &&
+    env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM === 'staging';
 }
 
 /** Web Push is a narrowly scoped opt-in; other external integrations stay blocked. */
-export function webPushEnabled(): boolean {
-  return process.env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
-    process.env.WINGSLAB_CONFIGURED === 'yes' &&
-    process.env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
-    process.env.WINGSLAB_NETWORK_ATTESTED === 'yes' &&
-    Boolean(process.env.WINGSLAB_WEB_PUSH_PUBLIC_KEY && process.env.WINGSLAB_WEB_PUSH_PRIVATE_KEY && process.env.WINGSLAB_WEB_PUSH_CONTACT);
+export function webPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const localAuthorization = env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
+    env.WINGSLAB_NETWORK_ATTESTED === 'yes';
+  const railwayAuthorization = env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+    env.WINGSLAB_PROFILE === 'railway' &&
+    env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
+    env.WINGSLAB_ENVIRONMENT === 'staging';
+  return env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
+    env.WINGSLAB_CONFIGURED === 'yes' &&
+    (localAuthorization || railwayAuthorization) &&
+    Boolean(env.WINGSLAB_WEB_PUSH_PUBLIC_KEY && env.WINGSLAB_WEB_PUSH_PRIVATE_KEY && env.WINGSLAB_WEB_PUSH_CONTACT);
 }
 
 /** Retry delivery is separately opt-in to avoid replaying an existing queue on startup. */
-export function webPushRetryJobEnabled(): boolean {
-  return webPushEnabled() && process.env.WINGSLAB_WEB_PUSH_RETRY_JOB_ENABLED === 'true';
+export function webPushRetryJobEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return webPushEnabled(env) && env.WINGSLAB_WEB_PUSH_RETRY_JOB_ENABLED === 'true';
 }
 
 /** First-party schedule enforcement, limited to the isolated reviewed runtime. */
-export function restaurantHoursJobEnabled(): boolean {
-  return process.env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
-    process.env.WINGSLAB_PROFILE === 'container';
+export function restaurantHoursJobEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
+      env.WINGSLAB_PROFILE === 'container') ||
+    (env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
+      env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+      env.WINGSLAB_PROFILE === 'railway' &&
+      env.WINGSLAB_ENVIRONMENT === 'staging');
 }
 
 export function assertExternalOperationAllowed(): void {
@@ -32,5 +46,5 @@ export function assertAdministrativeOperationAllowed(): never {
 }
 
 export function assertJobsDisabled(requested: boolean): void {
-  if (requested) throw new Error('[WingsLab] Background jobs require per-job review; all are blocked in Phase 2A.');
+  if (requested) throw new Error('[WingsLab] A global jobs switch is not supported; use the explicit Railway production job allowlist.');
 }

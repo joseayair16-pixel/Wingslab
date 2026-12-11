@@ -3,6 +3,12 @@ import { z } from 'zod';
 
 const api = 'https://api.mercadopago.com';
 
+export class MercadoPagoCustomerHttpError extends Error {
+  constructor(readonly status: number, readonly providerCode?: string) {
+    super(`Mercado Pago Customer respondió HTTP ${status}.`);
+  }
+}
+
 const cardSchema = z.object({
   id: z.union([z.string(), z.number()]).transform(String),
   last_four_digits: z.string().regex(/^\d{4}$/),
@@ -26,7 +32,7 @@ async function providerRequest<S extends z.ZodTypeAny>(accessToken: string, path
     redirect: 'error',
     signal: AbortSignal.timeout(8_000),
   });
-  if (!response.ok) throw new Error(`Mercado Pago Customer respondió HTTP ${response.status}.`);
+  if (!response.ok) throw new MercadoPagoCustomerHttpError(response.status);
   return schema.parse(await response.json());
 }
 
@@ -75,5 +81,16 @@ export async function deleteMercadoPagoCard(accessToken: string, customerId: str
     redirect: 'error',
     signal: AbortSignal.timeout(8_000),
   });
-  if (!response.ok) throw new Error(`Mercado Pago Customer respondió HTTP ${response.status}.`);
+  if (!response.ok) {
+    // Do not retain provider messages or response bodies: they can contain account data.
+    let providerCode: string | undefined;
+    try {
+      const body = await response.json() as { error?: unknown; code?: unknown };
+      const candidate = body.error ?? body.code;
+      const allowed = ['unauthorized', 'forbidden', 'invalid_token', 'invalid_access_token', 'bad_request', 'not_found'];
+      if (typeof candidate === 'string' && allowed.includes(candidate.toLowerCase())) providerCode = candidate.toLowerCase();
+      else if (typeof candidate === 'number' && Number.isSafeInteger(candidate)) providerCode = String(candidate);
+    } catch { /* The status is sufficient when the provider returns no JSON. */ }
+    throw new MercadoPagoCustomerHttpError(response.status, providerCode);
+  }
 }

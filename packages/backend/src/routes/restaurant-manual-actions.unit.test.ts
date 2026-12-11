@@ -15,6 +15,13 @@ import * as notificationService from '../services/notification.service';
 import * as socketService from '../services/socket.service';
 import { AppError } from '../errors/app-error';
 
+jest.mock('../services/account-session.service', () => ({
+  ...jest.requireActual('../services/account-session.service'),
+  // Estas suites prueban reglas de negocio; la verificación de sesión HTTP
+  // tiene su propia suite en middleware/account-session-auth.unit.test.ts.
+  verifyAccountSession: jest.fn().mockResolvedValue(true),
+}));
+
 const ORDER_ID = 'wl_order_action_fixture';
 
 function committedOrder() {
@@ -51,7 +58,7 @@ describe('acciones manuales del restaurante', () => {
 
   beforeEach(() => {
     jest.restoreAllMocks();
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE', role: 'RESTAURANT' } as never);
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({
       id: 'restaurant-1',
       userId: 'restaurant-user-1',
@@ -101,6 +108,7 @@ describe('acciones manuales del restaurante', () => {
     const anonymous = await app.inject({ method: 'PATCH', url: `/restaurant-panel/pedidos/${ORDER_ID}/aceptar`, payload: {} });
     expect(anonymous.statusCode).toBe(401);
 
+    jest.mocked(prisma.user.findUnique).mockResolvedValueOnce({ status: 'ACTIVE', role: 'CUSTOMER' } as never);
     const customer = await restaurantToken(UserRole.CUSTOMER);
     const wrongRole = await app.inject({
       method: 'PATCH',

@@ -1,4 +1,5 @@
-import { OrderStatus, PaymentMethod, PaymentStatus, Prisma, PrismaClient } from '@prisma/client';
+import { OrderStatus, PaymentStatus, Prisma, PrismaClient } from '@prisma/client';
+import { PAYMENT_METHODS, PaymentMethod, type SupportedPaymentMethod } from '@sadel/shared';
 import { AppError } from '../errors/app-error';
 import { assertRestaurantId, RESTAURANT_ID } from '../config/single-restaurant';
 import { ORDER_DECISION_ELIGIBLE } from './order-decision-window';
@@ -28,6 +29,7 @@ import { loyaltyQuote, reserveRuntimeReward, moneyCents } from './loyalty-runtim
 import { expireReservedCheckoutPaymentInTransaction, reserveCheckoutPaymentInTransaction } from './checkout-payment-intent';
 import { checkoutRequestFingerprint } from './checkout-request-fingerprint';
 import { z } from 'zod';
+import { generateDeliveryPin } from './delivery-pin';
 
 
 type OrderInput = {
@@ -61,12 +63,11 @@ type OrderInput = {
     accuracy?: number;
     capturedAt?: string | number;
   };
-  paymentMethod: PaymentMethod;
-  paymentProofUrl?: string;
+  paymentMethod: SupportedPaymentMethod;
   notes?: string;
   locationVerified?: boolean;
   promoCode?: string;
-  loyalty?: { cardId: string; discountCents: number; expectedTotalCents: number };
+  loyalty?: { cardId: string; discountCents: number; expectedTotalCents: number; optionIds?: string[]; specialInstructions?: string };
 };
 
 type CreateOrderParams = {
@@ -74,15 +75,6 @@ type CreateOrderParams = {
   customerUserId: string;
   input: OrderInput;
 };
-
-function isMissingPaymentProofColumnError(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    const column = String(error.meta?.column || '');
-    return error.code === 'P2022' && column.includes('paymentProofUrl');
-  }
-
-  return error instanceof Error && error.message.includes('paymentProofUrl');
-}
 
 function generateOrderReference(): string {
   const timestamp = Date.now().toString(36).toUpperCase();
@@ -121,8 +113,8 @@ function validateCustomerLocation(input: OrderInput, customerUserId: string) {
     );
   }
 
-  // Si no hay ubicación actual, solo bloqueamos si el método de pago es EFECTIVO.
-  // Si es TRANSFERENCIA, permitimos continuar sin GPS (tolerancia a fallos técnicos del dispositivo).
+  // Si no hay ubicación actual, solo bloqueamos el pago en EFECTIVO. Con tarjeta
+  // permitimos continuar sin GPS (el cobro ya está prepagado).
   if (!input.currentLocation) {
     if (input.paymentMethod === PaymentMethod.CASH) {
       throw new AppError(
@@ -131,7 +123,7 @@ function validateCustomerLocation(input: OrderInput, customerUserId: string) {
         'Para pagos en efectivo es obligatorio permitir el acceso a tu ubicación actual por seguridad.'
       );
     }
-    return; // Es transferencia y falló el GPS, permitimos continuar
+    return; // Pago con tarjeta: el GPS no es obligatorio.
   }
 
   const { latitude, longitude, accuracy, capturedAt } = input.currentLocation;
@@ -151,7 +143,7 @@ function validateCustomerLocation(input: OrderInput, customerUserId: string) {
         'La ubicación actual no es válida o está vencida. Por favor vuelve a verificarla para pagar en efectivo.'
       );
     }
-    return; // Es transferencia, toleramos que esté vencida
+    return; // Pago con tarjeta: toleramos una ubicación vencida.
   }
 
   const maxAccuracyMeters = getPositiveNumberEnv('ORDER_MAX_LOCATION_ACCURACY_METERS', 2000);
@@ -163,11 +155,11 @@ function validateCustomerLocation(input: OrderInput, customerUserId: string) {
         'La ubicación actual no tiene suficiente precisión. Intenta activar la ubicación precisa para pagos en efectivo.'
       );
     }
-    return; // Es transferencia, ignoramos la precisión
+    return; // Pago con tarjeta: no exigimos precisión GPS.
   }
 
-  // Transferencia: no validamos distancia GPS vs dirección de entrega
-  // para permitir pedidos regalo desde cualquier ubicación.
+  // Solo el efectivo valida la distancia entre el GPS del cliente y la
+  // dirección de entrega; el pago con tarjeta ya está prepagado.
   if (input.paymentMethod !== PaymentMethod.CASH) return;
 
   const deliveryAddress = input.deliveryAddress!;
@@ -179,10 +171,7 @@ function validateCustomerLocation(input: OrderInput, customerUserId: string) {
     }
   );
   const accuracyBufferKm = typeof accuracy === 'number' ? Math.min(accuracy / 1000, 1) : 0;
-  const maxDistanceKm =
-    input.paymentMethod === PaymentMethod.CASH
-      ? getPositiveNumberEnv('ORDER_CASH_MAX_CUSTOMER_DISTANCE_KM', 1)
-      : getPositiveNumberEnv('ORDER_TRANSFER_MAX_CUSTOMER_DISTANCE_KM', 5);
+  const maxDistanceKm = getPositiveNumberEnv('ORDER_CASH_MAX_CUSTOMER_DISTANCE_KM', 1);
 
   if (distanceKm > maxDistanceKm + accuracyBufferKm) {
     logger.warn('Order rejected: CUSTOMER_TOO_FAR_FROM_DELIVERY_ADDRESS', {
@@ -258,6 +247,7 @@ export async function finalizeVerifiedCustomerCheckout(prisma: PrismaClient, int
         ...snapshot, restaurantId: intent.restaurantId, customerId: intent.customerId,
         orderReference: generateOrderReference(), dailyCounter, clientOrderKey, totalAmount: intent.amountCents / 100,
         status: OrderStatus.PENDING, paymentMethod: PaymentMethod.CREDIT_CARD, paymentStatus: PaymentStatus.COMPLETED,
+        pickupPin: snapshot.fulfillmentType === 'PICKUP' ? generateDeliveryPin() : null,
         estimatedDeliveryTime, pickupReadyAt: snapshot.fulfillmentType === 'PICKUP' ? estimatedDeliveryTime : null,
         items: { create: items.map(({ options, title: _title, ...item }) => ({ ...item,
           options: { create: options.map(({ id, name, price }) => ({ optionId: id, name, price })) },
@@ -286,7 +276,7 @@ export async function reserveCustomerCardCheckout(params: OrderServiceParams, re
   if (!/^[\w-]{16,128}$/.test(requestKey)) throw new AppError(400, 'INVALID_CHECKOUT_KEY', 'Clave de pago inválida.');
   if (params.input.promoCode) throw new AppError(400, 'CARD_COUPON_NOT_SUPPORTED', 'Los cupones aún no están disponibles con tarjeta.');
   if (params.input.loyalty && params.input.loyalty.discountCents !== 0) throw new AppError(400, 'CARD_REWARD_NOT_SUPPORTED', 'Solo los regalos de fidelidad están disponibles con tarjeta.');
-  const input = { ...params.input, paymentMethod: PaymentMethod.CREDIT_CARD, clientOrderKey: undefined, paymentProofUrl: undefined };
+  const input = { ...params.input, paymentMethod: PaymentMethod.CREDIT_CARD, clientOrderKey: undefined };
   const result = await processCustomerOrder({ ...params, input }, requestKey);
   if (!('intent' in result) || !result.intent) throw new Error('Expected checkout reservation');
   return result.intent;
@@ -299,6 +289,9 @@ async function processCustomerOrder({
   requestHeaders: _requestHeaders,
 }: OrderServiceParams, reservationKey?: string) {
   assertRestaurantId(input.restaurantId);
+  if (!(PAYMENT_METHODS as readonly string[]).includes(input.paymentMethod)) {
+    throw new AppError(400, 'INVALID_PAYMENT_METHOD', 'Selecciona tarjeta o efectivo.');
+  }
   logger.info('Creating order for customer', {
     customerUserId,
     restaurantId: input.restaurantId,
@@ -382,12 +375,7 @@ async function processCustomerOrder({
     throw new AppError(404, 'RESTAURANT_NOT_FOUND', 'No se encontro el restaurante.');
   }
 
-  // Bank-transfer checkout is retired for new orders. Keep the enum and legacy
-  // rendering paths so existing historical orders remain readable.
-  if (input.paymentMethod === PaymentMethod.TRANSFER) {
-    throw new AppError(400, 'PAYMENT_METHOD_RETIRED', 'La transferencia ya no está disponible. Elige efectivo o tarjeta.');
-  }
-
+  // New operations accept only card or cash; historical values remain readable.
   if (input.paymentMethod === PaymentMethod.CREDIT_CARD && !restaurant.acceptsCard) {
     throw new AppError(409, 'CARD_NOT_ACCEPTED', 'Este restaurante no acepta pagos con tarjeta.');
   }
@@ -1002,6 +990,8 @@ async function processCustomerOrder({
       }
 
       let finalTotal = totalAmount;
+      let giftExtra = 0;
+      let loyaltyGiftItem: (typeof itemsWithOptionsInfo)[number] | null = null;
       let finalPromoDiscount = promoDiscountAmount;
       let loyalty: Awaited<ReturnType<typeof loyaltyQuote>> | null = null;
       if (input.loyalty) {
@@ -1009,8 +999,23 @@ async function processCustomerOrder({
         loyalty = await loyaltyQuote(tx, customer.id, moneyCents(subtotal), productIds);
         if (!loyalty.eligible || loyalty.cardId !== input.loyalty.cardId || loyalty.discountCents !== input.loyalty.discountCents) throw new AppError(409, 'LOYALTY_QUOTE_CHANGED', 'La recompensa cambió o ya no está disponible. Revisa el carrito antes de confirmar.');
         if (reservationKey && (!loyalty.gift || loyalty.discountCents !== 0)) throw new AppError(400, 'CARD_REWARD_NOT_SUPPORTED', 'Solo los regalos de fidelidad están disponibles con tarjeta.');
+        if (!loyalty.gift && (input.loyalty.optionIds?.length || input.loyalty.specialInstructions)) throw new AppError(400, 'INVALID_LOYALTY_CUSTOMIZATION', 'Solo un regalo de producto admite opciones o instrucciones.');
+        if (loyalty.gift) {
+          const gift = await tx.product.findFirst({
+            where: { id: loyalty.gift.id, restaurantId: RESTAURANT_ID, isAvailable: true, deleted: false, sellBy: 'UNIT', isAdultOnly: false },
+            select: { optionGroups: { select: { id: true, name: true, minSelection: true, maxSelection: true, options: { select: { id: true, name: true, price: true, isAvailable: true } } } } },
+          });
+          if (!gift) throw new AppError(409, 'LOYALTY_QUOTE_CHANGED', 'El regalo ya no está disponible.');
+          const ids = input.loyalty.optionIds ?? [];
+          validateOptionSelection(gift.optionGroups, ids);
+          const options = gift.optionGroups.flatMap(group => group.options.filter(option => ids.includes(option.id)).map(({ id, name, price }) => ({ id, name, price })));
+          if (options.some(option => !Number.isFinite(option.price) || option.price < 0 || !Number.isSafeInteger(Math.round(option.price * 100)))) throw new AppError(409, 'INVALID_OPTION_PRICE', 'El precio de una opción no es válido.');
+          giftExtra = options.reduce((sum, option) => sum + moneyCents(option.price), 0) / 100;
+          const instructions = input.loyalty.specialInstructions;
+          loyaltyGiftItem = { productId: loyalty.gift.id, quantity: 1, unitPrice: giftExtra, subtotal: giftExtra, specialInstructions: `REGALO DE FIDELIDAD · 1 unidad sin costo${instructions ? `\n${instructions}` : ''}`, sellBy: 'UNIT', weightG: null, options };
+        }
         finalPromoDiscount += loyalty.discountCents / 100;
-        finalTotal = Math.round((subtotal - finalPromoDiscount + taxAmount + serviceFee + deliveryFee) * 100) / 100;
+        finalTotal = Math.round((subtotal + giftExtra - finalPromoDiscount + taxAmount + serviceFee + deliveryFee) * 100) / 100;
         if (moneyCents(finalTotal) !== input.loyalty.expectedTotalCents) throw new AppError(409, 'LOYALTY_TOTAL_CHANGED', 'El importe cambió. Actualiza el carrito antes de confirmar.');
         if (input.paymentMethod === PaymentMethod.CASH && finalTotal > maxCashAmount) throw new AppError(400, 'CASH_LIMIT_EXCEEDED', 'Este importe supera el límite de efectivo.');
         discountBreakdown.loyalty = { cardId: loyalty.cardId, discount: loyalty.discountCents / 100, giftProductId: loyalty.gift?.id ?? null, description: loyalty.rewardDescription } as any;
@@ -1142,7 +1147,7 @@ async function processCustomerOrder({
             });
             verifiedAt = now;
           }
-          // For TRANSFER, allow stale address to proceed without re-verification
+          // Con pago con tarjeta permitimos una dirección sin reverificar.
         }
 
         if (
@@ -1181,11 +1186,7 @@ async function processCustomerOrder({
         // The gift is part of the same inventory reservation as the cart; it is
         // materialized in the paid order only after provider verification.
         const reservedItems = [...itemsWithOptionsInfo];
-        if (loyalty?.eligible && loyalty.gift) reservedItems.push({
-          productId: loyalty.gift.id, quantity: 1, unitPrice: 0, subtotal: 0,
-          specialInstructions: 'REGALO DE FIDELIDAD · 1 unidad sin costo',
-          sellBy: 'UNIT', weightG: null, options: [],
-        } as any);
+        if (loyaltyGiftItem) reservedItems.push(loyaltyGiftItem);
         if (promoGift) reservedItems.push({
           productId: promoGift.id, quantity: 1, unitPrice: 0, subtotal: 0,
           specialInstructions: `REGALO POR CUPÓN ${appliedPromoCode} · 1 unidad sin costo`,
@@ -1205,7 +1206,7 @@ async function processCustomerOrder({
           items: reservedItems.map(item => ({ ...item, title: productsById.get(item.productId)?.name ?? (loyalty?.eligible && loyalty.gift?.id === item.productId ? loyalty.gift.name : promoGift?.id === item.productId ? promoGift.name : undefined) })),
           fulfillmentType: isPickup ? 'PICKUP' : 'DELIVERY',
           addressId, latitude, longitude, notes: input.notes,
-          subtotal, taxAmount, serviceFee, deliveryFee, deliveryDistanceKm, promoDiscountAmount: finalPromoDiscount,
+          subtotal: Math.round((subtotal + giftExtra) * 100) / 100, taxAmount, serviceFee, deliveryFee, deliveryDistanceKm, promoDiscountAmount: finalPromoDiscount,
           promoCode: appliedPromoCode,
           ...(loyalty?.eligible ? { loyaltyReservation: { cardId: loyalty.cardId, discountCents: 0 } } : {}),
           discountBreakdown: Object.keys(discountBreakdown).length ? JSON.stringify(discountBreakdown) : null,
@@ -1218,14 +1219,7 @@ async function processCustomerOrder({
         return { intent };
       }
 
-      const pickupPin =
-        isPickup && input.paymentMethod === PaymentMethod.TRANSFER
-          ? String(Math.floor(1000 + Math.random() * 9000))
-          : undefined;
-
-      if (loyalty?.eligible && loyalty.gift) {
-        itemsWithOptionsInfo.push({ productId: loyalty.gift.id, quantity: 1, unitPrice: 0, subtotal: 0, specialInstructions: 'REGALO DE FIDELIDAD · 1 unidad sin costo', sellBy: 'UNIT', weightG: null, options: [] });
-      }
+      if (loyaltyGiftItem) itemsWithOptionsInfo.push(loyaltyGiftItem);
 
       if (promoGift) {
         itemsWithOptionsInfo.push({ productId: promoGift.id, quantity: 1, unitPrice: 0, subtotal: 0, specialInstructions: `REGALO POR CUPÓN ${appliedPromoCode} · 1 unidad sin costo`, sellBy: 'UNIT', weightG: null, options: [] });
@@ -1244,8 +1238,7 @@ async function processCustomerOrder({
           latitude,
           longitude,
           pickupReadyAt,
-          pickupPin,
-          subtotal,
+          subtotal: Math.round((subtotal + giftExtra) * 100) / 100,
           taxAmount,
           serviceFee,
           // Persisted legacy columns remain, but WingsLab does not charge operator commissions.
@@ -1262,7 +1255,6 @@ async function processCustomerOrder({
           status: OrderStatus.PENDING,
           paymentMethod: input.paymentMethod,
           paymentStatus: PaymentStatus.PENDING,
-          paymentProofUrl: input.paymentProofUrl,
           estimatedDeliveryTime,
           scheduledDeliveryAt: requestedSchedule,
           notes: input.notes,
@@ -1292,10 +1284,7 @@ async function processCustomerOrder({
               status: OrderStatus.PENDING,
               latitude: latitude ?? restaurant.latitude,
               longitude: longitude ?? restaurant.longitude,
-              notes:
-                input.paymentMethod === PaymentMethod.TRANSFER
-                  ? 'Pedido creado pendiente de validacion de pago.'
-                   : 'Pedido creado correctamente.',
+              notes: 'Pedido creado correctamente.',
              }, { status: OrderStatus.PENDING, notes: ORDER_DECISION_ELIGIBLE }],
           },
         } as any,
@@ -1369,14 +1358,6 @@ async function processCustomerOrder({
           'La clave del pedido no pertenece a este cliente.'
         );
       }
-    }
-
-    if (isMissingPaymentProofColumnError(error)) {
-      throw new AppError(
-        503,
-        'ORDER_PAYMENT_PROOF_COLUMN_MISSING',
-        'La base de datos local aun no tiene la columna del comprobante de pago. Aplica la migracion de Prisma para activar esta parte del flujo.'
-      );
     }
 
     throw error;

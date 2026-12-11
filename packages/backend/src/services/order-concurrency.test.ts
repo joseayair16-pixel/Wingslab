@@ -10,7 +10,7 @@
  * Requiere DATABASE_URL apuntando a una BD de pruebas aislada (ver CI).
  * Limpia todos sus fixtures al terminar.
  */
-import { PaymentMethod, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 
 import { prisma } from '../config/database';
 import { createOrderForCustomer } from './order.service';
@@ -91,7 +91,7 @@ function baseInput(restaurantId: string, productId: string, overrides: Record<st
     restaurantId,
     items: [{ productId, quantity: 2 }],
     fulfillmentType: 'PICKUP',
-    paymentMethod: PaymentMethod.CASH,
+    paymentMethod: 'CASH',
     locationVerified: true,
     currentLocation: loc(),
     ...overrides,

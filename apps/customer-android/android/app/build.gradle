@@ -2,14 +2,14 @@ throw new GradleException('WingsLab Phase 1: Android blocked pending independent
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "app.sadel.comensal"
+    namespace = "com.wingslab.comensal"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.sadel.comensal"
+        applicationId "com.wingslab.comensal"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1"
+        versionCode 1
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -19,10 +19,10 @@ android {
     }
     signingConfigs {
         release {
-            storeFile file(System.getenv('SADEL_CUSTOMER_KEYSTORE_PATH') ?: '../../../../android-keystore/customer-release.keystore')
-            storePassword System.getenv('SADEL_CUSTOMER_KEYSTORE_PASSWORD')
-            keyAlias 'sadel-customer'
-            keyPassword System.getenv('SADEL_CUSTOMER_KEYSTORE_PASSWORD')
+            storeFile file(System.getenv('WINGSLAB_CUSTOMER_KEYSTORE_PATH') ?: '../../../../android-keystore/wingslab-comensal-release.keystore')
+            storePassword System.getenv('WINGSLAB_CUSTOMER_KEYSTORE_PASSWORD')
+            keyAlias 'wingslab-comensal'
+            keyPassword System.getenv('WINGSLAB_CUSTOMER_KEYSTORE_PASSWORD')
         }
     }
     buildTypes {

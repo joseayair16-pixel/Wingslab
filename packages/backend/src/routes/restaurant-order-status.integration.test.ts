@@ -18,6 +18,7 @@ import { prisma } from '../config/database';
 import * as orderWorkflowService from '../services/order-workflow.service';
 import * as notificationService from '../services/notification.service';
 import * as socketService from '../services/socket.service';
+import * as accountSessionService from '../services/account-session.service';
 
 function pickupOrder() {
   return {
@@ -52,7 +53,11 @@ describe('avisos al comensal al aceptar y marcar listo', () => {
 
   beforeEach(() => {
     jest.restoreAllMocks();
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(accountSessionService, 'verifyAccountSession').mockResolvedValue(true);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({
+      status: 'ACTIVE',
+      role: UserRole.RESTAURANT,
+    } as never);
     // Guard de la ruta: el restaurante del JWT debe existir y estar ACTIVE.
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({
       id: 'restaurant-1',
@@ -83,6 +88,7 @@ describe('avisos al comensal al aceptar y marcar listo', () => {
       sub: 'restaurant-user-1',
       phone: '+5215599999999',
       role: UserRole.RESTAURANT,
+      sid: '00000000-0000-4000-8000-000000000001',
     });
   }
 
@@ -121,7 +127,7 @@ describe('avisos al comensal al aceptar y marcar listo', () => {
       expect.objectContaining({
         restaurantUserId: 'restaurant-user-1',
         orderId: 'order-1',
-        nextStatus: OrderStatus.CONFIRMED,
+        nextStatus: OrderStatus.PREPARING,
       })
     );
 
@@ -131,7 +137,7 @@ describe('avisos al comensal al aceptar y marcar listo', () => {
       'customer-user-1',
       'CUSTOMER',
       'order:accepted',
-      { orderId: 'order-1', status: OrderStatus.CONFIRMED },
+      { orderId: 'order-1', status: OrderStatus.PREPARING },
       expect.objectContaining({ orderId: 'order-1' })
     );
 

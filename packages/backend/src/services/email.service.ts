@@ -70,14 +70,14 @@ async function sendViaResend(to: string, subject: string, text: string): Promise
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      logger.error('[EMAIL] Resend API error', { status: res.status, body });
+      // Provider responses may contain recipient addresses or message content.
+      logger.error('[EMAIL] Resend API error', { status: res.status });
       return false;
     }
 
     return true;
-  } catch (error) {
-    logger.error('[EMAIL] Error llamando a la API de Resend', { to, error });
+  } catch {
+    logger.error('[EMAIL] Error llamando a la API de Resend');
     return false;
   }
 }
@@ -94,8 +94,8 @@ async function sendViaSmtp(to: string, subject: string, text: string): Promise<b
       text,
     });
     return true;
-  } catch (error) {
-    logger.error('[EMAIL] Error al enviar OTP por correo (SMTP)', { to, error });
+  } catch {
+    logger.error('[EMAIL] Error al enviar OTP por correo (SMTP)');
     return false;
   }
 }

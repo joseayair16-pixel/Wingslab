@@ -40,7 +40,8 @@ PENDING → CONFIRMED → PREPARING → READY → `asumir-reparto` (IN_TRANSIT) 
 
 ## Piezas existentes a reutilizar (sin tocar)
 - `GET /public/delivery-ticket/:token` y `POST .../llegue`, `.../llegue-restaurante`,
-  `.../ubicacion`, `.../entregar`, `.../lugar-seguro`, `.../cliente-no-salió`.
+  `.../ubicacion`, `.../entregar`. Las variantes de lugar seguro y cliente no
+  salió se retiraron del backend y de la interfaz.
 - Token determinista HMAC con TTL 3 h (`services/delivery-token.service.ts`).
 - `PATCH /restaurant-panel/pedidos/:id/asumir-reparto` (IN_TRANSIT + token y QR).
 - `PATCH /restaurant-panel/pedidos/:id/handover` (PIN de traspaso).

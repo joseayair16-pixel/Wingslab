@@ -1,6 +1,7 @@
-# SaDeL — Dossier técnico para entrevista
+# SaDeL — Dossier técnico histórico para entrevista
 
-> Documento de defensa técnica. Datos verificados contra el código a fecha de la entrega.
+> Documento de contexto histórico; sus métricas, rutas y esquemas reflejan una entrega anterior, no el contrato vigente.
+> Para el sistema actual de pagos y el esquema preparado, consulta `PAGOS_TARJETA_EFECTIVO.md`.
 > Cifras exactas, rutas de archivo y líneas. Si algo no está aquí, no está en el código.
 
 ---

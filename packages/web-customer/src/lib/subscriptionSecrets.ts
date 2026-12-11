@@ -71,15 +71,20 @@ export async function getSubscriptionSecrets(): Promise<SubscriptionSecrets | nu
   }
 }
 
-export async function clearSubscriptionSecrets(): Promise<void> {
+export async function clearSubscriptionSecrets(): Promise<{ endpoint: string; bindingId: string } | null> {
   try {
     const db = await openDb();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(KEY);
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.get('worker-binding');
+      let binding: { endpoint: string; bindingId: string } | null = null;
+      request.onsuccess = () => { binding = request.result || null; };
+      store.delete(KEY);
+      store.delete('worker-binding');
       tx.oncomplete = () => {
         db.close();
-        resolve();
+        resolve(binding);
       };
       tx.onerror = () => {
         db.close();
@@ -87,6 +92,6 @@ export async function clearSubscriptionSecrets(): Promise<void> {
       };
     });
   } catch {
-    // Noop
+    return null;
   }
 }

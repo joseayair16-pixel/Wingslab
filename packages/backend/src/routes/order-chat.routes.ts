@@ -39,7 +39,7 @@ export async function registerOrderChatRoutes(fastify: FastifyInstance): Promise
         },
       });
 
-      if (!order) {
+      if (!order || (order.customer.user.id !== user.sub && order.restaurant.userId !== user.sub)) {
         return reply.status(404).send({
           success: false,
           error: {
@@ -48,21 +48,9 @@ export async function registerOrderChatRoutes(fastify: FastifyInstance): Promise
           },
         });
       }
-      if (!isChatOrderActive(order.status)) return reply.status(409).send({ success: false, error: { code: 'CHAT_CLOSED', message: 'El chat se cierra al finalizar o cancelar el pedido.' } });
-
       // Only the customer and restaurant assigned to the order may access its chat.
       const isCustomer = order.customer.user.id === user.sub;
-      const isRestaurant = order.restaurant.userId === user.sub;
-
-      if (!isCustomer && !isRestaurant) {
-        return reply.status(403).send({
-          success: false,
-          error: {
-            code: 'FORBIDDEN',
-            message: 'No tienes permiso para ver el chat de este pedido.',
-          },
-        });
-      }
+      if (!isChatOrderActive(order.status)) return reply.status(409).send({ success: false, error: { code: 'CHAT_CLOSED', message: 'El chat se cierra al finalizar o cancelar el pedido.' } });
 
       const messages = await prisma.orderMessage.findMany({
         where: { orderId },
@@ -158,7 +146,7 @@ export async function registerOrderChatRoutes(fastify: FastifyInstance): Promise
         },
       });
 
-      if (!order) {
+      if (!order || (order.customer.user.id !== user.sub && order.restaurant.userId !== user.sub)) {
         return reply.status(404).send({
           success: false,
           error: {
@@ -167,21 +155,8 @@ export async function registerOrderChatRoutes(fastify: FastifyInstance): Promise
           },
         });
       }
-      if (!isChatOrderActive(order.status)) return reply.status(409).send({ success: false, error: { code: 'CHAT_CLOSED', message: 'El chat se cierra al finalizar o cancelar el pedido.' } });
-
-      // Check authorization
       const isCustomer = order.customer.user.id === user.sub;
-      const isRestaurant = order.restaurant.userId === user.sub;
-
-      if (!isCustomer && !isRestaurant) {
-        return reply.status(403).send({
-          success: false,
-          error: {
-            code: 'FORBIDDEN',
-            message: 'No tienes permiso para enviar mensajes en este pedido.',
-          },
-        });
-      }
+      if (!isChatOrderActive(order.status)) return reply.status(409).send({ success: false, error: { code: 'CHAT_CLOSED', message: 'El chat se cierra al finalizar o cancelar el pedido.' } });
 
       const senderRole = isCustomer ? UserRole.CUSTOMER : UserRole.RESTAURANT;
       const senderName = isCustomer ? order.customer.user.name : order.restaurant.name;

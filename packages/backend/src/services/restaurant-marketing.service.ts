@@ -123,8 +123,8 @@ export async function saveLoyaltyConfiguration(data: { enabled: boolean; pointsP
     }
     let rewardProductName: string | null = null;
     if (data.rewardKind === 'PRODUCT') {
-      const product = await tx.product.findFirst({ where: { id: data.rewardProductId!, restaurantId: RESTAURANT_ID, deleted: false, isAvailable: true, sellBy: 'UNIT', isAdultOnly: false }, select: { id: true, name: true, optionGroups: { select: { minSelection: true } } } });
-      if (!product || product.optionGroups.some(g => g.minSelection > 0)) throw Object.assign(new Error('Selecciona un producto disponible, por unidad y sin opciones obligatorias.'), { statusCode: 400, code: 'INVALID_LOYALTY_PRODUCT' });
+      const product = await tx.product.findFirst({ where: { id: data.rewardProductId!, restaurantId: RESTAURANT_ID, deleted: false, isAvailable: true, sellBy: 'UNIT', isAdultOnly: false }, select: { id: true, name: true } });
+      if (!product) throw Object.assign(new Error('Selecciona un producto disponible, por unidad y que no sea exclusivo para adultos.'), { statusCode: 400, code: 'INVALID_LOYALTY_PRODUCT' });
       rewardProductName = product.name;
     }
     const now = new Date().toISOString();

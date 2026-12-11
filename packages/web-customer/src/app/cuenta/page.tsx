@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { io } from 'socket.io-client';
 import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound } from 'lucide-react';
-import { getWingslabApiUrl, getWingslabSocketUrl, getOrderStatusLabel, readStoredSession, persistStoredSession, requestJson, clearStoredSession, forceSessionExpired, handleSocketUnauthorized, setGlobalSessionExpiredHandler, flushPendingDeviceUnpair, type AuthUser } from '@sadel/shared';
+import { getWingslabApiUrl, getWingslabSocketUrl, getOrderStatusLabel, readStoredSession, persistStoredSession, requestJson, clearStoredSession, logoutStoredSession, forceSessionExpired, setGlobalSessionExpiredHandler, flushPendingDeviceUnpair, type AuthUser } from '@sadel/shared';
+import { installSocketRecovery } from '../../../../shared/src/socket-recovery';
 import { AuthModal } from '../../components/AuthModal';
 import { OrdersView } from '../../views/OrdersView';
 import { CustomerNavigation } from '../../components/CustomerNavigation';
@@ -202,6 +203,9 @@ export default function CustomerAccount() {
     if (saved?.token) { setToken(saved.token); setUser(saved.user); }
     // Si el logout ocurrió sin red, terminar la desvinculación al reconectar.
     void flushPendingDeviceUnpair(apiBase).catch(() => {});
+    const onOnline = () => { void flushPendingDeviceUnpair(apiBase).catch(() => {}); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, [apiBase]);
   // Un refresh silencioso de requestJson renueva el token en localStorage pero
   // no el estado React. Sin esto, las llamadas y el socket de esta vista siguen
@@ -209,7 +213,11 @@ export default function CustomerAccount() {
   useEffect(() => {
     const onTokenRefreshed = (event: Event) => {
       const nextToken = (event as CustomEvent<string>).detail;
-      if (nextToken) setToken(nextToken);
+      if (nextToken) {
+        const saved = readStoredSession(storageKey);
+        setUser(saved.user);
+        setToken(nextToken);
+      }
     };
     window.addEventListener('sadel:token-refreshed', onTokenRefreshed);
     return () => window.removeEventListener('sadel:token-refreshed', onTokenRefreshed);
@@ -292,17 +300,7 @@ export default function CustomerAccount() {
     });
     const handleReconnectAttempt = () => { socket.auth = { token: getSocketToken() }; };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
-    socket.on('connect_error', (err) => {
-      if (!String((err as Error)?.message || '').includes('UNAUTHORIZED')) return;
-      socket.disconnect();
-      void handleSocketUnauthorized({
-        apiBase,
-        storageKey,
-        socket,
-        isActive: () => active,
-        onLoggedOut: () => forceSessionExpired(),
-      });
-    });
+    const stopRecovery = installSocketRecovery({ apiBase, storageKey, socket, isActive: () => active, onLoggedOut: () => forceSessionExpired() });
     const refreshVisible = () => { if (document.visibilityState === 'visible') void load(); };
     let connectedBefore = false;
     socket.on('connect', () => {
@@ -316,6 +314,7 @@ export default function CustomerAccount() {
     window.addEventListener('online', refreshVisible);
     return () => {
       active = false;
+      stopRecovery();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('online', refreshVisible);
@@ -528,9 +527,14 @@ export default function CustomerAccount() {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      if (await logoutStoredSession(apiBase, storageKey, token) !== 'closed' || readStoredSession(storageKey).token) return;
+    } catch {
+      window.alert('No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.');
+      return;
+    }
     void revokeCustomerPush().catch(() => {});
-    clearStoredSession(storageKey);
     setToken(''); setUser(null); setOrders([]); setAddresses([]);
     setOrdersLimit(12); setOrdersHasMore(false); setOrdersLoading(true); setOrdersLoadFailed(false);
   };
@@ -675,7 +679,7 @@ export default function CustomerAccount() {
               )}
             </section>
 
-            <section className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Un pedido completado equivale a un sello. No cuentan cancelaciones ni pedidos en reparto. El premio se aplica en la compra que completa la tarjeta.</p>{loyalty.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}<p>{loyalty.redemptionEnabled ? 'El carrito valida disponibilidad, muestra el descuento o agrega el producto de regalo automáticamente. Solo se usa una recompensa por pedido.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></section>
+            <section className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Un pedido completado equivale a un sello. No cuentan cancelaciones ni pedidos en reparto. Puedes elegir usar el premio en la compra que completa la tarjeta o guardarlo para después.</p>{loyalty.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}<p>{loyalty.redemptionEnabled ? 'Puedes agregar o quitar la recompensa en el carrito. Solo se usa una recompensa por pedido y se valida al confirmar.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></section>
           </>}
         </>}
         {section === 'perfil' && <>
@@ -844,7 +848,7 @@ export default function CustomerAccount() {
               <div className="space-y-3 rounded-[22px] border border-neutral-100 bg-white p-5 shadow-[0_4px_18px_rgba(0,0,0,0.04)] dark:border-zinc-800 dark:bg-zinc-900">
                 <h3 className="text-sm font-bold text-neutral-950 dark:text-white">{detail.fulfillmentType === 'PICKUP' ? 'Recolección y pago' : 'Entrega y pago'}</h3>
                 <p className="text-sm text-neutral-700 dark:text-zinc-300">{detail.fulfillmentType === 'PICKUP' ? (detail.restaurant?.address || 'Recoger en WingsLab') : detail.address ? [detail.address.street, detail.address.number, detail.address.apartment, detail.address.neighborhood, detail.address.city, detail.address.state, detail.address.zipCode].filter(Boolean).join(', ') : 'Dirección no disponible'}</p>
-                <p className="text-sm text-neutral-700 dark:text-zinc-300">{detail.paymentMethod === 'CASH' ? 'Efectivo' : detail.paymentMethod === 'CREDIT_CARD' ? 'Tarjeta' : detail.paymentMethod === 'TRANSFER' ? 'Transferencia' : 'Método de pago no disponible'}{detail.paymentStatus === 'COMPLETED' || detail.paymentStatus === 'PAID' ? ' · Pagado' : detail.paymentStatus === 'PENDING' ? ' · Pago pendiente' : ''}</p>
+                <p className="text-sm text-neutral-700 dark:text-zinc-300">{detail.paymentMethod === 'CASH' ? 'Efectivo' : detail.paymentMethod === 'CREDIT_CARD' ? 'Tarjeta' : 'Método de pago anterior'}{detail.paymentStatus === 'COMPLETED' || detail.paymentStatus === 'PAID' ? ' · Pagado' : detail.paymentStatus === 'PENDING' ? ' · Pago pendiente' : ''}</p>
               </div>
               {detail.fulfillmentType !== 'PICKUP' && (detail.deliveryPin || detail.handoverPin) && ['READY', 'PICKED_UP', 'IN_TRANSIT'].includes(detail.status) && <div className="rounded-3xl border border-indigo-100 bg-indigo-50/50 p-5 text-center dark:border-indigo-900 dark:bg-indigo-950/30"><p className="text-[10px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">Código de entrega</p><p className="mt-2 font-mono text-4xl font-black tracking-[0.25em] text-indigo-950 dark:text-indigo-200">{detail.deliveryPin || detail.handoverPin}</p><p className="mt-2 text-xs text-neutral-500 dark:text-zinc-400">Proporciona este código al repartidor al recibir tu pedido.</p></div>}
               {detail.notes && <div className="rounded-[22px] border border-neutral-100 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"><h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">Notas del pedido</h3><p className="mt-2 whitespace-pre-line text-sm text-neutral-700 dark:text-zinc-300">{detail.notes}</p></div>}

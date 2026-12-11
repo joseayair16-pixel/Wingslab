@@ -1,0 +1,31 @@
+import type { MetadataRoute } from 'next';
+
+/**
+ * Manifest de la PWA del repartidor.
+ *
+ * Se publica en `/reparto/manifest.webmanifest` con alcance `/reparto/` para
+ * que sea una aplicación instalable distinta de la del comensal, que usa
+ * `/manifest.webmanifest` con alcance `/`. Ambas conviven en el mismo origen.
+ *
+ * No crea cuentas ni cambia el reparto: la interfaz sigue siendo un enlace con
+ * token en `/reparto/ver/[token]`.
+ */
+export const driverManifest: MetadataRoute.Manifest = {
+  id: '/reparto/',
+  name: 'WingsLab Repartidor',
+  short_name: 'Repartidor',
+  description:
+    'Consulta tus repartos asignados, confirma recogida, sigue la ruta y registra la entrega.',
+  lang: 'es-MX',
+  start_url: '/reparto/',
+  scope: '/reparto/',
+  display: 'standalone',
+  background_color: '#ffffff',
+  theme_color: '#f20d12',
+  categories: ['business', 'productivity', 'navigation'],
+  icons: [
+    { src: '/wingslab-pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/wingslab-pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/wingslab-pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+};

@@ -9,7 +9,6 @@ export type MediaUploadKind =
   | 'restaurant-logo'
   | 'restaurant-cover'
   | 'product-image'
-  | 'payment-proof'
   | 'driver-photo'
   | 'customer-avatar'
   | 'menu-image';
@@ -22,7 +21,7 @@ export type UploadResult = {
   height?: number;
   bytes?: number;
   provider: 'cloudinary' | 'memory';
-  deliveryType: 'upload' | 'authenticated';
+  deliveryType: 'upload';
 };
 
 export type UploadParameters = {

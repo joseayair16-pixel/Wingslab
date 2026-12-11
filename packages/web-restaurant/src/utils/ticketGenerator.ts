@@ -1,3 +1,5 @@
+import { formatCustomerAddress, formatCustomerName, formatCustomerPhone } from '../lib/order-contact';
+
 function formatCurrency(amount: number) {
   return new Intl.NumberFormat('es-MX', {
     style: 'currency',
@@ -8,8 +10,11 @@ function formatCurrency(amount: number) {
 export type TicketPaperWidth = '58mm' | '80mm';
 
 type TicketOptions = {
+  document?: 'kitchen' | 'receipt';
   /** Ancho del papel térmico. Default 80mm. */
   paperWidth?: TicketPaperWidth;
+  /** Datos de la sucursal que se imprimen bajo el nombre. */
+  store?: { address?: string | null; phone?: string | null } | null;
 };
 
 function escapeHtml(text: unknown): string {
@@ -22,8 +27,11 @@ function escapeHtml(text: unknown): string {
 
 const PAYMENT_LABEL: Record<string, string> = {
   CASH: 'EFECTIVO',
-  TRANSFER: 'TRANSFERENCIA',
   CARD: 'TARJETA',
+  CREDIT_CARD: 'TARJETA',
+  DEBIT_CARD: 'TARJETA',
+  DIGITAL_WALLET: 'TARJETA',
+  TRANSFER: 'TRANSFERENCIA',
 };
 
 /**
@@ -40,6 +48,7 @@ export function generateTicketHtml(
   options: TicketOptions = {}
 ) {
   const paperWidth: TicketPaperWidth = options.paperWidth === '58mm' ? '58mm' : '80mm';
+  const kitchen = options.document === 'kitchen';
 
   const orderNumber = dailyCounter
     ? `#${String(dailyCounter).padStart(2, '0')}`
@@ -53,20 +62,14 @@ export function generateTicketHtml(
       })
     : new Date().toLocaleString('es-MX');
 
-  const customerName = escapeHtml(order.customer?.user?.name || 'Cliente');
-  const customerPhone = escapeHtml(order.customer?.user?.phone || 'Sin teléfono');
+  const user = order.customer?.user;
+  const customerName = escapeHtml(formatCustomerName(user) || 'Cliente');
+  const customerPhone = escapeHtml(formatCustomerPhone(user?.phone));
 
   const isDelivery = order.type === 'DELIVERY' || order.fulfillmentType === 'DELIVERY';
-  const address = isDelivery
-    ? order.address
-      ? escapeHtml(
-          `${order.address.street || ''} ${order.address.number || order.address.houseNumber || ''}, ${order.address.neighborhood || ''}, ${order.address.city || ''}`.replace(/\s+/g, ' ').trim()
-        )
-      : 'Sin dirección'
-    : null;
-  const addressReference = isDelivery && order.address?.reference ? escapeHtml(order.address.reference) : null;
+  const address = isDelivery ? escapeHtml(formatCustomerAddress(order.address)) : null;
 
-  const paymentLabel = PAYMENT_LABEL[order.paymentMethod] || (order.paymentMethod || '');
+  const paymentLabel = PAYMENT_LABEL[order.paymentMethod] || 'POR CONFIRMAR';
 
   // Entrega programada (si aplica)
   const scheduledRaw = order.scheduledDeliveryAt || order.estimatedDeliveryTime || null;
@@ -78,13 +81,18 @@ export function generateTicketHtml(
   const items: any[] = Array.isArray(order.items) ? order.items : [];
   const totalUnits = items.reduce((acc, item) => acc + (Number(item.quantity) || 0), 0);
   const orderNotes = typeof order.notes === 'string' ? order.notes.trim() : '';
+  const storeAddress = options.store?.address ? escapeHtml(String(options.store.address).trim()) : '';
+  const storePhone = options.store?.phone ? escapeHtml(String(options.store.phone).trim()) : '';
+  const orderReference = order.orderReference ? escapeHtml(String(order.orderReference)) : '';
 
   const itemsHtml = items.length > 0
     ? items
         .map((item: any) => {
+          const weight = Number(item.weightG);
+          const weightLabel = Number.isFinite(weight) && weight > 0 ? ` (${weight} g)` : '';
           const optionsHtml = Array.isArray(item.options) && item.options.length > 0
             ? `<div class="item-sub">${item.options
-                .map((opt: any) => `* ${escapeHtml(opt.name)}${opt.price > 0 ? ` (+${formatCurrency(opt.price)})` : ''}`)
+                .map((opt: any) => `* ${escapeHtml(opt.name)}${!kitchen && opt.price > 0 ? ` (+${formatCurrency(opt.price)})` : ''}`)
                 .join('<br>')}</div>`
             : '';
           const instructionsHtml = item.specialInstructions
@@ -94,8 +102,8 @@ export function generateTicketHtml(
             <div class="item">
               <div class="item-header">
                 <span class="item-qty">${escapeHtml(item.quantity)}x</span>
-                <span class="item-name">${escapeHtml(item.product?.name || item.name || 'Producto')}</span>
-                <span class="item-price">${formatCurrency((item.unitPrice || 0) * (item.quantity || 0))}</span>
+                <span class="item-name">${escapeHtml(item.product?.name || item.name || 'Producto')}${weightLabel}</span>
+                ${kitchen ? '' : `<span class="item-price">${formatCurrency((item.unitPrice || 0) * (item.quantity || 0))}</span>`}
               </div>
               ${optionsHtml}
               ${instructionsHtml}
@@ -112,19 +120,22 @@ export function generateTicketHtml(
     <div class="ticket">
       <div class="header">
         <h1 class="restaurant-name">${escapeHtml(restaurantName)}</h1>
+        <div class="order-type">${kitchen ? 'COMANDA DE COCINA' : 'TICKET DE VENTA'}</div>
+        ${storeAddress ? `<div class="meta">${storeAddress}</div>` : ''}
+        ${storePhone ? `<div class="meta">Tel: ${storePhone}</div>` : ''}
         <div class="meta">${escapeHtml(orderDate)}</div>
         <div class="order-type">${isDelivery ? 'ENTREGA A DOMICILIO' : 'PARA RECOGER EN SUCURSAL'}</div>
         <h2 class="order-number">ORDEN ${escapeHtml(orderNumber)}</h2>
+        ${orderReference ? `<div class="meta">Ref: ${orderReference}</div>` : ''}
       </div>
 
       <div class="rule"></div>
 
       <div class="section">
         <div class="row"><span class="label">Cliente:</span> ${customerName}</div>
-        <div class="row"><span class="label">Tel:</span> ${customerPhone}</div>
-        ${address ? `<div class="row"><span class="label">Dir:</span> ${address}</div>` : ''}
-        ${addressReference ? `<div class="row"><span class="label">Ref:</span> ${addressReference}</div>` : ''}
-        ${paymentLabel ? `<div class="row"><span class="label">Pago:</span> ${escapeHtml(paymentLabel)}</div>` : ''}
+        ${!kitchen ? `<div class="row"><span class="label">Tel:</span> ${customerPhone}</div>` : ''}
+        ${!kitchen && address ? `<div class="row"><span class="label">Dir:</span> ${address}</div>` : ''}
+        ${!kitchen && paymentLabel ? `<div class="row"><span class="label">Pago:</span> ${escapeHtml(paymentLabel)}</div>` : ''}
         ${scheduledLabel ? `<div class="row"><span class="label">Entrega:</span> ${escapeHtml(scheduledLabel)}</div>` : ''}
       </div>
 
@@ -139,19 +150,21 @@ export function generateTicketHtml(
       ${notesHtml}
       ${notesHtml ? '<div class="rule"></div>' : ''}
 
-      <div class="totals">
+      ${!kitchen ? `<div class="totals">
         <div class="totals-row"><span>Piezas:</span><span>${totalUnits}</span></div>
         <div class="totals-row"><span>Subtotal:</span><span>${formatCurrency(order.subtotal || 0)}</span></div>
         ${Number(order.promoDiscountAmount || 0) > 0 ? `<div class="totals-row"><span>Descuento:</span><span>-${formatCurrency(Number(order.promoDiscountAmount))}</span></div>` : ''}
+        ${Number(order.taxAmount || 0) > 0 ? `<div class="totals-row"><span>Impuestos:</span><span>${formatCurrency(Number(order.taxAmount))}</span></div>` : ''}
+        ${Number(order.serviceFee || 0) > 0 ? `<div class="totals-row"><span>Servicio:</span><span>${formatCurrency(Number(order.serviceFee))}</span></div>` : ''}
         <div class="totals-row"><span>Envío:</span><span>${formatCurrency(order.deliveryFee || 0)}</span></div>
         <div class="totals-row grand-total"><span>TOTAL:</span><span>${formatCurrency(order.totalAmount || 0)}</span></div>
-      </div>
+      </div>` : ''}
 
       <div class="rule"></div>
 
       <div class="footer">
-        <p>SaDeL Punto de Venta</p>
-        <p>Gracias por su preferencia</p>
+        <p>${kitchen ? 'Comanda interna' : 'Ticket de venta'}</p>
+        ${kitchen ? '' : '<p>Gracias por su preferencia</p>'}
       </div>
     </div>
     <style>
@@ -213,7 +226,7 @@ export function generateTicketHtml(
         font-size: 14px;
         min-width: 26px;
       }
-      .item-name { flex: 1; font-weight: bold; line-height: 1.2; }
+      .item-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: bold; line-height: 1.2; }
       .item-price { font-weight: bold; text-align: right; white-space: nowrap; }
       .item-sub { font-size: 11px; padding-left: 26px; margin-top: 1px; }
       .item-note {

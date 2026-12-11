@@ -1,0 +1,76 @@
+.section {
+  max-width: 1440px;
+  min-width: 0;
+  margin: 0 auto;
+  gap: 14px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.header > div { min-width: 0; }
+
+.headerIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: rgba(187, 10, 14, .08);
+  color: #bb0a0e;
+}
+
+.headerIcon svg { width: 21px; height: 21px; }
+.header h1 { color: var(--wl-admin-text); font-size: clamp(22px, 2.5vw, 28px); font-weight: 800; letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; }
+.header p { margin-top: 4px; color: var(--wl-admin-secondary); font-size: 12px; line-height: 1.4; }
+
+.section :global(.wl-campaign-card) {
+  border-radius: 18px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / .05);
+}
+.section :global(.wl-campaign-editor),
+.section :global(.wl-campaign-history),
+.section :global(.wl-menu-library),
+.section :global(.wl-menu-editor) { padding: 16px; }
+.section :global(.wl-campaign-heading-icon) { background: rgba(187, 10, 14, .08); color: #bb0a0e; }
+.section :global(.wl-campaign-input),
+.section :global(.wl-campaign-filters select),
+.section :global(.wl-campaign-search) { background: var(--wl-admin-surface); }
+.section :global(.wl-campaign-button),
+.section :global(.wl-menu-action) { border-radius: 11px; }
+.section :global(.wl-campaign-button.is-primary) { background: #bb0a0e; border-color: #bb0a0e; }
+.section :global(.wl-campaign-preview) { background: var(--wl-admin-muted); }
+.section :global(.wl-campaign-preview-title) { color: var(--wl-admin-text); }
+.section :global(.wl-campaign-preview-title p),
+.section :global(.wl-campaign-preview-note) { color: var(--wl-admin-secondary); }
+.section :global(.wl-campaign-phone) { min-height: 280px; margin-top: 14px; }
+.section :global(.wl-campaign-phone-time) { padding: 18px 0; font-size: 40px; }
+.section :global(.wl-menu-info) { border-color: var(--wl-admin-border); background: var(--wl-admin-muted); color: var(--wl-admin-text); }
+.section :global(input:focus-visible),
+.section :global(select:focus-visible),
+.section :global(textarea:focus-visible),
+.section :global(button:focus-visible) { outline: 2px solid #c22025; outline-offset: 2px; }
+
+:global(html.dark) .section :global(.wl-campaign-feedback) { border-color: #316244; background: #1b3023; color: #b8e7c7; }
+:global(html.dark) .section :global(.wl-campaign-feedback.is-error) { border-color: #793b3b; background: #351f20; color: #fecaca; }
+:global(html.dark) .headerIcon,
+:global(html.dark) .section :global(.wl-campaign-heading-icon) { background: rgba(239, 68, 68, .14); color: #fb8585; }
+
+@media (max-width: 700px) {
+  .section { gap: 12px; }
+  .header { align-items: flex-start; }
+  .headerIcon { width: 40px; height: 40px; border-radius: 12px; }
+  .header h1 { font-size: 22px; }
+  .section :global(.wl-campaign-editor),
+  .section :global(.wl-campaign-history),
+  .section :global(.wl-menu-library),
+  .section :global(.wl-menu-editor) { padding: 14px; }
+  .section :global(.wl-campaign-preview) { padding: 14px 14px 0; }
+  .section :global(.wl-campaign-phone) { min-height: 240px; }
+  .section :global(.wl-menu-tabs) { width: 100%; }
+  .section :global(.wl-menu-tabs button) { flex: 1 1 auto; justify-content: center; }
+}

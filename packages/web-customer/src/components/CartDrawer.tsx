@@ -1,7 +1,7 @@
 'use client';
 import { BadgePercent, Bike, Check, ChevronLeft, ChevronRight, DollarSign, Minus, Plus, Receipt, ShoppingBag, Store, Trash2, Utensils, Wallet, X } from 'lucide-react';
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatCurrency as formatSharedCurrency } from '@sadel/shared';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import whiteWordmark from '../assets/wingslab-wordmark.png';
@@ -70,6 +70,9 @@ type CartDrawerProps = {
   freeDeliveryThreshold?: number | null;
   restaurantId?: string | null;
   nextOpenTime?: string | null;
+  loyaltyContent?: ReactNode;
+  loyaltyDiscount?: number;
+  loyaltyExtras?: number;
 };
 
 function localDateTimeValue(date: Date) {
@@ -91,6 +94,9 @@ export default memo(function CartDrawer({
   freeDeliveryThreshold,
   restaurantId,
   nextOpenTime = null,
+  loyaltyContent,
+  loyaltyDiscount = 0,
+  loyaltyExtras = 0,
 }: CartDrawerProps) {
   const [scheduledLocal, setScheduledLocal] = useState('');
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -100,7 +106,7 @@ export default memo(function CartDrawer({
     if (!isOpen) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeButton.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onCloseRef.current(); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) onCloseRef.current(); };
     document.addEventListener('keydown', onKeyDown);
     return () => { document.removeEventListener('keydown', onKeyDown); previous?.focus(); };
   }, [isOpen]);
@@ -111,6 +117,7 @@ export default memo(function CartDrawer({
     [allItems, storeRestaurantId, restaurantId]
   );
   const updateCartItem = useCartStore(state => state.updateItem);
+  const adjustItemQuantity = useCartStore(state => state.adjustItemQuantity);
   const storeServiceFee = useCartStore(state => state.serviceFee);
   const storeDeliveryFee = useCartStore(state => state.deliveryFee);
 
@@ -142,9 +149,9 @@ export default memo(function CartDrawer({
       ? 0
       : deliveryFee;
 
-  const orderTotal = Math.max(0, cartSubtotal + serviceFee + (fulfillmentType === 'PICKUP' ? 0 : effectiveDeliveryFee));
+  const orderTotal = Math.max(0, cartSubtotal - loyaltyDiscount + loyaltyExtras + serviceFee + (fulfillmentType === 'PICKUP' ? 0 : effectiveDeliveryFee));
   const showDelivery = fulfillmentType !== 'PICKUP' && !pickupOnly;
-  const showBreakdown = showDelivery || serviceFee > 0 || savingsTotal > 0;
+  const showBreakdown = showDelivery || serviceFee > 0 || savingsTotal > 0 || loyaltyDiscount > 0 || loyaltyExtras > 0;
   const freeDelivery = showDelivery && !deliveryFeePending && effectiveDeliveryFee === 0;
 
   const fulfillmentControl = pickupOnly ? (
@@ -238,7 +245,6 @@ export default memo(function CartDrawer({
                   const lineTotal = getLineTotal(item);
                   const hasDirectDiscount = item.discountPrice != null && Number(item.discountPrice) < originalUnitPrice;
                   const isWeightItem = item.sellBy === 'WEIGHT';
-                  const quantityForProduct = cart.reduce((sum, line) => line.productId === item.productId ? sum + line.quantity : sum, 0);
                   const stockLimitReached = false;
 
                   return (
@@ -297,7 +303,7 @@ export default memo(function CartDrawer({
                           <div className="wl-cart-quantity flex shrink-0 items-center gap-0.5 rounded-full border border-black/[0.06] bg-neutral-50 p-0.5">
                           <button
                             type="button"
-                            onClick={() => updateCartItem(item.cartItemId, { quantity: item.quantity - 1 })}
+                            onClick={() => void adjustItemQuantity(item.cartItemId, -1)}
                             className="flex items-center justify-center rounded-full transition-colors active:scale-90"
                             aria-label={`Quitar una unidad de ${item.name}`}
                           >
@@ -310,7 +316,7 @@ export default memo(function CartDrawer({
                           <span className="wl-cart-quantity-value" aria-label={`Cantidad: ${item.quantity}`}>{item.quantity}</span>
                           <button
                             type="button"
-                            onClick={() => updateCartItem(item.cartItemId, { quantity: item.quantity + 1 })}
+                            onClick={() => void adjustItemQuantity(item.cartItemId, 1)}
                             disabled={stockLimitReached}
                             title={stockLimitReached ? 'No hay más unidades disponibles' : undefined}
                             className="flex items-center justify-center rounded-full transition-colors active:scale-90 disabled:cursor-not-allowed disabled:opacity-40"
@@ -333,6 +339,7 @@ export default memo(function CartDrawer({
                     </div>
                   );
                 })}
+                {loyaltyContent}
               </div>
             ) : (
               <div className="wl-cart-empty">
@@ -360,6 +367,8 @@ export default memo(function CartDrawer({
               {fulfillmentControl}
               <div className="wl-cart-summary rounded-2xl bg-gradient-to-b from-neutral-50 to-neutral-100/60 dark:from-[#2c2d30] dark:to-[#2c2d30] p-3 ring-1 ring-black/[0.04]">
                 <div className="space-y-1.5 text-[13px]">
+                  {loyaltyDiscount > 0 && <div className="flex items-center justify-between text-emerald-700"><span>Recompensa de fidelidad</span><span className="font-semibold">-{formatCurrency(loyaltyDiscount)}</span></div>}
+                  {loyaltyExtras > 0 && <div className="flex items-center justify-between"><span>Extras del regalo</span><span className="font-semibold">+{formatCurrency(loyaltyExtras)}</span></div>}
                   {savingsTotal > 0 && (
                     <div className="flex items-center justify-between text-emerald-700">
                       <span className="flex items-center gap-1.5">

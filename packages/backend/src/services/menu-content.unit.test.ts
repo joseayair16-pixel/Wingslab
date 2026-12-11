@@ -3,21 +3,28 @@ import sharp from 'sharp';
 import { prisma } from '../config/database';
 import { readMenuContent, saveMenuContent, saveMenuImage } from './menu-content.service';
 import * as storage from './storage.service';
+import * as cache from './cache.service';
 
 describe('Local marketing persistence', () => {
   afterEach(() => jest.restoreAllMocks());
   it('does not overwrite concurrent edits', async () => {
     const tx = { $queryRawUnsafe: jest.fn(), systemSetting: { findUnique: jest.fn().mockResolvedValue({ value: JSON.stringify({ revision: 2, items: [] }) }), upsert: jest.fn() } };
     jest.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => fn(tx)) as any);
+    const invalidate = jest.spyOn(cache, 'invalidateCache').mockResolvedValue();
     await expect(saveMenuContent({ revision: 1, items: [] })).rejects.toMatchObject({ statusCode: 409 });
     expect(tx.systemSetting.upsert).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
   it('persists only known images and increments the revision atomically', async () => {
     const tx = { $queryRawUnsafe: jest.fn(), systemSetting: { findUnique: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0), upsert: jest.fn() } };
     jest.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => fn(tx)) as any);
+    const invalidate = jest.spyOn(cache, 'invalidateCache').mockResolvedValue();
+    const writeCache = jest.spyOn(cache, 'setCache').mockResolvedValue();
     await expect(saveMenuContent({ revision: 0, items: [] })).resolves.toEqual({ revision: 1, items: [] });
     expect(tx.$queryRawUnsafe).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext($1))::text', 'wingslab.restaurant.menu-content.v1');
     expect(tx.systemSetting.upsert).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith('public-menu-content', 'current');
+    expect(writeCache).toHaveBeenCalledWith('public-menu-content', 'current', { revision: 1, items: [] }, 15);
   });
   it('starts empty without migrations or seeded promotions', async () => {
     jest.spyOn(prisma.systemSetting, 'findUnique').mockResolvedValue(null);

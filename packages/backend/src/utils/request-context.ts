@@ -24,18 +24,21 @@ function extractOrderId(request: FastifyRequest): string | undefined {
 }
 
 export function buildRequestContext(request: FastifyRequest) {
-  const user = request.user as { sub?: string; role?: string; phone?: string } | undefined;
+  const user = request.user as { sub?: string; role?: string } | undefined;
   const requestContext = getOrCreateRequestContext(request);
+  // Query strings can contain search terms, personal data or credentials.
+  // Keep the route useful for diagnostics without retaining their contents.
+  const safeUrl = (request.url || '/')
+    .replace(/(\/public\/delivery-ticket\/)[^/?]+/, '$1[withheld]')
+    .replace(/\?.*$/, '?[withheld]');
 
   return {
     requestId: requestContext.requestId,
     method: request.method,
-    // QR URLs contain bearer capabilities, never retain them in request logs.
-    url: (request.url || '/').replace(/(\/public\/delivery-ticket\/)[^/?]+/, '$1[withheld]'),
-    route: request.routeOptions?.url || request.url || '/',
+    url: safeUrl,
+    route: request.routeOptions?.url || safeUrl,
     actorId: user?.sub,
     actorRole: user?.role,
-    actorPhone: user?.phone,
     orderId: extractOrderId(request),
   };
 }

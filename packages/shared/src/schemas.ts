@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { PAYMENT_METHODS } from './types';
 
 // ============== Auth Schemas ==============
 export const LoginSchema = z.object({
@@ -78,9 +79,9 @@ export const CreateOrderSchema = z.object({
   ),
   fulfillmentType: z.enum(['DELIVERY', 'PICKUP']).default('DELIVERY'),
   deliveryAddress: DeliveryAddressSchema.optional(),
-  paymentMethod: z.enum(['CASH', 'TRANSFER', 'CREDIT_CARD', 'DEBIT_CARD', 'DIGITAL_WALLET']),
+  paymentMethod: z.enum(PAYMENT_METHODS),
   notes: z.string().optional(),
-}).superRefine((data, ctx) => {
+}).strict().superRefine((data, ctx) => {
   if (data.fulfillmentType === 'DELIVERY' && !data.deliveryAddress) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -96,12 +97,6 @@ export const RegisterDriverSchema = z.object({
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, 'Invalid phone number'),
   documentNumber: z.string().min(5, 'Document number is required'),
   region: z.string().min(1, 'Region is required'),
-  bankAccount: z.object({
-    accountHolder: z.string().min(2, 'Account holder name is required'),
-    accountNumber: z.string().min(8, 'Account number is required'),
-    bankCode: z.string().min(1, 'Bank code is required'),
-    accountType: z.enum(['CHECKING', 'SAVINGS']),
-  }),
 });
 
 // ============== Pagination Schema ==============
@@ -112,20 +107,6 @@ export const PaginationSchema = z.object({
   sortBy: z.string().optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
 });
-
-// ============== Featured Purchase Schemas ==============
-export const FeaturedRequestSchema = z.object({
-  daysRequested: z.number().int().min(1, 'Debes solicitar al menos 1 día.').max(7, 'Máximo 7 días.'),
-  paymentProof: z.string().min(1, 'El comprobante de pago es obligatorio.'),
-});
-
-export const AdminFeaturedReviewSchema = z.object({
-  status: z.enum(['APPROVED', 'REJECTED']),
-  adminNotes: z.string().optional(),
-});
-
-export type FeaturedRequestInput = z.infer<typeof FeaturedRequestSchema>;
-export type AdminFeaturedReviewInput = z.infer<typeof AdminFeaturedReviewSchema>;
 
 // Export types inferred from schemas
 export type LoginInput = z.infer<typeof LoginSchema>;

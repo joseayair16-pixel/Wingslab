@@ -1,13 +1,19 @@
-import { PaymentMethod, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
+import { RESTAURANT_ID } from '../config/single-restaurant';
 
 import { buildApp } from '../app';
+import { prisma } from '../config/database';
 import * as orderService from '../services/order.service';
 import * as socketService from '../services/socket.service';
 import * as orderWorkflowService from '../services/order-workflow.service';
 
+jest.mock('../services/account-session.service', () => ({
+  verifyAccountSession: jest.fn(async (id: unknown, userId: unknown) => id === `synthetic-session:${userId}`),
+}));
+
 const VALID_ORDER_PAYLOAD = {
-  restaurantId: 'test-restaurant-1',
+  restaurantId: RESTAURANT_ID,
   items: [{ productId: 'test-product-1', quantity: 1 }],
   fulfillmentType: 'DELIVERY',
   deliveryAddress: {
@@ -21,8 +27,7 @@ const VALID_ORDER_PAYLOAD = {
     latitude: 19.4326,
     longitude: -99.1332,
   },
-  paymentMethod: 'TRANSFER',
-  paymentProofUrl: 'https://example.com/comprobante.jpg',
+  paymentMethod: 'CASH',
   notes: 'Test order',
 };
 
@@ -42,16 +47,25 @@ describe('order security validation', () => {
   });
 
   beforeEach(() => {
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockImplementation(async ({ where }: { where?: { id?: string } } = {}) => ({
+      status: 'ACTIVE',
+      role: where?.id?.startsWith('restaurant-') ? UserRole.RESTAURANT : UserRole.CUSTOMER,
+    }) as never);
+    jest.spyOn(prisma.product, 'findFirst').mockResolvedValue({ id: 'test-product-1', restaurantId: RESTAURANT_ID } as never);
+    jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({
+      id: RESTAURANT_ID,
+      userId: 'restaurant-user-1',
+      status: 'ACTIVE',
+    } as never);
     jest.spyOn(orderService, 'createOrderForCustomer').mockResolvedValue({
       order: {
         id: 'mock-order-1',
         orderReference: 'SAD-REF-001',
         dailyCounter: 1,
         totalAmount: 100,
-        paymentMethod: 'TRANSFER',
+        paymentMethod: 'CASH',
         createdAt: new Date(),
-        restaurant: { id: 'test-restaurant-1', userId: 'restaurant-user-1' },
+        restaurant: { id: RESTAURANT_ID, userId: 'restaurant-user-1' },
         customer: { user: { name: 'Test Customer' } },
       },
       isDuplicate: false,
@@ -73,7 +87,7 @@ describe('order security validation', () => {
   });
 
   function createToken(payload: { sub: string; phone: string; role: UserRole }) {
-    return app.jwt.sign(payload);
+    return app.jwt.sign({ ...payload, sid: `synthetic-session:${payload.sub}` });
   }
 
   describe('esquema de entrada (Zod)', () => {
@@ -122,7 +136,7 @@ describe('order security validation', () => {
       expect(response.statusCode).toBe(201);
     });
 
-    it('rechaza TRANSFER sin comprobante', async () => {
+    it.each(['TRANSFER', 'DEBIT_CARD', 'DIGITAL_WALLET'])('rechaza el método retirado %s', async paymentMethod => {
       const token = await createToken({
         sub: 'customer-1', phone: '+5215511111111', role: UserRole.CUSTOMER,
       });
@@ -133,8 +147,7 @@ describe('order security validation', () => {
         headers: { authorization: `Bearer ${token}` },
         payload: {
           ...VALID_ORDER_PAYLOAD,
-          paymentMethod: 'TRANSFER',
-          paymentProofUrl: undefined,
+          paymentMethod,
         },
       });
 
@@ -174,6 +187,22 @@ describe('order security validation', () => {
     });
   });
 
+  it('rechaza referencias de comprobantes incluso junto con efectivo', async () => {
+    const token = await createToken({
+      sub: 'customer-1', phone: '+5215511111111', role: UserRole.CUSTOMER,
+    });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/pedidos',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { ...VALID_ORDER_PAYLOAD, paymentProofUrl: 'https://example.com/legacy-proof.jpg' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(orderService.createOrderForCustomer).not.toHaveBeenCalled();
+  });
+
   describe('servicio: ubicación y pago', () => {
     it('pasa locationVerified=true al servicio', async () => {
       const spy = jest.spyOn(orderService, 'createOrderForCustomer');
@@ -187,7 +216,7 @@ describe('order security validation', () => {
         headers: { authorization: `Bearer ${token}` },
         payload: {
           ...VALID_ORDER_PAYLOAD,
-          paymentMethod: 'TRANSFER' as const,
+          paymentMethod: 'CASH' as const,
           locationVerified: true,
         },
       });
@@ -207,7 +236,7 @@ describe('order security validation', () => {
         method: 'POST',
         url: '/pedidos',
         headers: { authorization: `Bearer ${token}` },
-        payload: { ...VALID_ORDER_PAYLOAD, paymentMethod: 'TRANSFER' as const },
+        payload: VALID_ORDER_PAYLOAD,
       });
 
       expect(spy).toHaveBeenCalled();

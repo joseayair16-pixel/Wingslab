@@ -1,0 +1,4 @@
+# Synthetic driver-delivery lab opt-in; only layered on backend development.
+services:
+  backend:
+    command: ["node", "scripts/wingslab-backend-dev.cjs", "--synthetic-driver-lab"]

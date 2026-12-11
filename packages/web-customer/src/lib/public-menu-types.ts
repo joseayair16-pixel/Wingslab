@@ -49,9 +49,6 @@ export type PublicRestaurantDetail = {
   maxDeliveryTime: number;
   latitude?: number;
   longitude?: number;
-  transferBankName?: string | null;
-  transferAccountNumber?: string | null;
-  transferBeneficiaryName?: string | null;
   acceptsCash?: boolean | null;
   acceptsCard?: boolean | null;
   acceptedPaymentMethods?: string[];

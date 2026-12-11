@@ -4,20 +4,28 @@ import { buildApp } from '../app';
 import { prisma } from '../config/database';
 import * as content from '../services/menu-content.service';
 
+jest.mock('../services/account-session.service', () => ({
+  ...jest.requireActual('../services/account-session.service'),
+  // Estas suites prueban reglas de negocio; la verificación de sesión HTTP
+  // tiene su propia suite en middleware/account-session-auth.unit.test.ts.
+  verifyAccountSession: jest.fn().mockResolvedValue(true),
+}));
+
 describe('Menu content access and publication', () => {
   let app: FastifyInstance;
   beforeAll(async () => { app = await buildApp({ enableRateLimit: false, enableSocketIO: false, enableJobs: false }); });
   beforeEach(() => {
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockImplementation(async (args: any) => ({ status: 'ACTIVE', role: args?.where?.id === 'menu-owner' ? 'RESTAURANT' : 'CUSTOMER' }) as never);
     jest.spyOn(prisma.restaurant, 'findFirst').mockResolvedValue({ id: 'wingslab' } as never);
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({ id: 'wingslab', userId: 'menu-owner', status: 'ACTIVE' } as never);
     jest.spyOn(content, 'readMenuContent').mockResolvedValue({ revision: 0, items: [] });
+    jest.spyOn(content, 'readPublicMenuContent').mockResolvedValue({ revision: 0, items: [] });
     jest.spyOn(content, 'saveMenuContent').mockResolvedValue({ revision: 1, items: [] });
     jest.spyOn(content, 'saveMenuImage').mockResolvedValue({ id: 'image' });
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => { await app.close(); });
-  const token = (role: UserRole) => app.jwt.sign({ sub: 'menu-owner', role, phone: '5500000010' });
+  const token = (role: UserRole) => app.jwt.sign({ sub: role === UserRole.CUSTOMER ? 'menu-customer' : 'menu-owner', role, phone: '5500000010' });
   it('rejects anonymous and customer edits before writing anything', async () => {
     for (const headers of [{}, { authorization: `Bearer ${token(UserRole.CUSTOMER)}` }]) {
       const response = await app.inject({ method: 'PUT', url: '/restaurant-panel/menu-content', headers, payload: { revision: 0, items: [] } });
@@ -38,7 +46,7 @@ describe('Menu content access and publication', () => {
   });
   it('public content is audience filtered and not cached across sessions', async () => {
     const base = { id: 'test', kind: 'modal' as const, title: 'Test', text: '', imageId: 'image', targetUrl: '', buttonLabel: '', active: true, audience: 'customers' as const, frequency: 'once' as const, startsAt: null, endsAt: null };
-    jest.mocked(content.readMenuContent).mockResolvedValue({ revision: 1, items: [base] });
+    jest.mocked(content.readPublicMenuContent).mockResolvedValue({ revision: 1, items: [base] });
     const visitor = await app.inject('/public/menu-content');
     expect(visitor.statusCode).toBe(200);
     expect(visitor.json().data).toEqual([]);

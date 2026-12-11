@@ -1,12 +1,19 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
+// Origen remoto de la app. Se define por entorno (`WINGSLAB_APP_ORIGIN`) para no
+// codificar un dominio de producción en el repositorio. Sin valor, la app queda
+// deshabilitada a propósito.
+const appOrigin =
+  process.env.WINGSLAB_APP_ORIGIN ?? 'https://wingslab-disabled.invalid';
+const isLocalOrigin = appOrigin.startsWith('http://');
+
 const config: CapacitorConfig = {
-  appId: 'app.sadel.restaurant',
-  appName: 'SaDeL Restaurant',
+  appId: 'com.wingslab.restaurante',
+  appName: 'WingsLab Restaurante',
   webDir: 'www',
   server: {
-    url: 'https://wingslab-disabled.invalid',
-    cleartext: false,
+    url: appOrigin,
+    cleartext: isLocalOrigin,
     androidScheme: 'https',
     errorPath: 'offline.html',
   },

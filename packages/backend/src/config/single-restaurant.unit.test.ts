@@ -58,12 +58,19 @@ describe('HTTP boundary rejects tampering before handlers can write', () => {
     app.get('/restaurantes/:id', handler);
     app.get('/admin/restaurantes', handler);
     app.get('/menu', handler);
+    app.post('/wingslab/driver/delivery/claim', handler);
+    app.get('/wingslab/driver/delivery/orders', handler);
+    app.get('/wingslab/driver/delivery/orders/:id', handler);
+    app.post('/wingslab/driver/delivery/orders/:id/:action', handler);
+    app.get('/wingslab/driver/delivery/other', handler);
+    app.post('/wingslab/driver/delivery/orders', handler);
     await app.ready();
   });
   beforeEach(() => {
     handler.mockClear();
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({ userId: 'owner' } as never);
     jest.spyOn(prisma.product, 'findFirst').mockResolvedValue(null);
+    jest.spyOn(prisma.driver, 'findFirst').mockResolvedValue({ id: 'driver' } as never);
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => app.close());
@@ -91,6 +98,50 @@ describe('HTTP boundary rejects tampering before handlers can write', () => {
     expect((await app.inject('/menu')).statusCode).toBe(200);
     handler.mockClear();
     expect((await app.inject('/menu?restaurantId=foreign')).statusCode).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+  });
+  test.each([
+    ['POST', '/wingslab/driver/delivery/claim'], ['GET', '/wingslab/driver/delivery/orders?x=1'],
+    ['GET', '/wingslab/driver/delivery/orders/order-1'],
+    ...['start', 'arrive', 'location', 'deliver'].map(action => ['POST', `/wingslab/driver/delivery/orders/order-1/${action}`]),
+  ])('active driver is permitted on %s %s', async (method, url) => {
+    const token = app.jwt.sign({ sub: 'driver-user', role: 'DRIVER', scope: 'wingslab-driver-account' });
+    const response = await app.inject({ method: method as any, url, headers: { authorization: `Bearer ${token}` } });
+    expect(response.statusCode).toBe(200);
+    expect(prisma.driver.findFirst).toHaveBeenCalledWith({
+      where: { userId: 'driver-user', restaurantId: RESTAURANT_ID, status: 'ACTIVE',
+        user: { role: 'DRIVER', status: 'ACTIVE' },
+        restaurant: { status: 'ACTIVE', hasOwnDelivery: true, user: { role: 'RESTAURANT', status: 'ACTIVE' } } },
+      select: { id: true },
+    });
+  });
+  test.each([
+    ['GET', '/menu'], ['GET', '/wingslab/driver/delivery/other'],
+    ['POST', '/wingslab/driver/delivery/orders'], ['POST', '/wingslab/driver/delivery/orders/a/unknown'],
+  ])('driver token cannot enter unrelated route %s %s', async (method, url) => {
+    const token = app.jwt.sign({ sub: 'driver-user', role: 'DRIVER', scope: 'wingslab-driver-account' });
+    expect((await app.inject({ method: method as any, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+    expect(prisma.driver.findFirst).not.toHaveBeenCalled();
+  });
+  test.each([
+    { sub: 'driver-user', role: 'DRIVER' },
+    { sub: 'driver-user', role: 'DRIVER', scope: 'wingslab-driver-account-extra' },
+    { sub: 'driver-user', role: 'DRIVER', scope: ['wingslab-driver-account'] },
+    { sub: 'driver-user', role: 'CUSTOMER', scope: 'wingslab-driver-account' },
+    { sub: 'driver-user', role: 'RESTAURANT', scope: 'wingslab-driver-account' },
+    { sub: 'driver-user', role: 'ADMIN', scope: 'wingslab-driver-account' },
+    { sub: '', role: 'DRIVER', scope: 'wingslab-driver-account' },
+  ])('rejects forged role or scope %o', async principal => {
+    const token = app.jwt.sign(principal);
+    expect((await app.inject({ url: '/wingslab/driver/delivery/orders', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+    expect(prisma.driver.findFirst).not.toHaveBeenCalled();
+  });
+  test('rejects missing, inactive or foreign membership', async () => {
+    (prisma.driver.findFirst as jest.Mock).mockResolvedValue(null);
+    const token = app.jwt.sign({ sub: 'foreign-or-inactive', role: 'DRIVER', scope: 'wingslab-driver-account' });
+    expect((await app.inject({ url: '/wingslab/driver/delivery/orders', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
     expect(handler).not.toHaveBeenCalled();
   });
 });

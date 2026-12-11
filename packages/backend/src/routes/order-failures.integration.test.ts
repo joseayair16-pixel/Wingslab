@@ -1,4 +1,4 @@
-import { PaymentMethod, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
 
 import { buildApp } from '../app';
@@ -256,7 +256,7 @@ describe('order lifecycle failure contracts', () => {
           latitude: 19.4326,
           longitude: -99.1332,
         },
-        paymentMethod: PaymentMethod.CASH,
+        paymentMethod: 'CASH',
       },
     });
 

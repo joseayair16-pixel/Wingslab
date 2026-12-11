@@ -52,10 +52,12 @@ export async function validateAndRotateRefreshToken(
   // cerraría la sesión injustificadamente (la transacción revierte la
   // revocación, así que el token actual permanece válido para reintentarlo).
   const newToken = await prisma.$transaction(async (tx) => {
-    await tx.refreshToken.update({
-      where: { id: storedId },
-      data: { revokedAt: new Date() },
+    const now = new Date();
+    const claimed = await tx.refreshToken.updateMany({
+      where: { id: storedId, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
     });
+    if (claimed.count !== 1) return null;
 
     const next = generateToken();
     await tx.refreshToken.create({
@@ -69,6 +71,7 @@ export async function validateAndRotateRefreshToken(
     return next;
   });
 
+  if (!newToken) return null;
   return { userId: storedUserId, refreshToken: newToken };
 }
 

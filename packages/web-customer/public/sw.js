@@ -1,10 +1,19 @@
-const CACHE_NAME = 'wingslab-customer-v14';
+const CACHE_NAME = 'wingslab-customer-v20';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
+// Incluye el arranque de la app del repartidor, que comparte origen y worker con
+// la del comensal pero tiene su propio alcance (`/reparto/`).
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
+  '/reparto/',
+  '/reparto/manifest.webmanifest',
+  '/wingslab-pwa-192.png',
+  '/wingslab-pwa-512.png',
+  '/wingslab-oficial-192.png',
+  '/wingslab-oficial-512.png',
+  '/wingslab-oficial-maskable-512.png',
   '/app-icon-192.png',
   '/app-icon-512.png',
   '/SaDeL.png',
@@ -31,9 +40,11 @@ self.addEventListener('activate', function (event) {
       caches.keys().then(function (cacheNames) {
         return Promise.all(
           cacheNames.map(function (cacheName) {
-            if (cacheName.startsWith('sadel-customer-') && cacheName !== CACHE_NAME) {
+            if (cacheName === CACHE_NAME) return undefined;
+            if (cacheName.startsWith('wingslab-customer-') || cacheName.startsWith('sadel-customer-')) {
               return caches.delete(cacheName);
             }
+            return undefined;
           })
         );
       })
@@ -52,8 +63,8 @@ self.addEventListener('push', function (event) {
   const title = data.title || 'Notificación de wingslab';
   const options = {
     body: data.body || 'Tienes un nuevo mensaje sobre tu pedido.',
-    icon: data.icon || '/app-icon-192.png',
-    badge: data.badge || '/badge.png',
+    icon: notificationImage(data.icon),
+    badge: notificationImage(data.badge),
     vibrate: data.vibrate || [500, 250, 500, 250, 500],
     sound: data.sound || undefined,
     requireInteraction: data.requireInteraction !== undefined ? data.requireInteraction : true,
@@ -76,6 +87,17 @@ self.addEventListener('push', function (event) {
     })
   );
 });
+
+function notificationImage(value) {
+  if (!value) return '/wingslab-oficial-192.png';
+  try {
+    const url = new URL(value, self.location.origin);
+    if (url.origin === self.location.origin && ['/app-icon-192.png', '/app-icon-512.png', '/badge.png', '/SaDeL.png', '/wingslab-pwa-192.png'].includes(url.pathname)) {
+      return '/wingslab-oficial-192.png';
+    }
+  } catch (e) {}
+  return value;
+}
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
@@ -206,7 +228,15 @@ async function reportSubscriptionToBackend(subscription, token) {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(5000),
       });
-      if (response.ok) return true;
+      if (response.ok) {
+        var result = await response.json();
+        if (!result.bindingId) return false;
+        // Commit only while the same session is still present. The logout
+        // transaction atomically removes both secrets and this binding.
+        var saved = await rememberWorkerBinding(token, subscription.endpoint, result.bindingId);
+        if (!saved) await flushWorkerUnpairs();
+        return saved;
+      }
       if (response.status !== 429 && response.status < 500) return false;
     } catch {
       // Los fallos de red y los tiempos de espera también son transitorios.
@@ -215,6 +245,68 @@ async function reportSubscriptionToBackend(subscription, token) {
   }
   return false;
 }
+
+function rememberWorkerBinding(token, endpoint, bindingId) {
+  return openSecretsDb().then(function (db) {
+    return new Promise(function (resolve) {
+      var tx = db.transaction('secrets', 'readwrite');
+      var store = tx.objectStore('secrets');
+      var read = store.get('push');
+      var saved = false;
+      read.onsuccess = function () {
+        if (read.result && read.result.token === token) {
+          store.put({ endpoint: endpoint, bindingId: bindingId }, 'worker-binding');
+          saved = true;
+        } else {
+          // Journal first, then try the network. Distinct generations never
+          // overwrite one another, even if the endpoint is reused.
+          store.put({ endpoint: endpoint, bindingId: bindingId }, 'pending-unpair:' + bindingId);
+        }
+      };
+      tx.oncomplete = function () { db.close(); resolve(saved); };
+      tx.onerror = tx.onabort = function () { db.close(); resolve(false); };
+    });
+  }).catch(function () { return false; });
+}
+
+async function flushWorkerUnpairs() {
+  var db;
+  try {
+    db = await openSecretsDb();
+    var pending = await new Promise(function (resolve, reject) {
+      var tx = db.transaction('secrets', 'readonly');
+      var store = tx.objectStore('secrets');
+      var keys = store.getAllKeys();
+      var values = store.getAll();
+      tx.oncomplete = function () {
+        resolve(keys.result.map(function (key, i) { return [key, values.result[i]]; })
+          .filter(function (entry) { return typeof entry[0] === 'string' && entry[0].indexOf('pending-unpair:') === 0; }));
+      };
+      tx.onerror = tx.onabort = function () { reject(tx.error); };
+    });
+    for (var entry of pending) {
+      try {
+        var res = await fetch('/api/notifications/unpair', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: entry[1].endpoint, endpointBindingId: entry[1].bindingId }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) continue;
+        await new Promise(function (resolve, reject) {
+          var tx = db.transaction('secrets', 'readwrite');
+          tx.objectStore('secrets').delete(entry[0]);
+          tx.oncomplete = resolve;
+          tx.onerror = tx.onabort = function () { reject(tx.error); };
+        });
+      } catch (e) { /* retain for next wake */ }
+    }
+  } catch (e) { /* retain for next wake */ }
+  finally { if (db) db.close(); }
+}
+
+self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'FLUSH_PUSH_UNPAIRS') event.waitUntil(flushWorkerUnpairs());
+});
 
 function resubscribeInServiceWorker(attempts) {
   attempts = attempts || 0;
@@ -272,6 +364,10 @@ self.addEventListener('pushsubscriptionchange', function (event) {
 self.addEventListener('fetch', function (event) {
   var requestUrl = new URL(event.request.url);
 
+  // En desarrollo (localhost) el servidor de Next cambia los nombres de chunks
+  // al recompilar y nada de /_next/ es cacheable: dejar todo a la red.
+  var isLocalDev = self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
+
   if (event.request.method !== 'GET' || !requestUrl.protocol.startsWith('http')) return;
   // External assets (including Maps and Places) must use the browser's normal
   // network path, not the worker's CSP or an offline copy of a Google script.
@@ -283,6 +379,7 @@ self.addEventListener('fetch', function (event) {
   // Next dev assets use a changing ?v= timestamp and disappear on restart.
   // Leave them to the browser rather than caching or serving a mismatched copy.
   if (requestUrl.pathname.startsWith('/_next/static/') && requestUrl.searchParams.has('v')) return;
+  if (isLocalDev && requestUrl.pathname.startsWith('/_next/')) return;
 
   // Navigation (HTML pages): network-first, fallback to cache
   if (event.request.mode === 'navigate') {
@@ -290,9 +387,15 @@ self.addEventListener('fetch', function (event) {
       fetch(event.request).then(function (networkResponse) {
         return networkResponse;
       }).catch(function () {
+        // En local el HTML cacheado suele ser de una compilación anterior: servirlo
+        // deja la pestaña sin hidratar (splash pegado). Mejor el error del navegador.
+        if (isLocalDev) return Response.error();
         return caches.match(event.request).then(function (cached) {
           if (cached) return cached;
-          return caches.match('/').then(function (fallback) { return fallback || Response.error(); });
+          // La app del repartidor no debe caer en el inicio del comensal: si el
+          // destino no está cacheado, usa su propio arranque.
+          var fallbackUrl = requestUrl.pathname.indexOf('/reparto/') === 0 ? '/reparto/' : '/';
+          return caches.match(fallbackUrl).then(function (fallback) { return fallback || Response.error(); });
         });
       })
     );

@@ -3,29 +3,39 @@ import { getWingslabApiUrl, getWingslabSocketUrl, getWingslabCustomerUrl, wingsl
   AUTOMATIC_ORDER_DECISIONS_ENABLED, restaurantOrderActionAllowed,
   restaurantOrderTargetStatus, CATEGORY_ICON_LIBRARY, CATEGORY_ICON_GROUPS, filterCategoryIcons } from '@sadel/shared';
 import { createOrderSyncGate, createOrderActionFlight, mergeConfirmedOrder, reconcileOrders } from '../lib/order-sync';
+import { OrderHistory } from '../components/sections/OrderHistory';
 import { incomingOrderDisposition } from '../lib/incoming-order-policy';
-import { Activity, AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ChevronUp, ClipboardList, Clock, CreditCard, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, RefreshCw, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { IncomingRouteDistance } from '../components/IncomingRouteDistance';
+import { TicketDeliveryAssignment, useTicketDeliveryAssignment } from '../components/TicketDeliveryAssignment';
+import { useOrderAssignments } from '../lib/use-order-assignments';
+import { canAssignDriver, canReassignDriver, type DeliveryAssignment } from '../lib/driver-assignment';
+import { useReassignCapability } from '../lib/use-reassign-capability';
+import { ReassignDriver } from '../components/sections/ReassignDriver';
+import { ReleaseDriver } from '../components/sections/ReleaseDriver';
+import { AssignDriver } from '../components/sections/AssignDriver';
+import { DeliveryAssignmentChoice } from '../components/DeliveryAssignmentChoice';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { io } from 'socket.io-client';
+import { installSocketRecovery } from '../../../shared/src/socket-recovery';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AuthResponse,
   AuthUser,
   clearStoredSession,
+  logoutStoredSession,
   getRequestErrorMessage,
   isAuthRequestError,
   isTransientRequestError,
   persistApiBase,
   persistStoredSession,
   readStoredSession,
-  forceSessionExpired,
   requestJson,
   uploadMediaAsset,
   convertImageFileToDataUrl,
@@ -44,11 +54,16 @@ import {
   readStoredPushEndpoint,
   clearStoredPushEndpoint,
   flushPendingDeviceUnpair,
+  finishPushRegistration,
+  readPushBinding,
 } from '@sadel/shared';
 
 import { useForegroundPolling } from '../hooks/useForegroundPolling';
 import { printHtmlString, NativePrintError } from '../utils/printHelper';
 import { generateTicketHtml } from '../utils/ticketGenerator';
+import { buildThermalTicket } from '../utils/thermalTicket';
+import { THERMAL_PRINTER_KEY, PRINT_DOCUMENTS_KEY, parsePrintDocuments, selectedPrintDocuments } from '../lib/thermal-printer';
+import { printThermalText } from '../lib/native';
 import dynamic from 'next/dynamic';
 import { SaDelLoader } from '../components/SaDelLoader';
 import { DashboardSection } from '../components/sections/DashboardSection';
@@ -80,6 +95,10 @@ const SupportSection = dynamic(
 );
 const SettingsSection = dynamic(
   () => import('../components/sections/SettingsSection').then((module) => module.SettingsSection),
+  { ssr: false }
+);
+const DriverAccounts = dynamic(
+  () => import('../components/sections/DriverAccounts').then((module) => module.DriverAccounts),
   { ssr: false }
 );
 import PushEnableBanner from '../components/PushEnableBanner';
@@ -179,9 +198,6 @@ type RestaurantProfile = {
   autoOpenEnabled?: boolean;
   minDeliveryTime: number;
   maxDeliveryTime: number;
-  transferBankName?: string | null;
-  transferAccountNumber?: string | null;
-  transferBeneficiaryName?: string | null;
   operatingHours?: OperatingHourItem[];
   stats?: {
     rating: number;
@@ -227,16 +243,17 @@ type OrderItem = {
   };
   status: OrderStatus;
   totalAmount: number;
+  subtotal?: number;
+  taxAmount?: number;
   deliveryFee: number;
   serviceFee?: number;
   platformFee?: number;
   promoCode?: string | null;
   promoDiscountAmount?: number | null;
-  paymentMethod?: 'CASH' | 'TRANSFER' | 'CREDIT_CARD' | 'DEBIT_CARD' | 'DIGITAL_WALLET';
+  paymentMethod?: string;
   paymentStatus?: 'PENDING' | 'COMPLETED' | 'FAILED';
-  paymentProofUrl?: string | null;
   fulfillmentType?: 'DELIVERY' | 'PICKUP';
-  pickupPin?: string | null;
+  hasPickupPin?: boolean;
   handoverPin?: string | null;
   handoverPinAttempts?: number;
   handoverPinUpdatedAt?: string | null;
@@ -254,6 +271,8 @@ type OrderItem = {
   etaExtendedMinutes?: number;
   deliveryPreference?: 'NO_DOORBELL' | 'CALL_ON_ARRIVAL' | 'HONK_ON_ARRIVAL' | 'BEWARE_OF_DOG' | null;
   notes?: string | null;
+  cancellationReason?: string | null;
+  cancelledBy?: string | null;
   noDriversAvailable?: boolean;
   isAcceptedByDriver?: boolean;
   batchId?: string | null;
@@ -377,7 +396,7 @@ function ThemeToggle({ darkMode, onToggle, compact = false }: {
       role="switch"
       aria-checked={darkMode}
       aria-label="Modo oscuro"
-      title={compact ? 'Modo oscuro' : undefined}
+      title={compact ? `Modo oscuro: ${darkMode ? 'activado' : 'desactivado'}` : undefined}
       onClick={onToggle}
     >
       <Moon aria-hidden="true" />
@@ -435,7 +454,7 @@ type RestaurantRetryAction =
     label: string;
   };
 
-type RestaurantPortalSection = 'dashboard' | 'orders' | 'store' | 'settings' | 'campaigns' | 'customers' | 'loyalty' | 'inperson' | 'menu-content' | 'support';
+type RestaurantPortalSection = 'dashboard' | 'orders' | 'store' | 'settings' | 'campaigns' | 'customers' | 'loyalty' | 'inperson' | 'menu-content' | 'support' | 'drivers';
 type PreparationPresetMinutes = 10 | 15 | 20 | 30 | 45 | 60;
 type StoreProfileDraft = {
   name: string;
@@ -960,7 +979,7 @@ const settingsTabs = [
     label: 'Horarios', desc: 'Días y horas de servicio' },
   { key: 'pagos',
     icon: (<Mail className="w-4 h-4" strokeWidth={1.8} />),
-    label: 'Métodos de pago', desc: 'Transferencias y cuenta bancaria' },
+    label: 'Métodos de pago', desc: 'Efectivo y tarjeta' },
   { key: 'seguridad',
     icon: (<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>),
     label: 'Seguridad', desc: 'Contraseña y acceso' },
@@ -1001,6 +1020,10 @@ function getRestaurantCollectionAmount(
   return order.totalAmount - (order.deliveryFee || 0);
 }
 
+function incrementRef(ref: { current: number }): void {
+  ref.current += 1;
+}
+
 export default function Home() {
   const [apiBase, setApiBase] = useState(defaultApiBase);
   const [token, setToken] = useState('');
@@ -1018,11 +1041,12 @@ export default function Home() {
   const [promoImageUrl, setPromoImageUrl] = useState('');
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
   // Imagen de bienvenida configurable por administración; si no hay, se usa la foto local.
-  const [welcomeImage, setWelcomeImage] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const runOrderActionRef = useRef(runOrderAction);
+  runOrderActionRef.current = runOrderAction;
   useEffect(() => {
     try { setSidebarCollapsed(localStorage.getItem('wingslab.restaurant.sidebarCollapsed') === 'true'); } catch {}
   }, []);
@@ -1059,9 +1083,6 @@ export default function Home() {
   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
   const [profileLoadState, setProfileLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [platformCategories, setPlatformCategories] = useState<StoreCategoryItem[]>([]);
-  const [transferBankName, setTransferBankName] = useState('');
-  const [transferAccountNumber, setTransferAccountNumber] = useState('');
-  const [transferBeneficiaryName, setTransferBeneficiaryName] = useState('');
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [orderSyncError, setOrderSyncError] = useState('');
   const [refreshingOrders, setRefreshingOrders] = useState(false);
@@ -1086,7 +1107,6 @@ export default function Home() {
   const [driverContactOpen, setDriverContactOpen] = useState<Record<string, boolean>>({});
 
   const [showMenuPreview, setShowMenuPreview] = useState(false);
-  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [selectedStatus, setSelectedStatus] = useState<'ACTIVE' | 'REJECTED' | 'CANCELLED' | 'DELIVERED' | 'COMPLETED'>('ACTIVE');
   const [ordersSearch, setOrdersSearch] = useState('');
   const [ordersFulfillment, setOrdersFulfillment] = useState<'ALL' | 'DELIVERY' | 'PICKUP'>('ALL');
@@ -1108,7 +1128,6 @@ export default function Home() {
   const [cancelRequestModalOrder, setCancelRequestModalOrder] = useState<OrderItem | null>(null);
   const [, setCancelRequestNote] = useState('');
   const [cancelRequestProcessing, setCancelRequestProcessing] = useState(false);
-  const [comandaCancelNote, setComandaCancelNote] = useState('');
 
   useEffect(() => {
     if (selectedOrderForEtaExtension) {
@@ -1170,19 +1189,18 @@ export default function Home() {
     if (activeTicketTab !== 'chat' || !selectedOrderForTicket) return;
     const timer = window.setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
     return () => window.clearTimeout(timer);
-  }, [chatMessages, activeTicketTab, selectedOrderForTicket?.id]);
+  }, [chatMessages, activeTicketTab, selectedOrderForTicket]);
 
 
-  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
-  const [paymentDetailOrder, setPaymentDetailOrder] = useState<typeof selectedOrderForTicket | null>(null);
   const [emergencyDeliveryOrderId, setEmergencyDeliveryOrderId] = useState<string | null>(null);
   const [emergencyReason, setEmergencyReason] = useState('');
   const [emergencyConfirmed, setEmergencyConfirmed] = useState(false);
   const [unassignConfirmOrderId, setUnassignConfirmOrderId] = useState<string | null>(null);
+  const [uncertainAssignments, setUncertainAssignments] = useState<Record<string, boolean>>({});
+  useEffect(() => { setUncertainAssignments({}); }, [apiBase, token, profile?.id]);
   const [activeQrCodeData, setActiveQrCodeData] = useState<{ token: string; orderReference: string; id: string; url?: string } | null>(null);
   const [incomingOrderQueue, setIncomingOrderQueue] = useState<string[]>([]);
   const [kitchenClockNow, setKitchenClockNow] = useState(Date.now());
-  const [sessionOpenedAt, setSessionOpenedAt] = useState<number | null>(null);
   const [acceptancePromptOrderId, setAcceptancePromptOrderId] = useState<string | null>(null);
   const [handoverPromptOrderId, setHandoverPromptOrderId] = useState<string | null>(null);
   const [handoverPinInput, setHandoverPinInput] = useState('');
@@ -1192,15 +1210,6 @@ export default function Home() {
   const [pickupConfirmPinInput, setPickupConfirmPinInput] = useState('');
   const [pickupConfirmError, setPickupConfirmError] = useState<string | null>(null);
   const [pickupConfirmAttemptsLeft, setPickupConfirmAttemptsLeft] = useState(3);
-  const [transferConfirmationOrder, setTransferConfirmationOrder] = useState<{
-    id: string;
-    preparationTimeMinutes: number;
-    paymentProofUrl?: string | null;
-    orderReference: string;
-    collectionAmount: number;
-    onConfirm: () => void;
-  } | null>(null);
-  const [transferRefundOrder, setTransferRefundOrder] = useState<OrderItem | null>(null);
   const [confirmIncomingRejectId, setConfirmIncomingRejectId] = useState<string | null>(null);
   const [selectedPreparationTime, setSelectedPreparationTime] = useState<PreparationPresetMinutes>(15);
   const [isSelectingPrepTime, setIsSelectingPrepTime] = useState(false);
@@ -1290,12 +1299,11 @@ export default function Home() {
   const [processingProductImage, setProcessingProductImage] = useState(false);
   const [productImageValidationError, setProductImageValidationError] = useState('');
   const [activeAvailabilityProductId, setActiveAvailabilityProductId] = useState<string | null>(null);
-  const [selectedWeekOffset, setSelectedWeekOffset] = useState(0);
   const [darkMode, setDarkMode] = useState(false);
   useEffect(() => { const sync = () => setDarkMode(document.documentElement.classList.contains('dark')); sync(); const observer = new MutationObserver(sync); observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] }); return () => observer.disconnect(); }, []);
   const toggleDarkMode = () => { const value = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; try { localStorage.setItem('wingslab.restaurant.theme', value); } catch {} window.dispatchEvent(new CustomEvent('wingslab:restaurant-theme', { detail: value })); };
   const [isPrintingTicket, setIsPrintingTicket] = useState(false);
-  const [revenueMode, setRevenueMode] = useState<'gross' | 'net'>('gross');
+  const printingTicketsRef = useRef(0);
   const [isDeleteProductModalOpen, setIsDeleteProductModalOpen] = useState(false);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [deletingProductName, setDeletingProductName] = useState('');
@@ -1370,7 +1378,6 @@ export default function Home() {
   const [socketStatus, setSocketStatus] = useState<'idle' | 'connecting' | 'connected' | 'reconnecting'>('idle');
   const [socketAttempts, setSocketAttempts] = useState(0);
 
-  const [dashboardChartView, setDashboardChartView] = useState<'revenue' | 'orders'>('revenue');
   const [isOrderAlertSoundEnabled, setIsOrderAlertSoundEnabled] = useState(true);
   const [orderAlertAudioState, setOrderAlertAudioState] = useState<'ready' | 'needs-gesture' | 'unsupported'>(
     'needs-gesture'
@@ -1384,10 +1391,12 @@ export default function Home() {
   // Ref a la función de suscripción push (se define más abajo); el SW la invoca
   // cuando el navegador rota/expira la suscripción (PUSH_SUBSCRIPTION_CHANGED).
   const subscribeToPushRef = useRef<((token: string) => Promise<unknown>) | null>(null);
+  const clearSessionRef = useRef<(message?: string) => void>(clearSession);
+  clearSessionRef.current = clearSession;
 
   // La ubicación en vivo solo se comparte desde la vista de reparto.
   const navigateToOrder = useCallback((orderId: string) => {
-    if (!token || !sessionUser || sessionUser.role !== 'RESTAURANT') {
+    if (!token || sessionUser?.role !== 'RESTAURANT') {
       return;
     }
     const currentOrders = ordersRef.current;
@@ -1451,8 +1460,11 @@ export default function Home() {
     if (typeof window === 'undefined' || !('ontouchstart' in window)) return;
 
     let startY = -1;
+    let startX = -1;
     let tracking = false;
     let reloading = false;
+    let axis: 'pending' | 'vertical' | 'horizontal' = 'pending';
+    let amount = 0;
 
     const atTop = () => {
       const docEl = document.documentElement;
@@ -1462,52 +1474,88 @@ export default function Home() {
 
     const onTouchStart = (e: TouchEvent) => {
       if (reloading) return;
+      if (e.touches.length !== 1 || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       if (!atTop()) return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('.overflow-x-auto, .overflow-y-auto, .overflow-auto, [data-no-pull]')) return;
+      if (target && target.closest('button, a, [role="button"], [data-no-pull], input, textarea, select, [contenteditable="true"], iframe, .gm-style')) return;
+      if (document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea, select, [contenteditable="true"]')) return;
+      // No secuestrar el gesto dentro de listas, carruseles ni otros scrolls internos.
+      for (let node = target; node && node !== document.body; node = node.parentElement) {
+        const style = window.getComputedStyle(node);
+        const hasOverflow = node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1;
+        if (hasOverflow && /(auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflowX}`)) return;
+      }
       startY = e.touches[0]?.clientY ?? -1;
+      startX = e.touches[0]?.clientX ?? -1;
+      axis = 'pending';
+      amount = 0;
       tracking = true;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (!tracking || reloading) return;
+      if (e.touches.length !== 1) {
+        tracking = false;
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
       if (!atTop()) {
         tracking = false;
+        amount = 0;
         setPullDistance(0);
         return;
       }
       const currentY = e.touches[0]?.clientY ?? -1;
-      if (startY < 0 || currentY < 0) return;
+      const currentX = e.touches[0]?.clientX ?? -1;
+      if (startY < 0 || currentY < 0 || startX < 0 || currentX < 0) return;
       const distance = currentY - startY;
-      if (distance <= 0) return;
+      const horizontalDistance = Math.abs(currentX - startX);
+      if (axis === 'pending' && Math.max(Math.abs(distance), horizontalDistance) > 8) {
+        axis = horizontalDistance > Math.abs(distance) ? 'horizontal' : 'vertical';
+      }
+      if (axis === 'horizontal') {
+        tracking = false;
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
+      if (distance <= 0) {
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
       e.preventDefault();
-      setPullDistance(Math.min(distance * 0.5, 80));
+      amount = Math.min(distance * 0.5, 80);
+      setPullDistance(amount);
     };
 
     const onTouchEnd = () => {
       if (!tracking || reloading) return;
       tracking = false;
-      setPullDistance((current) => {
-        if (current > 40) {
-          reloading = true;
-          void handlePullToRefresh().finally(() => { reloading = false; });
-          return current;
-        }
-        return 0;
-      });
+      const shouldRefresh = axis === 'vertical' && amount >= 44;
       startY = -1;
+      startX = -1;
+      amount = 0;
+      if (shouldRefresh) {
+        reloading = true;
+        void handlePullToRefresh().finally(() => { reloading = false; });
+      } else {
+        setPullDistance(0);
+      }
     };
 
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    const onTouchCancel = () => { tracking = false; startY = -1; startX = -1; amount = 0; setPullDistance(0); };
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
-      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
     };
   }, [handlePullToRefresh]);
 
@@ -1517,15 +1565,11 @@ export default function Home() {
         const data = await requestJson<{
           success: boolean;
           data: {
-            restaurantWelcomeImage?: string;
             restaurantPromoModalEnabled?: boolean;
             restaurantPromoModalImage?: string;
           };
         }>({ apiBase, path: '/settings', token });
         if (data.success) {
-          if (data.data.restaurantWelcomeImage && isWingslabImage(data.data.restaurantWelcomeImage)) {
-            setWelcomeImage(data.data.restaurantWelcomeImage);
-          }
           if (data.data.restaurantPromoModalEnabled && data.data.restaurantPromoModalImage && isWingslabImage(data.data.restaurantPromoModalImage)) {
             setPromoImageUrl(data.data.restaurantPromoModalImage);
             try {
@@ -1582,7 +1626,7 @@ export default function Home() {
 
 
       const savedSection = window.localStorage.getItem('restaurantActiveSection');
-      if (savedSection && ['dashboard', 'orders', 'store', 'settings', 'campaigns', 'customers', 'loyalty', 'inperson', 'menu-content', 'support'].includes(savedSection)) {
+      if (savedSection && ['dashboard', 'orders', 'store', 'settings', 'campaigns', 'customers', 'loyalty', 'inperson', 'menu-content', 'support', 'drivers'].includes(savedSection)) {
         setActiveSection(savedSection as RestaurantPortalSection);
       }
 
@@ -1637,13 +1681,13 @@ export default function Home() {
         // En la app nativa el permiso se consulta vía plugin (sin diálogo) y el
         // token FCM se re-sincroniza con el backend en cada arranque.
         checkNativePushPermission().then((granted) => {
-          if (!cancelled && granted) void subscribeToPush(token);
+          if (!cancelled && granted) void subscribeToPushRef.current?.(token);
         });
         return;
       }
 
       if ('Notification' in window && Notification.permission === 'granted') {
-        void subscribeToPush(token);
+        void subscribeToPushRef.current?.(token);
       }
     });
 
@@ -1673,7 +1717,7 @@ export default function Home() {
       window.removeEventListener('focus', checkUrlForOrderId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [token]);
+  }, [token, navigateToOrder]);
 
   // Recibir orderId via postMessage del Service Worker (más confiable que URL para clientes existentes)
   useEffect(() => {
@@ -1863,6 +1907,7 @@ export default function Home() {
     };
   }, [activeSection, activeSettingsTab, storeDraft.latitude, storeDraft.longitude]);
 
+  const profileAddress = profile?.address;
   useEffect(() => {
     if (!storeDraft.address || storeDraft.address.length < 5) {
       addressSearchSourceRef.current?.cancel();
@@ -1870,7 +1915,7 @@ export default function Home() {
       return;
     }
 
-    if (profile && profile.address && storeDraft.address && profile.address.startsWith(storeDraft.address)) {
+    if (profileAddress && storeDraft.address && profileAddress.startsWith(storeDraft.address)) {
       addressSearchSourceRef.current?.cancel();
       setAddressSuggestions([]);
       return;
@@ -1895,7 +1940,7 @@ export default function Home() {
     });
 
     return () => addressSearchSourceRef.current?.cancel();
-  }, [storeDraft.address]);
+  }, [storeDraft.address, profileAddress]);
 
   function persistSession(nextToken: string, user: AuthUser, nextRefreshToken?: string) {
     setToken(nextToken);
@@ -1907,13 +1952,21 @@ export default function Home() {
       token: nextToken,
       refreshToken: nextRefreshToken,
       user,
+      replaceRefreshToken: true,
     });
   }
 
   function buildRefreshConfig() {
     if (!refreshToken) return undefined;
+    const expectedUserId = sessionUser?.id;
     return {
+      storageKey,
       refreshToken,
+      isCurrent: (accessToken: string, expectedRefreshToken: string | null | undefined) => {
+        const stored = readStoredSession(storageKey);
+        return Boolean(expectedUserId && stored.user?.id === expectedUserId &&
+          stored.token === accessToken && stored.refreshToken === expectedRefreshToken);
+      },
       onRefreshed: (accessToken: string, newRefreshToken: string) => {
         setToken(accessToken);
         setRefreshToken(newRefreshToken);
@@ -1945,6 +1998,8 @@ export default function Home() {
       refreshConfig: buildRefreshConfig(),
     });
   }
+  const apiRequestRef = useRef(apiRequest);
+  apiRequestRef.current = apiRequest;
 
   const fetchOrders = useCallback((): Promise<SuccessResponse<OrderItem[]>> => {
     if (ordersRequestFlightRef.current) return ordersRequestFlightRef.current;
@@ -1955,7 +2010,7 @@ export default function Home() {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
       try {
-        return await apiRequest<SuccessResponse<OrderItem[]>>({
+        return await apiRequestRef.current<SuccessResponse<OrderItem[]>>({
           apiBase,
           path: '/restaurant-panel/pedidos',
           token,
@@ -2084,6 +2139,8 @@ export default function Home() {
             body: JSON.stringify(existingSub)
           });
           if (subResponse.ok) {
+            const result = await subResponse.json();
+            if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: existingSub.endpoint, authToken: tokenToUse, bindingId: result.bindingId })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
             saveStoredPushEndpoint('sadel.restaurant', existingSub.endpoint);
             debugLog('Push subscription already active, re-synced to server');
             return { ok: true };
@@ -2141,6 +2198,8 @@ export default function Home() {
         return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       }
 
+      const result = await subResponse.json();
+      if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: subscription.endpoint, authToken: tokenToUse, bindingId: result.bindingId })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       saveStoredPushEndpoint('sadel.restaurant', subscription.endpoint);
       debugLog('Subscribed to push notifications');
       return { ok: true };
@@ -2161,6 +2220,54 @@ export default function Home() {
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
   }, [apiBase]);
+
+  useEffect(() => {
+    const reconcile = () => {
+      const current = readStoredSession(storageKey).token;
+      if (current) void subscribeToPushRef.current?.(current);
+    };
+    window.addEventListener('sadel:push-reconcile', reconcile);
+    return () => window.removeEventListener('sadel:push-reconcile', reconcile);
+  }, []);
+
+  async function remoteLogout(message: string) {
+    try {
+      if (await logoutStoredSession(apiBase, storageKey, token) !== 'closed' || readStoredSession(storageKey).token) return;
+      setShowLogoutWarningModal(false);
+      clearSession(message);
+    } catch {
+      const message = 'No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.';
+      setLogoutCloseError(message);
+      window.alert(message);
+    }
+  }
+
+  useEffect(() => {
+    const syncSession = (event: StorageEvent) => {
+      if (event.key !== `${storageKey}.token`) return;
+      const current = readStoredSession(storageKey);
+      if (!current.token) clearSessionRef.current('Tu sesión se cerró en otra pestaña.');
+      else if (current.user) {
+        setToken(current.token);
+        setRefreshToken(current.refreshToken || '');
+        setSessionUser(current.user);
+      }
+    };
+    window.addEventListener('storage', syncSession);
+    return () => window.removeEventListener('storage', syncSession);
+  }, []);
+
+  useEffect(() => {
+    const syncRefreshed = (event: Event) => {
+      const current = readStoredSession(storageKey);
+      if (current.token !== (event as CustomEvent<string>).detail || !current.user ||
+          current.user.id !== sessionUser?.id) return;
+      setToken(current.token);
+      setRefreshToken(current.refreshToken || '');
+    };
+    window.addEventListener('sadel:token-refreshed', syncRefreshed);
+    return () => window.removeEventListener('sadel:token-refreshed', syncRefreshed);
+  }, [sessionUser?.id]);
 
   function clearSession(message?: string) {
     // 1. Silenciar y detener de inmediato toda alarma nativa y de audio web
@@ -2200,6 +2307,8 @@ export default function Home() {
       jwt: currentToken,
       fcmToken: currentFcm,
       endpoint: currentEndpoint,
+      fcmBindingId: readPushBinding('sadel.restaurant', 'fcm', currentFcm),
+      endpointBindingId: readPushBinding('sadel.restaurant', 'web', currentEndpoint),
       timeoutMs: 3500,
     }).catch(() => {});
 
@@ -2322,6 +2431,7 @@ export default function Home() {
     };
   }, [
     acceptancePromptOrderId,
+    handoverPromptOrderId,
     isCoverImageModalOpen,
     isLogoModalOpen,
     incomingOrderQueue.length,
@@ -2347,10 +2457,16 @@ export default function Home() {
     };
   }, [incomingOrderQueue.length, selectedOrderForTicket, activeTicketTab]);
 
-  const pendingIncomingOrders = [...orders]
-    .filter((order) => order.status === 'PENDING')
-    .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
-  const pendingIncomingOrderMap = new Map(pendingIncomingOrders.map((order) => [order.id, order]));
+  const pendingIncomingOrders = useMemo(
+    () => [...orders]
+      .filter((order) => order.status === 'PENDING')
+      .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)),
+    [orders],
+  );
+  const pendingIncomingOrderMap = useMemo(
+    () => new Map(pendingIncomingOrders.map((order) => [order.id, order])),
+    [pendingIncomingOrders],
+  );
   const queuedPendingOrderIds = incomingOrderQueue.filter((orderId) => pendingIncomingOrderMap.has(orderId));
   const queuedPendingOrders = queuedPendingOrderIds
     .map((orderId) => pendingIncomingOrderMap.get(orderId))
@@ -2397,7 +2513,7 @@ export default function Home() {
     } else if (handoverPromptOrder) {
       setHandoverAttemptsLeft(3);
     }
-  }, [handoverPromptOrder?.id]);
+  }, [handoverPromptOrder]);
 
   useEffect(() => {
     if (pickupConfirmOrder?.handoverPinAttempts != null) {
@@ -2405,7 +2521,7 @@ export default function Home() {
     } else if (pickupConfirmOrder) {
       setPickupConfirmAttemptsLeft(3);
     }
-  }, [pickupConfirmOrder?.id]);
+  }, [pickupConfirmOrder]);
 
   // Los avisos flotantes del panel están desactivados.
   function pushToast(_tone: ToastItem['tone'], _title: string, _message: string) {}
@@ -2543,7 +2659,7 @@ export default function Home() {
         return;
       }
 
-      persistSession(payload.data.token, payload.data.user);
+      persistSession(payload.data.token, payload.data.user, payload.data.refreshToken);
       setPassword('');
       const firstName = (payload.data.user.name || '').split(' ')[0] || 'negocio';
       pushToast(
@@ -2574,7 +2690,7 @@ export default function Home() {
 
     try {
       const [profileData, ordersData, productsData, categoriesData, storeCategoriesData] = await Promise.all([
-        apiRequest<SuccessResponse<RestaurantProfile>>({
+        apiRequestRef.current<SuccessResponse<RestaurantProfile>>({
           apiBase,
           path: '/restaurant-panel/perfil',
           token,
@@ -2599,7 +2715,7 @@ export default function Home() {
           dashboardOrdersFailed = true;
           throw requestError;
         }),
-        apiRequest<SuccessResponse<ProductItem[]>>({
+        apiRequestRef.current<SuccessResponse<ProductItem[]>>({
           apiBase,
           path: '/restaurant-panel/productos',
           token,
@@ -2609,7 +2725,7 @@ export default function Home() {
             backoffMs: 350,
           },
         }),
-        apiRequest<SuccessResponse<CategoryItem[]>>({
+        apiRequestRef.current<SuccessResponse<CategoryItem[]>>({
           apiBase,
           path: '/restaurant-panel/categorias',
           token,
@@ -2624,9 +2740,6 @@ export default function Home() {
 
       setProfile(profileData.data);
       setProfileLoadState('ready');
-      setTransferBankName(profileData.data.transferBankName || '');
-      setTransferAccountNumber(profileData.data.transferAccountNumber || '');
-      setTransferBeneficiaryName(profileData.data.transferBeneficiaryName || '');
       if (ordersSyncGateRef.current.current(ordersTicket)) {
         setOrders(current => ordersSyncGateRef.current.current(ordersTicket) ? reconcileOrders(current, ordersData.data) : current);
         ordersData.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
@@ -2708,7 +2821,7 @@ export default function Home() {
       const message = getRequestErrorMessage(requestError, 'No se pudo cargar el panel.');
       setError(message);
       if (isAuthRequestError(requestError)) {
-        clearSession('Tu sesion ya no es valida. Vuelve a iniciar sesion.');
+        clearSessionRef.current('Tu sesion ya no es valida. Vuelve a iniciar sesion.');
         pushToast('error', 'Sesion expirada', 'Tu sesion ya no es valida. Vuelve a entrar al panel.');
       } else {
         pushToast(
@@ -2759,7 +2872,7 @@ export default function Home() {
     sharedRequest = request.finally(() => { if (ordersLoadFlightRef.current === sharedRequest) ordersLoadFlightRef.current = null; });
     ordersLoadFlightRef.current = sharedRequest;
     return sharedRequest;
-  }, [apiBase, token, fetchOrders]);
+  }, [fetchOrders]);
 
   // En primer plano, FCM también actúa como ruta de recuperación si Socket.IO
   // perdió el evento. Consultamos el estado autoritativo; no confiamos en el
@@ -2845,12 +2958,12 @@ export default function Home() {
 
 
   useEffect(() => {
-    if (!token || !sessionUser || sessionUser.role !== 'RESTAURANT') {
+    if (!token || sessionUser?.role !== 'RESTAURANT') {
       return;
     }
 
     void loadDashboard();
-  }, [loadDashboard, token, sessionUser?.id]);
+  }, [loadDashboard, token, sessionUser?.id, sessionUser?.role]);
 
   // Cargar mensajes de chat en tiempo real cuando se abre un ticket o se cambia a la pestaña de chat
   useEffect(() => {
@@ -2886,6 +2999,16 @@ export default function Home() {
   const handleConnectRef = useRef<() => void>();
   const handleLiveEventRef = useRef<(eventName: any, payload: any) => void>();
   const socketRef = useRef<any>(null);
+  const loadDashboardCurrentRef = useRef(loadDashboard);
+  loadDashboardCurrentRef.current = loadDashboard;
+  const loadOrdersOnlyCurrentRef = useRef(loadOrdersOnly);
+  loadOrdersOnlyCurrentRef.current = loadOrdersOnly;
+  const playIncomingAlertCurrentRef = useRef(playIncomingOrderAlert);
+  playIncomingAlertCurrentRef.current = playIncomingOrderAlert;
+  const playOverdueAlertCurrentRef = useRef(playOverdueAlert);
+  playOverdueAlertCurrentRef.current = playOverdueAlert;
+  const playChatPopSoundCurrentRef = useRef(playChatPopSound);
+  playChatPopSoundCurrentRef.current = playChatPopSound;
   // Debounce timer para eventos ráfaga
   const liveEventDebounceRef = useRef<any>(null);
 
@@ -3008,7 +3131,7 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (!token || !sessionUser || sessionUser.role !== 'RESTAURANT') {
+    if (!token || sessionUser?.role !== 'RESTAURANT') {
       if (socketRef.current) {
         if (process.env.NODE_ENV !== 'production') {
           debugLog('[Socket] Limpiando/desconectando socket por cambio de sesión.');
@@ -3056,6 +3179,7 @@ export default function Home() {
       setSocketAttempts(attempt);
     };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
+    const stopRecovery = installSocketRecovery({ apiBase, storageKey, socket, isActive: () => socketRef.current === socket, onLoggedOut: () => clearSessionRef.current('Tu sesión expiró. Vuelve a iniciar sesión.'), onStatus: setSocketStatus });
 
     socket.on('disconnect', (reason) => {
       if (reason !== 'io client disconnect') {
@@ -3069,8 +3193,6 @@ export default function Home() {
       // Token expirado/inválido: cortar el bucle de reconexión y forzar el
       // flujo de sesión expirada en vez de reintentar indefinidamente.
       if (String((err as Error)?.message || '').includes('UNAUTHORIZED')) {
-        socket.disconnect();
-        forceSessionExpired();
         return;
       }
       // Fallo de conexión (red, servidor caído, DNS). Marcamos el estado para
@@ -3101,33 +3223,33 @@ export default function Home() {
 
     socket.on('restaurant:open_reminder', () => {
       pushToast('info', '¡Es hora de abrir! ⏰', 'Tu horario de apertura ha llegado. Por favor abre tu restaurante.');
-      void playIncomingOrderAlert();
+      void playIncomingAlertCurrentRef.current();
     });
 
     socket.on('restaurant:late_open_reminder', () => {
       pushToast('error', 'Apertura Tardía ⚠️', 'Ya pasaron 15 minutos de tu hora de apertura. Tienes clientes esperando.');
-      void playIncomingOrderAlert();
+      void playIncomingAlertCurrentRef.current();
     });
 
     socket.on('restaurant:close_prompt', () => {
       setShowClosePromptModal(true);
-      void playIncomingOrderAlert();
+      void playIncomingAlertCurrentRef.current();
     });
 
     socket.on('restaurant:auto_closed', () => {
       pushToast('error', 'Auto-Cierre 💤', 'Tu restaurante se cerró automáticamente tras 10 minutos de inactividad después de tu hora de cierre.');
-      void loadDashboard();
+      void loadDashboardCurrentRef.current();
     });
 
     socket.on('restaurant:auto_closed_inactivity', () => {
       pushToast('info', 'Hicimos una pausa ☕', 'Un pedido no se respondió a tiempo y se canceló. Pusimos tu negocio en pausa para que nadie más tenga que esperar. Reabre cuando quieras.');
-      void loadDashboard();
+      void loadDashboardCurrentRef.current();
     });
 
     socket.on('order:overdue', (payload: any) => {
       pushToast('error', 'Pedido rezagado ⚠️', `Pedido ${payload?.orderReference || ''} lleva ${payload?.minutesOverdue ?? 0} min de retraso. Agrega tiempo o reprograma la entrega.`);
-      void playOverdueAlert();
-      void loadOrdersOnly();
+      void playOverdueAlertCurrentRef.current();
+      void loadOrdersOnlyCurrentRef.current();
     });
 
 
@@ -3140,7 +3262,7 @@ export default function Home() {
         if (process.env.NODE_ENV !== 'production') {
           console.debug('[Socket] Sin eventos en 90s; recargando pedidos por seguridad.');
         }
-          void loadOrdersOnly();
+          void loadOrdersOnlyCurrentRef.current();
           lastEventTime = Date.now();
         }
       }
@@ -3149,7 +3271,7 @@ export default function Home() {
 
     socket.on('order_chat:message_received', (payload: any) => {
       // Play pop notification sound
-      void playChatPopSound();
+      void playChatPopSoundCurrentRef.current();
 
       if (payload.orderId === selectedOrderForTicketIdRef.current) {
         setChatMessages((prev) => {
@@ -3166,17 +3288,15 @@ export default function Home() {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        if (!socket.connected) {
-          socket.connect();
-        }
         // El audio se reanuda únicamente desde un gesto real del usuario;
         // warmup() sin gesto crea un AudioContext bloqueado y Chrome avisa.
-        loadOrdersOnly();
+        void loadOrdersOnlyCurrentRef.current();
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      stopRecovery();
       clearInterval(healthCheckInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
@@ -3259,7 +3379,7 @@ export default function Home() {
     for (const order of pendingOrders) {
       const createdAtMs = new Date(order.createdAt).getTime();
       const isStoreOrder = profile?.businessType && profile.businessType !== 'RESTAURANT';
-      const decisionWindow = order.paymentMethod === 'TRANSFER' ? 10 * 60 * 1000 : isStoreOrder ? 8 * 60 * 1000 : 2 * 60 * 1000;
+      const decisionWindow = isStoreOrder ? 8 * 60 * 1000 : 2 * 60 * 1000;
       const expiresAtMs = createdAtMs + decisionWindow;
 
       const disposition = incomingOrderDisposition({
@@ -3274,7 +3394,7 @@ export default function Home() {
           autoRejectingOrderIdsRef.current = [...autoRejectingOrderIdsRef.current.slice(-29), order.id];
           resolvedIncomingOrderIdsRef.current = [...resolvedIncomingOrderIdsRef.current.slice(-79), order.id];
           setIncomingOrderQueue((current) => current.filter((queuedId) => queuedId !== order.id));
-          void runOrderAction(order.id, 'reject', { silentSuccess: true, preserveFailedAction: false });
+          void runOrderActionRef.current(order.id, 'reject', { silentSuccess: true, preserveFailedAction: false });
         }
         continue;
       }
@@ -3285,7 +3405,7 @@ export default function Home() {
       setIncomingOrderQueue((current) => (current.includes(order.id) ? current : [...current, order.id]));
 
     }
-  }, [orders, profile?.businessType]);
+  }, [orders, pendingIncomingOrders, profile?.businessType]);
 
   const activeIncomingOrderId = activeIncomingOrder?.id;
   useEffect(() => {
@@ -3323,7 +3443,7 @@ export default function Home() {
       stopNativeOrderAlarm(pendingId);
       pendingNotificationOrderIdRef.current = null;
     }
-  }, [orders, stopNativeOrderAlarm]);
+  }, [orders]);
 
   // Screen Wake Lock: keep display on while the app is open
   useEffect(() => {
@@ -3400,7 +3520,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (!activeIncomingOrder) {
+    if (!activeIncomingOrderId) {
       setIsSelectingPrepTime(false);
       setIsScheduledMode(false);
       setScheduledDeliveryDate('');
@@ -3416,7 +3536,7 @@ export default function Home() {
     setScheduledMeridiem('PM');
     // El countdown vive en <IncomingOrderCountdown> (timer aislado) para no
     // re-renderizar toda la página cada segundo.
-  }, [activeIncomingOrder?.id]);
+  }, [activeIncomingOrderId]);
 
   async function runOrderAction(
     orderId: string,
@@ -3593,6 +3713,11 @@ export default function Home() {
       }
       ordersSyncGateRef.current.invalidate();
       setOrders(current => current.map(order => order.id === orderId ? mergeConfirmedOrder(order, res.data) : order));
+      if (actionKey === 'accept' && profile?.enableTicketPrinting) {
+        const existing = ordersRef.current.find(order => order.id === orderId);
+        const ticket = existing ? mergeConfirmedOrder(existing, res.data) : res.data;
+        void handlePrintTicket(ticket);
+      }
 
       if (actionKey === 'asumirReparto' && res?.data?.deliveryToken) {
         setActiveQrCodeData({
@@ -3628,6 +3753,7 @@ export default function Home() {
             ? `El cliente ya verá una entrega estimada con ${preparationTimeMinutes ?? 15} min de preparacion.`
             : action.successMessage
       );
+      return true;
     } catch (requestError) {
       const message = getRequestErrorMessage(requestError, `No se pudo ejecutar ${action.label}.`);
 
@@ -3702,6 +3828,27 @@ export default function Home() {
       orderActionFlightRef.current.release(orderId);
       autoRejectingOrderIdsRef.current = autoRejectingOrderIdsRef.current.filter((id) => id !== orderId);
       setActiveActionKey(null);
+    }
+  }
+
+  async function generateAssignmentQr(orderId: string, isCurrent: () => boolean) {
+    if (uncertainAssignments[orderId]) return;
+    try {
+      const response = await requestJson<SuccessResponse<OrderItem & { driverId?: string | null }>>({
+        apiBase, token, path: `/restaurant-panel/pedidos/${encodeURIComponent(orderId)}`, retry: { attempts: 0 },
+      });
+      if (!isCurrent()) return;
+      const order = response.success && response.data;
+      if (!order || order.id !== orderId || order.restaurantId !== profile?.id || order.status !== 'READY' ||
+          order.fulfillmentType !== 'DELIVERY' || order.driver || order.driverId || order.supportRestaurantId) {
+        pushToast('error', 'Pedido no disponible', 'Actualiza el pedido antes de generar el QR.');
+        return;
+      }
+      setUncertainAssignments(current => ({ ...current, [orderId]: true }));
+      const confirmed = await runOrderAction(orderId, 'asumirReparto', { preserveFailedAction: false });
+      if (confirmed) setUncertainAssignments(current => { const next = { ...current }; delete next[orderId]; return next; });
+    } catch {
+      pushToast('error', 'No se pudo verificar', 'Actualiza el pedido antes de generar el QR.');
     }
   }
 
@@ -3820,9 +3967,6 @@ export default function Home() {
     body.maxCashOrder = num(storeDraft.maxCashOrder) ?? 500;
     body.acceptsCash = storeDraft.acceptsCash;
     body.acceptsCard = storeDraft.acceptsCard;
-    body.transferBankName = transferBankName.trim() || null;
-    body.transferAccountNumber = transferAccountNumber.trim() || null;
-    body.transferBeneficiaryName = transferBeneficiaryName.trim() || null;
     return body;
   }
 
@@ -3837,7 +3981,6 @@ export default function Home() {
 
     try {
       const draftAtSave = storeDraft;
-      const bankAtSave = { name: transferBankName, account: transferAccountNumber, beneficiary: transferBeneficiaryName };
       const payloadBody = buildSettingsPayload(section);
 
       const payload = await requestJson<SuccessResponse<RestaurantProfile>>({
@@ -3916,11 +4059,6 @@ export default function Home() {
         }
         return next;
       });
-      if (section === 'pagos') {
-        setTransferBankName(current => current === bankAtSave.name ? payload.data.transferBankName || '' : current);
-        setTransferAccountNumber(current => current === bankAtSave.account ? payload.data.transferAccountNumber || '' : current);
-        setTransferBeneficiaryName(current => current === bankAtSave.beneficiary ? payload.data.transferBeneficiaryName || '' : current);
-      }
       const message = 'Tu tienda se actualizo correctamente.';
       setAuthMessage(message);
       pushToast('success', 'Mi Tienda', message);
@@ -4847,9 +4985,6 @@ export default function Home() {
       });
 
       setProfile(payload.data);
-      if (isAcceptingOrders) {
-        setSessionOpenedAt(Date.now());
-      }
       setStatusToast(isAcceptingOrders
         ? { type: 'open', title: '🚀 Negocio abierto', description: 'Los comensales pueden ver tu negocio y ya estás recibiendo pedidos.' }
         : { type: 'close', title: 'Negocio cerrado', description: 'Tu restaurante ya no recibe nuevos pedidos.' }
@@ -4954,7 +5089,9 @@ export default function Home() {
 
   const handlePrintTicket = useCallback(async (order: any) => {
     if (!order) return;
+    printingTicketsRef.current += 1;
     setIsPrintingTicket(true);
+    let directBluetooth = false;
     try {
       const paperWidth = (() => {
         try {
@@ -4963,19 +5100,41 @@ export default function Home() {
           return '80mm' as const;
         }
       })();
-      const html = generateTicketHtml(order, restaurantName, order.dailyCounter, { paperWidth });
-      await printHtmlString(html, `Comanda_${order.orderReference || 'Pedido'}`);
+      const store = {
+        name: profile?.name || restaurantName,
+        address: profile?.address || null,
+        phone: profile?.contactPhone || null,
+      };
+      const printableOrder = { ...order, notes: parseStoreNotes(order.notes) };
+      let mode = parsePrintDocuments(null);
+      try { mode = parsePrintDocuments(window.localStorage.getItem(PRINT_DOCUMENTS_KEY)); } catch { /* Default to kitchen. */ }
+      const documents = selectedPrintDocuments(mode);
+      const html = documents.map(document => generateTicketHtml(printableOrder, store.name, order.dailyCounter, { paperWidth, store, document }))
+        .join('<div style="break-after:page;page-break-after:always"></div>');
+      let printerAddress = '';
+      try { printerAddress = window.localStorage.getItem(THERMAL_PRINTER_KEY) || ''; } catch { /* Use system printing. */ }
+      if (printerAddress && isNativePlatform()) {
+        directBluetooth = true;
+        // No cambiar de vía ni reintentar tras un fallo: pudo imprimirse parcialmente.
+        const text = documents.map(document => buildThermalTicket(printableOrder, store, order.dailyCounter, { paperWidth, document })).join('');
+        await printThermalText(printerAddress, text);
+      } else {
+        await printHtmlString(html, `Comanda_${order.orderReference || 'Pedido'}`);
+      }
     } catch (error) {
       console.error('Error al imprimir ticket:', error);
-      if (error instanceof NativePrintError) {
+      if (directBluetooth) {
+        alert('No se pudo confirmar el envío a la impresora Bluetooth. El pedido sigue aceptado. Revisa si la comanda salió completa o parcial antes de reimprimir.');
+      } else if (error instanceof NativePrintError) {
         alert('No se pudo abrir la impresión del sistema. Verifica que el teléfono tenga una impresora configurada (Ajustes → Impresión) e inténtalo de nuevo.');
       } else {
         alert('Hubo un problema al intentar imprimir la comanda. Verifica que la impresora esté conectada o que el navegador tenga permisos para imprimir.');
       }
     } finally {
-      setIsPrintingTicket(false);
+      printingTicketsRef.current -= 1;
+      if (printingTicketsRef.current === 0) setIsPrintingTicket(false);
     }
-  }, [restaurantName]);
+  }, [profile?.name, profile?.address, profile?.contactPhone, restaurantName]);
 
   const storeCategories = useMemo(() => {
     return categories.map((category) => ({
@@ -5483,6 +5642,7 @@ export default function Home() {
     { key: 'customers', label: 'Clientes' },
     { key: 'loyalty', label: 'Fidelidad' },
     { key: 'inperson', label: 'Ventas en local' },
+    { key: 'drivers', label: 'Repartidores' },
     { key: 'support', label: 'Reportes de clientes' },
     { key: 'settings', label: 'Configuración' },
   ];
@@ -5507,11 +5667,15 @@ export default function Home() {
 
       {/* Pull to refresh indicator */}
       <div
-        className={`fixed top-0 left-0 right-0 z-50 flex justify-center pt-2 pointer-events-none transition-opacity ${pullDistance > 0 || isRefreshing ? 'opacity-100' : 'opacity-0'}`}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className={`pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center pt-[max(0.5rem,env(safe-area-inset-top))] transition-[opacity,transform] motion-reduce:transition-none ${pullDistance > 0 || isRefreshing ? 'opacity-100' : 'opacity-0'}`}
         style={{ transform: `translateY(${Math.max(0, pullDistance - 40)}px)` }}
       >
-        <div className="rounded-full bg-white p-2 shadow-lg border border-black/5 flex items-center justify-center">
-          <RefreshCw />
+        <div className="flex items-center gap-2 rounded-full border border-black/5 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 shadow-lg">
+          <RefreshCw aria-hidden="true" className={`h-4 w-4 ${isRefreshing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+          <span>{isRefreshing ? 'Actualizando pedidos…' : pullDistance >= 44 ? 'Suelta para actualizar' : 'Desliza para actualizar'}</span>
         </div>
       </div>
 
@@ -5523,7 +5687,7 @@ export default function Home() {
           aria-modal="true"
           aria-labelledby="incoming-order-title"
         >
-          <div className="flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-[24px] bg-white shadow-[0_32px_110px_rgba(15,15,15,0.35)] sm:max-h-[min(calc(100dvh-2rem),850px)] sm:max-w-2xl sm:rounded-[28px]">
+          <div className="wl-incoming-modal flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-[24px] bg-white shadow-[0_32px_110px_rgba(15,15,15,0.35)] sm:max-h-[min(calc(100dvh-2rem),850px)] sm:max-w-2xl sm:rounded-[28px]">
             {isOrderAlertSoundEnabled && orderAlertAudioState === 'needs-gesture' && (
               <button type="button" className="min-h-11 shrink-0 bg-amber-50 px-4 text-sm font-semibold text-amber-900" onClick={async () => {
                 if (await warmOrderAlertAudio()) {
@@ -5737,49 +5901,15 @@ export default function Home() {
                         const isScheduled = isScheduledMode && scheduled !== null && scheduled.getTime() > Date.now();
                         if (isScheduled) {
                           const scheduledAt = scheduled!.toISOString();
-                          const onAccept = () => void runOrderAction(activeIncomingOrder.id, 'accept', { scheduledDeliveryAt: scheduledAt });
-                          if (activeIncomingOrder.paymentMethod === 'TRANSFER') {
-                            setTransferConfirmationOrder({
-                              id: activeIncomingOrder.id,
-                              preparationTimeMinutes: 10,
-                              paymentProofUrl: activeIncomingOrder.paymentProofUrl,
-                              orderReference: activeIncomingOrder.orderReference,
-                              collectionAmount: getRestaurantCollectionAmount(activeIncomingOrder, profile),
-                              onConfirm: () => {
-                                onAccept();
-                                setIsSelectingPrepTime(false);
-                                setIsScheduledMode(false);
-                                setScheduledDeliveryDate('');
-                                setScheduledDeliveryTime('');
-                                setScheduledMeridiem('PM');
-                              },
-                            });
-                          } else {
-                            onAccept();
-                            setIsSelectingPrepTime(false);
-                            setIsScheduledMode(false);
-                            setScheduledDeliveryDate('');
-                            setScheduledDeliveryTime('');
-                            setScheduledMeridiem('PM');
-                          }
+                          void runOrderAction(activeIncomingOrder.id, 'accept', { scheduledDeliveryAt: scheduledAt });
+                          setIsSelectingPrepTime(false);
+                          setIsScheduledMode(false);
+                          setScheduledDeliveryDate('');
+                          setScheduledDeliveryTime('');
+                          setScheduledMeridiem('PM');
                         } else {
-                          const onAccept = () => void runOrderAction(activeIncomingOrder.id, 'accept', { preparationTimeMinutes: selectedPreparationTime });
-                          if (activeIncomingOrder.paymentMethod === 'TRANSFER') {
-                            setTransferConfirmationOrder({
-                              id: activeIncomingOrder.id,
-                              preparationTimeMinutes: selectedPreparationTime,
-                              paymentProofUrl: activeIncomingOrder.paymentProofUrl,
-                              orderReference: activeIncomingOrder.orderReference,
-                              collectionAmount: getRestaurantCollectionAmount(activeIncomingOrder, profile),
-                              onConfirm: () => {
-                                onAccept();
-                                setIsSelectingPrepTime(false);
-                              },
-                            });
-                          } else {
-                            onAccept();
-                            setIsSelectingPrepTime(false);
-                          }
+                          void runOrderAction(activeIncomingOrder.id, 'accept', { preparationTimeMinutes: selectedPreparationTime });
+                          setIsSelectingPrepTime(false);
                         }
                       }}
                       disabled={
@@ -5801,15 +5931,15 @@ export default function Home() {
               </div>
               </>
             ) : (
-              <><div className="min-h-0 flex-1 overscroll-contain overflow-y-auto bg-neutral-50/70 px-4 py-3 sm:px-6">
-              <div className="flex flex-col gap-3">
+              <><div className="min-h-0 flex-1 overscroll-contain overflow-y-auto bg-neutral-50/70 px-4 py-4 sm:px-6 sm:py-5">
+              <div className="flex flex-col gap-4">
 
                 {/* LEFT COLUMN: CHEF FOCUS (Items First!) */}
-                <div className="order-2 space-y-3">
+                <div className="space-y-3">
                   {/* COMANDA */}
                   <div className="relative overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
                     <div className="flex items-center justify-between gap-2 border-b border-neutral-100 pb-2">
-                      <p className="text-base font-extrabold tracking-tight text-neutral-950">{profile?.businessType === 'RESTAURANT' ? 'Comanda para cocina' : 'Detalle del pedido'}</p>
+                      <h3 className="text-base font-extrabold tracking-tight text-neutral-950">{profile?.businessType === 'RESTAURANT' ? 'Comanda para cocina' : 'Detalle del pedido'}</h3>
                       <span className="shrink-0 rounded-full bg-red-50 px-2 py-1 text-xs font-bold text-red-700">
                         {countOrderProducts(activeIncomingOrder)} {countOrderProducts(activeIncomingOrder) === 1 ? 'Producto' : 'Productos'}
                       </span>
@@ -5872,7 +6002,7 @@ export default function Home() {
                       )}
                     </div>
                     {parseStoreNotes(activeIncomingOrder.notes) && (
-                      <div className="mt-6 rounded-2xl bg-rose-50 border-2 border-rose-200 p-5 shadow-sm">
+                      <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
                         <p className="text-xs font-black uppercase tracking-[0.2em] text-rose-600 mb-2 flex items-center gap-2">
                           <AlertTriangle className="h-4 w-4" strokeWidth={2.5} />
                           Notas generales del pedido
@@ -5885,27 +6015,24 @@ export default function Home() {
                   </div>
                 </div>
                 {/* RIGHT COLUMN: ACTIONS & BILLING */}
-                <div className="order-1 space-y-3">
+                <div className="space-y-3">
 
                   {/* COMPACT DELIVERY DATA FOR CASHIER */}
                   <div className="rounded-[20px] border border-neutral-200 bg-white p-3 shadow-sm sm:p-4">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="text-base font-extrabold tracking-tight text-neutral-950">Entrega</p>
+                      <h3 className="text-base font-extrabold tracking-tight text-neutral-950">Entrega</h3>
                       <div className="flex flex-wrap justify-end gap-1.5">
-                      {activeIncomingOrder.paymentMethod === 'CASH' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">💵 Efectivo</span>
-                      )}
-                      {['CREDIT_CARD', 'DEBIT_CARD', 'DIGITAL_WALLET'].includes(activeIncomingOrder.paymentMethod || '') && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-700">
-                          <CreditCard className="h-3 w-3" aria-hidden="true" /> {activeIncomingOrder.paymentMethod === 'DIGITAL_WALLET' ? 'Billetera digital' : 'Tarjeta'}
-                        </span>
-                      )}
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                         (activeIncomingOrder as any).fulfillmentType === 'PICKUP'
                           ? 'bg-emerald-100 text-emerald-700'
                           : 'bg-sky-100 text-sky-700'
                       }`}>
-                        {(activeIncomingOrder as any).fulfillmentType === 'PICKUP' ? '🛍️ Recogida' : '🛵 Envío'}
+                        {(activeIncomingOrder as any).fulfillmentType === 'PICKUP' ? '🛍️ Pick up' : '🛵 Envío'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-bold text-neutral-700">
+                        {activeIncomingOrder.paymentMethod === 'CASH' ? '💵 Efectivo'
+                          : activeIncomingOrder.paymentMethod === 'CREDIT_CARD' ? '💳 Tarjeta'
+                          : 'Pago anterior'}
                       </span>
                       </div>
                     </div>
@@ -5960,7 +6087,7 @@ export default function Home() {
                       )}
                     </div>
                     <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-neutral-100 pt-2">
-                      <div><p className="text-xs font-medium text-neutral-500">Total del pedido</p>{activeIncomingOrder.paymentMethod !== 'CASH' && <p className="mt-1 text-xs font-bold text-neutral-500">{activeIncomingOrder.paymentMethod === 'TRANSFER' ? 'Transferencia (histórico)' : activeIncomingOrder.paymentMethod ? 'Tarjeta' : 'Pago no indicado'}</p>}</div>
+                      <div><p className="text-xs font-medium text-neutral-500">Total del pedido</p>{!['CASH', 'CREDIT_CARD'].includes(activeIncomingOrder.paymentMethod || '') && <p className="mt-1 text-xs font-bold text-neutral-500">Pago anterior</p>}</div>
                       <p className="text-xl font-black tracking-tight text-neutral-950">
                         {formatCurrency(activeIncomingOrder.totalAmount)}
                       </p>
@@ -5977,48 +6104,15 @@ export default function Home() {
                     </p>
                   )}
 
-                  {activeIncomingOrder.paymentMethod === 'TRANSFER' && (
-                    <div className="mt-3 rounded-2xl border border-sky-100 bg-sky-50 p-3">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="flex h-2 w-2 rounded-full bg-sky-600 animate-pulse" />
-                        <span className="text-xs font-bold uppercase tracking-wider text-sky-700 bg-sky-100/50 px-2 py-0.5 rounded-md border border-sky-200/30">
-                          Pago por Transferencia
-                        </span>
-                      </div>
-                      <p className="text-xs text-neutral-500 mb-3 leading-relaxed">
-                        Verifica en tu banca móvil que el importe de <strong>{formatCurrency(getRestaurantCollectionAmount(activeIncomingOrder, profile))}</strong> haya ingresado.
-                      </p>
-                      {activeIncomingOrder.paymentProofUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setZoomedImageUrl(activeIncomingOrder.paymentProofUrl || null)}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white py-3 text-xs font-bold shadow-md shadow-sky-600/10 hover:shadow-sky-600/20 transition active:scale-95"
-                        >
-                          <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                          </svg>
-                          Ver comprobante
-                        </button>
-                      ) : (
-                        <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-100/50 p-3 text-center text-xs font-semibold text-neutral-500">
-                          Sin comprobante cargado
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {['CREDIT_CARD', 'DEBIT_CARD', 'DIGITAL_WALLET'].includes(activeIncomingOrder.paymentMethod || '') && (
+                  {activeIncomingOrder.paymentMethod === 'CREDIT_CARD' && (
                     <div className={`mt-3 rounded-2xl border p-3 ${activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'border-emerald-100 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
                       <div className="flex items-center gap-2 mb-1.5">
                         <span className={`flex h-2 w-2 rounded-full ${activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                         <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
-                          {activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'Pago con tarjeta confirmado' : 'Pago con tarjeta'}
+                          Tarjeta{activeIncomingOrder.paymentStatus === 'COMPLETED' ? ' · pago confirmado' : ' · pago pendiente de confirmar'}
                         </span>
                       </div>
-                        <p className={`text-xs font-medium ${activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'text-emerald-700' : 'text-amber-800'}`}>
-                        {activeIncomingOrder.paymentStatus === 'COMPLETED' ? 'Pago confirmado.' : 'Consulta el estado del pago antes de continuar.'}
-                      </p>
+                      {activeIncomingOrder.paymentStatus !== 'COMPLETED' && <p className="text-xs font-medium text-amber-800">Consulta el estado del pago antes de continuar.</p>}
                     </div>
                   )}
                   </div>
@@ -6038,18 +6132,7 @@ export default function Home() {
                       return;
                     }
                     const acceptScheduled = () => void runOrderAction(activeIncomingOrder.id, 'accept', { customerScheduled: true });
-                    if (activeIncomingOrder.paymentMethod === 'TRANSFER') {
-                      setTransferConfirmationOrder({
-                        id: activeIncomingOrder.id,
-                        preparationTimeMinutes: 10,
-                        paymentProofUrl: activeIncomingOrder.paymentProofUrl,
-                        orderReference: activeIncomingOrder.orderReference,
-                        collectionAmount: getRestaurantCollectionAmount(activeIncomingOrder, profile),
-                        onConfirm: acceptScheduled,
-                      });
-                    } else {
-                      acceptScheduled();
-                    }
+                    acceptScheduled();
                   }}
                   disabled={Boolean(activeActionKey)}
                   className="min-h-12 flex-[1.3] rounded-2xl bg-red-700 px-3 py-3 text-sm font-bold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-5"
@@ -6081,8 +6164,7 @@ export default function Home() {
               <button type="button" autoFocus onClick={() => setConfirmIncomingRejectId(null)} className="min-h-12 flex-1 rounded-2xl border border-neutral-300 px-3 text-sm font-bold text-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700">Volver</button>
               <button type="button" disabled={Boolean(activeActionKey)} onClick={() => {
                 setConfirmIncomingRejectId(null);
-                if (activeIncomingOrder.paymentMethod === 'TRANSFER') setTransferRefundOrder(activeIncomingOrder);
-                else void runOrderAction(activeIncomingOrder.id, 'reject');
+                void runOrderAction(activeIncomingOrder.id, 'reject');
               }} className="min-h-12 flex-1 rounded-2xl bg-red-700 px-3 text-sm font-bold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50">Sí, rechazar</button>
             </div>
           </div>
@@ -6116,8 +6198,7 @@ export default function Home() {
                     setLogoutCloseError('');
                     const closed = await performStatusUpdate(false);
                     if (!closed) { setLogoutCloseError('No se pudo cerrar el negocio. Revisa tu conexión e inténtalo de nuevo.'); return; }
-                    setShowLogoutWarningModal(false);
-                    clearSession('Negocio cerrado y sesion terminada.');
+                    await remoteLogout('Negocio cerrado y sesion terminada.');
                   }}
                   className="wl-logout-primary"
                 >
@@ -6127,8 +6208,7 @@ export default function Home() {
                   type="button"
                   disabled={updatingOperationalStatus}
                   onClick={() => {
-                    setShowLogoutWarningModal(false);
-                    clearSession('Sesion cerrada. Regresaste al login.');
+                    void remoteLogout('Sesion cerrada. Regresaste al login.');
                   }}
                   className="wl-logout-secondary"
                 >
@@ -6136,24 +6216,6 @@ export default function Home() {
                 </button>
                 <button type="button" autoFocus disabled={updatingOperationalStatus} onClick={() => setShowLogoutWarningModal(false)} className="wl-logout-cancel">Cancelar</button>
               </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* MODAL DE DESTACADOS (PIZZAS POWER) */}
-
-
-      {/* MODAL DE VISTA PREVIA DE COMPROBANTE */}
-      {proofPreviewUrl ? (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 px-4 py-5"
-          role="dialog" aria-modal="true" onClick={() => setProofPreviewUrl(null)}>
-          <div className="relative max-h-[90vh] max-w-[90vw]" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setProofPreviewUrl(null)}
-              className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-white shadow-lg flex items-center justify-center text-neutral-500 hover:text-neutral-700 z-10 transition-colors">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-            </button>
-            <img src={proofPreviewUrl} alt="Comprobante de pago"
-              className="max-h-[85vh] max-w-[85vw] rounded-2xl shadow-2xl object-contain bg-white" />
           </div>
         </div>
       ) : null}
@@ -6233,16 +6295,18 @@ export default function Home() {
         >
           <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl">
             <div className="px-5 pt-6 sm:px-6">
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-emerald-600">{handoverPromptOrder.paymentMethod === 'TRANSFER' ? 'Recolección' : 'Pago en efectivo'}</p>
+              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-emerald-600">{handoverPromptOrder.paymentMethod === 'CASH' ? 'Pago en efectivo' : 'Entrega al repartidor'}</p>
               <h3 id="handover-order-title" className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-neutral-950">
-                {handoverPromptOrder.paymentMethod === 'TRANSFER' ? 'Validar PIN de recolección' : 'Confirmar pago en efectivo'}
+                {handoverPromptOrder.paymentMethod === 'CASH' ? 'Confirmar pago en efectivo' : 'Confirmar entrega al repartidor'}
               </h3>
               <p className="mt-2 text-sm leading-6 text-neutral-600">
-                {handoverPromptOrder.paymentMethod === 'TRANSFER'
-                  ? 'Ingresa el PIN de recolección que el repartidor debe proporcionarte para liberar el pedido.'
-                  : 'Confirma que has recibido el dinero en efectivo correspondiente al costo de la comida.'}
+                {handoverPromptOrder.paymentMethod === 'CASH'
+                  ? 'Confirma que has recibido el dinero en efectivo correspondiente al costo de la comida.'
+                  : handoverPromptOrder.handoverPin
+                    ? 'Ingresa el PIN que te proporciona el repartidor para confirmar la entrega.'
+                    : 'Confirma que entregas el pedido al repartidor. El pago del cliente ya fue procesado.'}
               </p>
-              {handoverPromptOrder.paymentMethod === 'TRANSFER' && (
+              {handoverPromptOrder.paymentMethod !== 'CASH' && (
                 <div className="mt-4 rounded-2xl border border-dashed border-rose-200 bg-rose-50/60 p-4">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-rose-500 mb-1">
                     👉 Pagar al repartidor
@@ -6266,7 +6330,7 @@ export default function Home() {
             </div>
 
             <div className="px-5 py-5 sm:px-6">
-              {handoverPromptOrder.paymentMethod === 'TRANSFER' && (
+              {handoverPromptOrder.handoverPin && (
                 <div className="mb-5">
                   <div className="flex items-center justify-between mb-2">
                     <label htmlFor="handover-pin" className="text-sm font-medium text-neutral-700">PIN de recolección</label>
@@ -6355,7 +6419,7 @@ export default function Home() {
                       };
                       void handleCashHandover();
                     } else {
-                      const handleTransferHandover = async () => {
+                      const handlePrepaidHandover = async () => {
                         const actionKey = `${handoverPromptOrder.id}:handover`;
                         setActiveActionKey(actionKey);
                         setHandoverError(null);
@@ -6400,10 +6464,10 @@ export default function Home() {
                           setActiveActionKey(null);
                         }
                       };
-                      void handleTransferHandover();
+                      void handlePrepaidHandover();
                     }
                   }}
-                  disabled={Boolean(activeActionKey) || (handoverPromptOrder.paymentMethod === 'TRANSFER' && handoverPinInput.length < 4)}
+                  disabled={Boolean(activeActionKey) || Boolean(handoverPromptOrder.handoverPin && handoverPinInput.length < 4)}
                   className="rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-emerald-300"
                 >
                   {activeActionKey === `${handoverPromptOrder.id}:handover` ? 'Procesando...' : 'Confirmar entrega'}
@@ -6445,10 +6509,12 @@ export default function Home() {
               <p className="mt-2 text-sm leading-6 text-neutral-600">
                 {pickupConfirmOrder.paymentMethod === 'CASH'
                   ? 'Confirma que has recibido el pago en efectivo del cliente.'
-                  : 'Ingresa el PIN de recolección que el cliente debe proporcionarte para liberar el pedido.'}
+                  : pickupConfirmOrder.hasPickupPin
+                    ? 'Ingresa el PIN de recolección que el cliente debe proporcionarte para liberar el pedido.'
+                    : 'Este pedido anterior aún no tiene PIN. Genera uno para que el cliente pueda consultarlo.'}
               </p>
 
-              {pickupConfirmOrder.paymentMethod === 'TRANSFER' ? (
+              {pickupConfirmOrder.hasPickupPin ? (
                 <div className="mt-6">
                   <div className="flex items-center justify-between mb-2">
                     <label htmlFor="pickup-pin" className="text-sm font-medium text-neutral-700">PIN de recolección</label>
@@ -6478,7 +6544,7 @@ export default function Home() {
                     <p className="mt-2 text-xs font-semibold text-rose-600 text-center">{pickupConfirmError}</p>
                   )}
                 </div>
-              ) : (
+              ) : pickupConfirmOrder.paymentMethod === 'CASH' ? (
                 <div className="mt-6 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
                   <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 mb-1">
                     Total a cobrar
@@ -6487,6 +6553,11 @@ export default function Home() {
                     {formatCurrency(pickupConfirmOrder.totalAmount || 0)}
                   </p>
                   <p className="text-xs text-emerald-500 mt-1">El cliente paga en efectivo al recoger.</p>
+                </div>
+              ) : (
+                <div className="mt-6 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
+                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 mb-1">Se necesita un PIN</p>
+                  <p className="text-sm text-emerald-700">Genera el PIN y pídeselo al cliente antes de entregar el pedido.</p>
                 </div>
               )}
             </div>
@@ -6509,7 +6580,7 @@ export default function Home() {
                   type="button"
                   disabled={
                     Boolean(activeActionKey) ||
-                    (pickupConfirmOrder.paymentMethod === 'TRANSFER' && pickupConfirmPinInput.length < 4)
+                    Boolean(pickupConfirmOrder.hasPickupPin && pickupConfirmPinInput.length < 4)
                   }
                   onClick={async () => {
                     const orderId = pickupConfirmOrder.id;
@@ -6523,7 +6594,7 @@ export default function Home() {
                         options: {
                           method: 'PATCH',
                           body: JSON.stringify(
-                            pickupConfirmOrder.paymentMethod === 'TRANSFER'
+                            pickupConfirmOrder.hasPickupPin
                               ? { pin: pickupConfirmPinInput }
                               : {}
                           ),
@@ -6564,7 +6635,9 @@ export default function Home() {
                 >
                   {activeActionKey === `${pickupConfirmOrder.id}:marcarRecogido`
                     ? 'Procesando...'
-                    : 'Confirmar recolección'}
+                    : pickupConfirmOrder.paymentMethod !== 'CASH' && !pickupConfirmOrder.hasPickupPin
+                      ? 'Generar PIN'
+                      : 'Confirmar recolección'}
                 </button>
               </div>
             </div>
@@ -6635,21 +6708,9 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => {
-                    const onAccept = () => void runOrderAction(acceptancePromptOrder.id, 'accept', {
+                    void runOrderAction(acceptancePromptOrder.id, 'accept', {
                       preparationTimeMinutes: selectedPreparationTime,
                     });
-                    if (acceptancePromptOrder.paymentMethod === 'TRANSFER') {
-                      setTransferConfirmationOrder({
-                        id: acceptancePromptOrder.id,
-                        preparationTimeMinutes: selectedPreparationTime,
-                        paymentProofUrl: acceptancePromptOrder.paymentProofUrl,
-                        orderReference: acceptancePromptOrder.orderReference,
-                        collectionAmount: getRestaurantCollectionAmount(acceptancePromptOrder, profile),
-                        onConfirm: onAccept,
-                      });
-                    } else {
-                      onAccept();
-                    }
                   }}
                   disabled={Boolean(activeActionKey)}
                   className="rounded-full bg-sky-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-sky-300"
@@ -8494,7 +8555,7 @@ export default function Home() {
                         setLogoutCloseError('');
                         setShowLogoutWarningModal(true);
                       } else {
-                        clearSession('Sesion cerrada. Regresaste al login.');
+                        void remoteLogout('Sesion cerrada. Regresaste al login.');
                       }
                     }}
                     className="flex items-center gap-3 rounded-2xl border border-black/10 bg-white px-4 py-3 text-left text-sm font-semibold text-neutral-800 transition hover:border-black/15 hover:bg-neutral-50"
@@ -8548,10 +8609,6 @@ export default function Home() {
                     products={products}
 
                     kitchenClockNow={kitchenClockNow}
-                    sessionOpenedAt={sessionOpenedAt}
-                    selectedWeekOffset={selectedWeekOffset}
-                    dashboardChartView={dashboardChartView}
-                    revenueMode={revenueMode}
                     isPrintingTicket={isPrintingTicket}
                     unreadMessagesMap={unreadMessagesMap}
                     updatingOperationalStatus={updatingOperationalStatus}
@@ -8561,14 +8618,21 @@ export default function Home() {
                     operationalStatusLabel={operationalStatusLabel}
                     restaurantName={restaurantName}
                     onTogglePause={() => void togglePauseStatus()}
+                    onRefreshOrders={async () => {
+                      // Do not reconcile against a GET that began before the assignment.
+                      await ordersLoadFlightRef.current?.catch(() => false);
+                      await ordersRequestFlightRef.current?.catch(() => undefined);
+                      return loadOrdersOnly();
+                    }}
+                    onGenerateAssignmentQr={generateAssignmentQr}
+                    qrBusy={Boolean(activeActionKey)}
+                    uncertainAssignments={uncertainAssignments}
+                    setUncertainAssignments={setUncertainAssignments}
                     onToggleOperational={() => void toggleOperationalStatus()}
                     onSelectOrderForTicket={(order: OrderItem) => { setActiveSection('orders'); setSelectedOrderForTicket(order); }}
                     onSelectOrderForEtaExtension={setSelectedOrderForEtaExtension}
                     onSetActiveTicketTab={(tab: string) => setActiveTicketTab(tab as 'comanda' | 'chat')}
                     onPrintTicket={handlePrintTicket}
-                    onSetDashboardChartView={setDashboardChartView}
-                    onSetSelectedWeekOffset={setSelectedWeekOffset}
-                    onSetRevenueMode={setRevenueMode}
                     onPushToast={(type, title, message) => pushToast(type, title, message ?? '')}
                     formatCurrency={formatCurrency}
                     formatDate={formatDate}
@@ -8576,10 +8640,6 @@ export default function Home() {
                     isPreparationTimeUrgent={isPreparationTimeUrgent}
                     getRestaurantCollectionAmount={getRestaurantCollectionAmount}
                     getCustomerOrigin={getCustomerOrigin}
-                    formatWeekday={formatWeekday}
-                    formatCalendarDate={formatCalendarDate}
-                    formatHourLabel={formatHourLabel}
-                    Panel={Panel}
                   />
                 ) : null}
 
@@ -8589,120 +8649,24 @@ export default function Home() {
                 {activeSection === 'loyalty' ? <LoyaltySection apiBase={apiBase} token={token} /> : null}
                 {activeSection === 'inperson' ? <InPersonSalesSection apiBase={apiBase} token={token} /> : null}
                 {activeSection === 'support' ? <SupportSection apiBase={apiBase} token={token} /> : null}
-
-
-
-                {activeSection === 'orders' ? <OrdersSection activeActionKey={activeActionKey} apiBase={apiBase} driverArrivedOrders={driverArrivedOrders} driverContactOpen={driverContactOpen} hasCarriedOverActiveOrders={hasCarriedOverActiveOrders} kitchenClockNow={kitchenClockNow} lastFailedAction={lastFailedAction} loadOrdersOnly={loadOrdersOnly} loading={loading} openAcceptOrderPrompt={openAcceptOrderPrompt} orderModalId={orderModalId} orderSearchTerm={orderSearchTerm} ordersFulfillment={ordersFulfillment} ordersPeriod={ordersPeriod} ordersSearch={ordersSearch} periodOrders={periodOrders} profile={profile} profileLoadState={profileLoadState} pushToast={pushToast} refreshOrders={refreshOrders} refreshingOrders={refreshingOrders} retryLastFailedAction={retryLastFailedAction} runOrderAction={runOrderAction} selectedStatus={selectedStatus} sessionUser={sessionUser} setActiveQrCodeData={setActiveQrCodeData} setActiveTicketTab={setActiveTicketTab} setDriverContactOpen={setDriverContactOpen} setEmergencyConfirmed={setEmergencyConfirmed} setEmergencyDeliveryOrderId={setEmergencyDeliveryOrderId} setEmergencyReason={setEmergencyReason} setHandoverPromptOrderId={setHandoverPromptOrderId} selectedOrderForTicket={selectedOrderForTicket} activeTicketTab={activeTicketTab} renderTicketExtras={(selectedOrderForTicket: OrderItem) => (<>
-                      {/* Flujo de Transferencia Bancaria — versión compacta */}
-                      {selectedOrderForTicket.paymentMethod === 'TRANSFER' && (
-                        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-sky-100 bg-sky-50/40 px-5 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-100 text-sky-600">
-                              <Mail className="h-4 w-4" />
-                            </div>
-                            <div>
-                              <p className="text-xs font-semibold text-sky-700">Transferencia</p>
-                              <p className="text-[10px] text-sky-500 font-medium">
-                                {selectedOrderForTicket.paymentStatus === 'COMPLETED' ? '✓ Pagado' : selectedOrderForTicket.paymentStatus === 'PENDING' ? '⏳ Pendiente' : '✗ Rechazado'}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setPaymentDetailOrder(selectedOrderForTicket)}
-                            className="ml-auto flex items-center gap-1.5 rounded-full border border-sky-200 bg-white px-3.5 py-2 text-xs font-bold text-sky-700 shadow-sm transition hover:bg-sky-50 hover:border-sky-300 active:scale-[0.97]"
-                          >
-                            <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                            </svg>
-                            Ver pago
-                          </button>
-                        </div>
-                      )}
-                    {/* Cancelación solicitada por el cliente — dentro de la comanda */}
-                    {(selectedOrderForTicket as any).cancellationRequestedAt && !(selectedOrderForTicket as any).cancelledBy && ['CONFIRMED', 'PREPARING'].includes(selectedOrderForTicket.status) && (
-                      <div className="border-t-2 border-dashed border-neutral-200 pt-4 px-5 sm:px-7 pb-5 shrink-0 bg-white">
-                        <div className="flex flex-col gap-3">
-                          <div className="flex items-center gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200/60 rounded-xl">
-                            <span className="text-sm">🧾</span>
-                            <p className="text-xs font-semibold text-amber-700">Cliente solicita cancelar</p>
-                          </div>
-                          <div className="flex flex-col gap-2">
-                            <textarea
-                              value={comandaCancelNote}
-                              onChange={(e) => setComandaCancelNote(e.target.value)}
-                              placeholder="Nota para el cliente (opcional)..."
-                              rows={1}
-                              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm font-medium text-neutral-900 placeholder-neutral-400 outline-none focus:border-amber-300 focus:bg-white focus:ring-2 focus:ring-amber-200/50 transition resize-none"
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                disabled={selectedOrderForTicket.status === 'PREPARING'}
-                                onClick={async () => {
-                                  try {
-                                    await requestJson({
-                                      apiBase,
-                                      path: `/restaurant-panel/pedidos/${selectedOrderForTicket.id}/responder-solicitud-cancelacion`,
-                                      token,
-                                      options: { method: 'POST', body: JSON.stringify({ approve: true, note: comandaCancelNote.trim() || undefined }) },
-                                      fallbackMessage: 'Error al aprobar cancelación.',
-                                    });
-                                    pushToast('success', 'Cancelación aprobada', 'El cliente será notificado.');
-                                    loadOrdersOnly();
-                                  } catch (err: any) {
-                                    pushToast('error', 'Error', err?.message || 'No se pudo procesar.');
-                                  }
-                                }}
-                                className={`flex-1 rounded-full px-4 py-2 text-sm font-bold transition-colors active:scale-[0.97] ${selectedOrderForTicket.status === 'PREPARING' ? 'bg-neutral-200 text-neutral-400 cursor-not-allowed' : 'bg-emerald-500 hover:bg-emerald-600 text-white'}`}
-                              >
-                                Aprobar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await requestJson({
-                                      apiBase,
-                                      path: `/restaurant-panel/pedidos/${selectedOrderForTicket.id}/responder-solicitud-cancelacion`,
-                                      token,
-                                      options: { method: 'POST', body: JSON.stringify({ approve: false, note: comandaCancelNote.trim() || undefined }) },
-                                      fallbackMessage: 'Error al rechazar cancelación.',
-                                    });
-                                    pushToast('info', 'Cancelación rechazada', 'El pedido continúa su curso.');
-                                    loadOrdersOnly();
-                                  } catch (err: any) {
-                                    pushToast('error', 'Error', err?.message || 'No se pudo procesar.');
-                                  }
-                                }}
-                                className="flex-1 rounded-full bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 px-4 py-2 text-sm font-semibold text-neutral-700 transition-colors active:scale-[0.97]"
-                              >
-                                Rechazar
-                              </button>
-                            </div>
-                          </div>
-                        </div>
+                {activeSection === 'drivers' ? (
+                  <div className="wl-settings">
+                    <SectionHeader title="Repartidores" icon={<Bike />} />
+                    <div className="wl-settings-main">
+                      <div className="wl-settings-content">
+                        <DriverAccounts apiBase={apiBase} token={token} />
                       </div>
-                    )}
-<div className="mt-3 flex flex-wrap items-center gap-2">{profile?.enableTicketPrinting !== false && <button type="button" disabled={isPrintingTicket} onClick={() => void handlePrintTicket(selectedOrderForTicket)} className="min-h-11 rounded-xl border border-neutral-200 px-3 text-sm font-bold">Imprimir</button>}
-                  {['CONFIRMED', 'PREPARING'].includes(selectedOrderForTicket.status) && !(selectedOrderForTicket as any).cancellationRequestedAt && !(selectedOrderForTicket as any).cancelledBy && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCancelReason('');
-                        setCancelConfirmOrder(selectedOrderForTicket);
-                      }}
-                      className="inline-flex items-center gap-2 rounded-full border border-rose-200 bg-rose-50/70 hover:bg-rose-100 active:scale-95 text-rose-700 px-4 py-2.5 text-sm font-bold shadow-sm transition-all"
-                    >
-                      <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="m4.9 4.9 14.2 14.2" />
-                      </svg>
-                      Cancelar pedido
-                    </button>
-                  )}
-</div></>)} renderTicketChat={(selectedOrderForTicket: OrderItem) => (
+                    </div>
+                  </div>
+                ) : null}
+
+
+
+                {activeSection === 'orders' ? <OrdersSection activeActionKey={activeActionKey} apiBase={apiBase} driverArrivedOrders={driverArrivedOrders} driverContactOpen={driverContactOpen} hasCarriedOverActiveOrders={hasCarriedOverActiveOrders} kitchenClockNow={kitchenClockNow} lastFailedAction={lastFailedAction} loading={loading} openAcceptOrderPrompt={openAcceptOrderPrompt} orderModalId={orderModalId} orderSearchTerm={orderSearchTerm} orderSyncError={orderSyncError} ordersFulfillment={ordersFulfillment} ordersPeriod={ordersPeriod} ordersSearch={ordersSearch} periodOrders={periodOrders} profile={profile} profileLoadState={profileLoadState} pushToast={pushToast} refreshOrders={refreshOrders} refreshingOrders={refreshingOrders} retryLastFailedAction={retryLastFailedAction} runOrderAction={runOrderAction} selectedStatus={selectedStatus} sessionUser={sessionUser} setActiveQrCodeData={setActiveQrCodeData} setActiveTicketTab={setActiveTicketTab} setDriverContactOpen={setDriverContactOpen} setEmergencyConfirmed={setEmergencyConfirmed} setEmergencyDeliveryOrderId={setEmergencyDeliveryOrderId} setEmergencyReason={setEmergencyReason} setHandoverPromptOrderId={setHandoverPromptOrderId} selectedOrderForTicket={selectedOrderForTicket} activeTicketTab={activeTicketTab}
+                  onPrintTicket={handlePrintTicket} isPrintingTicket={isPrintingTicket}
+                  uncertainAssignments={uncertainAssignments} setUncertainAssignments={setUncertainAssignments} onGenerateAssignmentQr={generateAssignmentQr}
+                  onRefreshAssignmentOrders={async () => { await ordersLoadFlightRef.current?.catch(() => false); await ordersRequestFlightRef.current?.catch(() => undefined); return loadOrdersOnly(); }}
+                  renderTicketChat={(selectedOrderForTicket: OrderItem) => (
                    <div
                     className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50"
                   >
@@ -8817,7 +8781,7 @@ export default function Home() {
                       </div>
                     )}
                   </div>
-)} onCancelOrder={(order: OrderItem) => { setCancelReason(''); setCancelConfirmOrder(order); }} setOrdersFulfillment={setOrdersFulfillment} setOrdersPeriod={setOrdersPeriod} setOrdersSearch={setOrdersSearch} setPickupConfirmAttemptsLeft={setPickupConfirmAttemptsLeft} setPickupConfirmError={setPickupConfirmError} setPickupConfirmOrderId={setPickupConfirmOrderId} setPickupConfirmPinInput={setPickupConfirmPinInput} setSelectedOrderForEtaExtension={setSelectedOrderForEtaExtension} setSelectedOrderForTicket={setSelectedOrderForTicket} setSelectedStatus={setSelectedStatus} setTransferRefundOrder={setTransferRefundOrder} setUnassignConfirmOrderId={setUnassignConfirmOrderId} setZoomedImageUrl={setZoomedImageUrl} supportAliadoNamesByOrder={supportAliadoNamesByOrder} supportCountdownNow={supportCountdownNow} supportNotifyByOrder={supportNotifyByOrder} token={token} unreadMessagesMap={unreadMessagesMap} visibleOrders={visibleOrders} /> : null}
+)} onCancelOrder={(order: OrderItem) => { setCancelReason(''); setCancelConfirmOrder(order); }} setOrdersFulfillment={setOrdersFulfillment} setOrdersPeriod={setOrdersPeriod} setOrdersSearch={setOrdersSearch} setPickupConfirmAttemptsLeft={setPickupConfirmAttemptsLeft} setPickupConfirmError={setPickupConfirmError} setPickupConfirmOrderId={setPickupConfirmOrderId} setPickupConfirmPinInput={setPickupConfirmPinInput} setSelectedOrderForEtaExtension={setSelectedOrderForEtaExtension} setSelectedOrderForTicket={setSelectedOrderForTicket} setSelectedStatus={setSelectedStatus} setUnassignConfirmOrderId={setUnassignConfirmOrderId} supportAliadoNamesByOrder={supportAliadoNamesByOrder} supportCountdownNow={supportCountdownNow} supportNotifyByOrder={supportNotifyByOrder} token={token} unreadMessagesMap={unreadMessagesMap} visibleOrders={visibleOrders} /> : null}
 
                 {activeSection === 'store' && loading ? (
                   <div className="flex flex-col items-center justify-center rounded-[32px] border border-black/5 bg-white px-6 py-20 text-center shadow-[0_10px_30px_rgba(15,15,15,0.04)]">
@@ -8827,7 +8791,20 @@ export default function Home() {
 
                 {activeSection === 'store' && profile ? (
                     <div className={`wl-menu-manager w-full space-y-4 sm:space-y-6 ${isSelectionMode ? 'pb-32' : ''}`}>
-                      <SectionHeader title="Menú WingsLab" icon={<Store />} action={<button type="button" className="wl-menu-preview-button" onClick={() => setShowMenuPreview(true)} aria-label="Abrir vista previa del menú como cliente"><Store aria-hidden="true" />Vista previa del menú</button>} />
+                      <header className="wl-orders-heading wl-menu-heading">
+                        <div className="wl-orders-heading-copy">
+                          <span className="wl-orders-heading-icon"><Store aria-hidden="true" /></span>
+                          <div><h1>Menú WingsLab</h1><p>Organiza tus productos y categorías.</p></div>
+                        </div>
+                        <button type="button" className="wl-menu-preview-button" onClick={() => setShowMenuPreview(true)} aria-label="Abrir vista previa del menú como cliente"><Store aria-hidden="true" />Vista previa del menú</button>
+                      </header>
+
+                      <div className="wl-menu-summary" aria-label="Resumen del menú cargado">
+                        <div><span>Categorías</span><strong>{categories.length}</strong></div>
+                        <div><span>Productos</span><strong>{products.length}</strong></div>
+                        <div><span>Disponibles</span><strong>{products.filter(product => product.isAvailable).length}</strong></div>
+                        <div><span>Agotados</span><strong>{products.filter(product => !product.isAvailable).length}</strong></div>
+                      </div>
 
                       <div className="wl-menu-manager-toolbar">
                         <div className="relative min-w-0 flex-1 sm:max-w-md">
@@ -8836,9 +8813,10 @@ export default function Home() {
                             type="search"
                             enterKeyHint="search"
                             autoComplete="off"
+                            aria-label="Buscar productos en el menú"
                             value={storeSearchQuery}
                             onChange={(event) => setStoreSearchQuery(event.target.value)}
-                            placeholder="Buscar"
+                            placeholder="Buscar productos"
                             className="h-12 w-full rounded-xl border border-neutral-200 bg-neutral-50 pl-11 pr-10 text-base font-medium text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-500/15 sm:text-sm"
                           />
                           {storeSearchQuery ? (
@@ -8852,6 +8830,10 @@ export default function Home() {
                             </button>
                           ) : null}
                         </div>
+                        <button type="button" onClick={openImportModal} className="wl-menu-import-action" title="Importa tu menú desde Excel o Sheets">
+                          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                          Importar menú
+                        </button>
                         <div className="flex max-w-full min-w-0 sm:justify-end">
                           {isSelectionMode ? (
                             <button
@@ -8962,25 +8944,6 @@ export default function Home() {
                         </CategoryScroller>
                         )}
                       </section>
-
-                      <div className="wl-menu-manager-import" role="group" aria-label="Acciones del menú">
-                        <button
-                          type="button"
-                          onClick={openImportModal}
-                          className="group inline-flex min-h-[68px] w-full items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-sky-200 hover:bg-sky-50/30 hover:shadow-md active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 sm:px-4"
-                          title="Importa todo tu menú pegando una tabla de Excel o Sheets"
-                        >
-                          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-sky-100 transition group-hover:bg-sky-100">
-                            <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                            </svg>
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-[13px] font-bold leading-5 text-neutral-900">Importar menú</span>
-                            <span className="block truncate text-[11px] leading-4 text-neutral-500">Excel / Sheets</span>
-                          </span>
-                        </button>
-                      </div>
 
                         <div className="w-full space-y-4 sm:space-y-6">
                           {filteredStoreCategories.length === 0 ? (
@@ -9340,12 +9303,6 @@ export default function Home() {
                     operatingHoursDraft={operatingHoursDraft}
                     setOperatingHoursDraft={setOperatingHoursDraft}
                     savingOperatingHours={savingOperatingHours}
-                    transferBankName={transferBankName}
-                    setTransferBankName={setTransferBankName}
-                    transferAccountNumber={transferAccountNumber}
-                    setTransferAccountNumber={setTransferAccountNumber}
-                    transferBeneficiaryName={transferBeneficiaryName}
-                    setTransferBeneficiaryName={setTransferBeneficiaryName}
                     currentPasswordDraft={currentPasswordDraft}
                     setCurrentPasswordDraft={setCurrentPasswordDraft}
                     newPasswordDraft={newPasswordDraft}
@@ -9364,6 +9321,8 @@ export default function Home() {
                     setActiveSettingsTab={setActiveSettingsTab}
                     settingsTabs={settingsTabs}
                     savingStoreProfile={savingStoreProfile}
+                    onOpenLogoModal={openLogoModal}
+                    onOpenCoverImageModal={openCoverImageModal}
                     saveStoreProfile={saveStoreProfile}
                     saveOperatingHours={saveOperatingHours}
                     savePasswordChange={savePasswordChange}
@@ -9401,37 +9360,34 @@ export default function Home() {
                     onClick={() => setSelectedOrderForEtaExtension(null)}
                     aria-hidden="true"
                   />
-                  <div className="relative z-10 w-full max-w-md rounded-[28px] bg-white p-5 shadow-[0_28px_90px_rgba(15,15,15,0.28)]">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-[0.22em] text-neutral-400">{isStore ? 'Entrega programada' : 'Tiempo de preparación'}</p>
-                        <h3 id="extend-eta-title" className="mt-1 text-2xl font-black tracking-[-0.04em] text-neutral-950">
+                  <div className="wl-eta-modal relative z-10 w-full max-w-md">
+                    <div className="wl-eta-header">
+                      <span className="wl-eta-icon"><Clock aria-hidden="true" /></span>
+                      <div className="wl-eta-heading">
+                        <p>{isStore ? 'Entrega programada' : 'Tiempo de preparación'}</p>
+                        <h3 id="extend-eta-title">
                           {isStore ? `Reprogramar entrega ${orderLabel}` : `Agregar tiempo a ${orderLabel}`}
                         </h3>
                       </div>
                       <button
                         type="button"
                         onClick={() => setSelectedOrderForEtaExtension(null)}
-                        className="rounded-full bg-neutral-100 px-3 py-2 text-xs font-bold text-neutral-600 transition hover:bg-neutral-200"
+                        className="wl-eta-close"
+                        aria-label="Cerrar"
                       >
-                        Cerrar
+                        <X aria-hidden="true" />
                       </button>
                     </div>
 
-                    <div className={`mt-5 rounded-2xl border p-4 ${
-                      isStore ? 'border-sky-200 bg-sky-50 text-sky-800' :
-                      isUrgent
-                        ? 'border-sky-200 bg-sky-50 text-sky-800'
-                        : 'border-neutral-200 bg-neutral-50 text-neutral-700'
-                    }`}>
+                    <div className={`wl-eta-status ${isUrgent && !isStore ? 'is-urgent' : ''}`}>
                       {!isStore && (
                         <>
-                          <p className="text-[11px] font-bold uppercase tracking-[0.18em] opacity-80">Cuenta regresiva actual</p>
-                          <p className="mt-1 font-black tabular-nums text-3xl">
+                          <p className="wl-eta-status-label">Tiempo restante</p>
+                          <p className="wl-eta-countdown">
                             <CountdownText order={selectedOrderForEtaExtension} />
                           </p>
                           {typeof remainingMs === 'number' && remainingMs <= 2 * 60 * 1000 && remainingMs > 0 ? (
-                            <p className="mt-2 text-xs font-bold">Está por agotarse el tiempo. Agrega minutos si cocina lo necesita.</p>
+                            <p className="wl-eta-warning">El tiempo está por agotarse. Agrega minutos si cocina lo necesita.</p>
                           ) : null}
                         </>
                       )}
@@ -9502,14 +9458,15 @@ export default function Home() {
                           </button>
                         </div>
                       ) : (
-                        <p className="mt-2 text-xs font-semibold opacity-80">
-                          ETA cliente: {formatShortTime(selectedOrderForEtaExtension.estimatedDeliveryTime)}
+                        <p className="wl-eta-estimate">
+                          Hora estimada para el cliente: <strong>{formatShortTime(selectedOrderForEtaExtension.estimatedDeliveryTime)}</strong>
                           {selectedOrderForEtaExtension.etaExtendedMinutes ? ` · +${selectedOrderForEtaExtension.etaExtendedMinutes} min acumulados` : ''}
                         </p>
                       )}
                     </div>
 
-                    <div className="mt-5 grid grid-cols-4 gap-2">
+                    <div className="wl-eta-options-heading"><strong>Agregar tiempo</strong><span>Se aplica al elegir una opción</span></div>
+                    <div className="wl-eta-options">
                       {[5, 10, 15, 20].map((minutes) => (
                         <button
                           key={minutes}
@@ -9523,231 +9480,21 @@ export default function Home() {
                               setSelectedOrderForEtaExtension(null);
                             }
                           }}
-                          className="rounded-2xl border border-black/5 bg-neutral-800 px-3 py-3 text-center text-sm font-bold text-white shadow-sm transition hover:bg-neutral-700 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500"
+                          className="wl-eta-option"
+                          aria-label={`Agregar ${minutes} minutos`}
                         >
-                          +{minutes}
+                          <strong>+{minutes}</strong><span>min</span>
                         </button>
                       ))}
                     </div>
 
-                    <p className="mt-4 text-xs leading-5 text-neutral-500">
+                    <p className="wl-eta-note">
                       El cliente verá la nueva hora estimada y se registrará el ajuste en el seguimiento del pedido.
                     </p>
                   </div>
                 </div>
               );
             })() : null}
-
-            {/* Modal de Zoom de Comprobante de Transferencia */}
-          {zoomedImageUrl ? (
-            <div
-              className="fixed inset-0 z-[90] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm animate-fade-in"
-              role="dialog"
-              aria-modal="true"
-            >
-              <div
-                className="absolute inset-0 cursor-zoom-out"
-                onClick={() => setZoomedImageUrl(null)}
-                aria-hidden="true"
-              />
-              <div className="relative max-h-[100dvh] max-w-full overflow-auto p-4 flex flex-col items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => setZoomedImageUrl(null)}
-                  className="absolute top-4 right-4 z-10 rounded-full bg-white/10 p-3 text-white backdrop-blur-md transition hover:bg-white/20 hover:scale-105 active:scale-95 shadow-lg"
-                  aria-label="Cerrar vista"
-                >
-                  <X className="h-6 w-6" />
-                </button>
-                <img
-                  src={zoomedImageUrl}
-                  alt="Comprobante en Pantalla Completa"
-                  className="max-h-[85vh] max-w-[90vw] rounded-2xl object-contain shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] transition duration-300"
-                />
-                <p className="mt-4 text-sm font-semibold tracking-wider text-neutral-400 animate-pulse">
-                  Haz clic fuera de la imagen para cerrar
-                </p>
-              </div>
-            </div>
-          ) : null}
-
-          {/* Modal de Detalle de Pago (Transferencia) */}
-          {paymentDetailOrder ? (
-            <div
-              className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm animate-fade-in"
-              role="dialog"
-              aria-modal="true"
-            >
-              <div className="absolute inset-0" onClick={() => setPaymentDetailOrder(null)} aria-hidden="true" />
-              <div className="relative w-full max-w-md overflow-hidden rounded-[28px] bg-white shadow-[0_32px_110px_rgba(15,15,15,0.35)] animate-scale-up">
-                <div className="flex items-center justify-between border-b border-neutral-100 px-6 py-4">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-400">Detalle del Pago</p>
-                    <p className="text-lg font-black text-neutral-900 mt-0.5">#{paymentDetailOrder.orderReference.substring(0, 8)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentDetailOrder(null)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-sm font-black text-neutral-500 transition hover:bg-neutral-200 active:scale-90"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="px-6 py-5 space-y-5">
-                  {/* Estado */}
-                  <div className="flex items-center justify-between rounded-2xl bg-neutral-50 px-4 py-3 border border-neutral-100">
-                    <span className="text-sm font-semibold text-neutral-600">Estado del pago</span>
-                    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
-                      paymentDetailOrder.paymentStatus === 'COMPLETED'
-                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20'
-                        : paymentDetailOrder.paymentStatus === 'PENDING'
-                        ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-600/20'
-                        : 'bg-rose-50 text-rose-700 ring-1 ring-rose-600/20'
-                    }`}>
-                      {paymentDetailOrder.paymentStatus === 'COMPLETED' ? '✓ Aprobado' : paymentDetailOrder.paymentStatus === 'PENDING' ? '⏳ Pendiente' : '✗ Rechazado'}
-                    </span>
-                  </div>
-
-                  {/* Datos bancarios */}
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 mb-3">Cuenta receptora</p>
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between rounded-xl border border-neutral-100 bg-white px-4 py-3">
-                        <span className="text-xs font-semibold text-neutral-500">Banco</span>
-                        <span className="text-sm font-bold text-neutral-900">{profile?.transferBankName || 'No configurado'}</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-xl border border-neutral-100 bg-white px-4 py-3">
-                        <span className="text-xs font-semibold text-neutral-500">Cuenta / CLABE</span>
-                        <span className="text-sm font-bold font-mono text-neutral-900 tracking-wider">{profile?.transferAccountNumber || 'No configurado'}</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-xl border border-neutral-100 bg-white px-4 py-3">
-                        <span className="text-xs font-semibold text-neutral-500">Beneficiario</span>
-                        <span className="text-sm font-bold text-neutral-900">{profile?.transferBeneficiaryName || 'No configurado'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Comprobante */}
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 mb-3">Comprobante de pago</p>
-                    {paymentDetailOrder.paymentProofUrl ? (
-                      <div
-                        onClick={() => setZoomedImageUrl(paymentDetailOrder.paymentProofUrl || null)}
-                        className="group relative cursor-pointer overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50 shadow-sm transition hover:shadow-md"
-                      >
-                        <img
-                          src={paymentDetailOrder.paymentProofUrl}
-                          alt="Comprobante de Transferencia"
-                          className="w-full h-48 object-contain bg-white p-2"
-                        />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition duration-300 group-hover:opacity-100">
-                          <div className="rounded-full bg-white/20 p-3 backdrop-blur-sm">
-                            <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v6m3-3H7" />
-                            </svg>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-neutral-200 bg-neutral-50 px-4 py-8 text-center">
-                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-neutral-100 text-neutral-400 mb-3">
-                          <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                          </svg>
-                        </div>
-                        <p className="text-sm font-semibold text-neutral-500">Sin comprobante adjunto</p>
-                        <p className="text-xs text-neutral-400 mt-1">El cliente no ha subido un comprobante de pago.</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="border-t border-neutral-100 px-6 py-4">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentDetailOrder(null)}
-                    className="w-full rounded-full bg-neutral-900 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 active:scale-[0.98]"
-                  >
-                    Cerrar
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          {/* Modal de Confirmación de Revisión de Cuenta para Transferencias */}
-          {transferConfirmationOrder ? (
-            <div
-              className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm animate-fade-in"
-              role="dialog"
-              aria-modal="true"
-            >
-              <div
-                className="absolute inset-0"
-                onClick={() => setTransferConfirmationOrder(null)}
-                aria-hidden="true"
-              />
-              <div className="relative w-full max-w-[500px] overflow-hidden rounded-[28px] bg-white p-6 shadow-[0_32px_110px_rgba(15,15,15,0.35)] border border-black/5 animate-scale-up">
-                <div className="text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600 mb-4 border border-amber-100 animate-pulse">
-                    <AlertTriangle className="h-7 w-7" />
-                  </div>
-                  <h3 className="text-xl font-bold text-neutral-950 tracking-tight">
-                    ¿Ya revisaste tu cuenta bancaria?
-                  </h3>
-                  <p className="mt-3 text-sm text-neutral-600 leading-relaxed">
-                    Estás por aceptar el pedido <strong className="text-neutral-950 font-semibold">{transferConfirmationOrder.orderReference}</strong> por un total de <strong className="text-sky-600 font-bold">{formatCurrency(transferConfirmationOrder.collectionAmount)}</strong>.
-                  </p>
-
-                  <div className="mt-5 rounded-2xl bg-amber-50/70 p-4 border border-amber-100/60 text-left">
-                    <div className="flex gap-2">
-                      <Info className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                      <p className="text-xs text-amber-800 leading-relaxed font-semibold">
-                        Asegúrate de que la transferencia se refleje en tus saldos actuales de tu banca móvil. Los comprobantes editados o falsos son comunes y pueden causar pérdidas para el negocio.
-                      </p>
-                    </div>
-                  </div>
-
-                  {transferConfirmationOrder.paymentProofUrl && (
-                    <div className="mt-5 flex items-center justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setZoomedImageUrl(transferConfirmationOrder.paymentProofUrl || null)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-sky-50 hover:bg-sky-100 active:scale-[0.97] text-sky-700 px-4 py-2.5 text-xs font-bold border border-sky-100/60 transition shadow-sm"
-                      >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                        </svg>
-                        Inspeccionar comprobante recibido
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="mt-6 flex flex-col gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        transferConfirmationOrder.onConfirm();
-                        setTransferConfirmationOrder(null);
-                      }}
-                      className="w-full rounded-full bg-sky-600 hover:bg-sky-700 active:scale-[0.98] text-white py-3.5 text-sm font-bold shadow-md shadow-sky-600/10 hover:shadow-sky-600/25 transition"
-                    >
-                      Sí, ya verifiqué (Aceptar)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTransferConfirmationOrder(null)}
-                      className="w-full rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 active:scale-[0.98] text-neutral-700 py-3.5 text-sm font-semibold transition"
-                    >
-                      Aún no reviso (Cerrar)
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : null}
 
           {/* Modal de Confirmación de Entrega de Emergencia para Restaurante */}
           {emergencyDeliveryOrderId ? (
@@ -9867,85 +9614,6 @@ export default function Home() {
             </div>
           ) : null}
 
-          {/* Modal de Reembolso Requerido para Transferencias */}
-          {transferRefundOrder ? (
-            <div
-              className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm animate-fade-in"
-              role="dialog"
-              aria-modal="true"
-            >
-              <div
-                className="absolute inset-0"
-                onClick={() => setTransferRefundOrder(null)}
-                aria-hidden="true"
-              />
-              <div className="relative w-full max-w-[500px] overflow-hidden rounded-[28px] bg-white p-6 shadow-[0_32px_110px_rgba(15,15,15,0.35)] border border-black/5 animate-scale-up">
-                <div className="text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-50 text-rose-600 mb-4 border border-rose-100 animate-pulse">
-                    <AlertTriangle className="h-7 w-7" />
-                  </div>
-                  <h3 className="text-xl font-bold text-neutral-950 tracking-tight">
-                    🚨 Reembolso Requerido
-                  </h3>
-                  <p className="mt-3 text-sm text-neutral-600 leading-relaxed">
-                    Este pedido fue pagado mediante <strong className="text-neutral-950">Transferencia Bancaria</strong>. Al rechazar el pedido, el cliente recibirá una notificación para registrar su información de reembolso y el administrador coordinará la devolución de los fondos.
-                  </p>
-
-                  <div className="mt-5 rounded-2xl bg-rose-50/70 p-4 border border-rose-100/60 text-left">
-                    <div className="flex flex-col gap-2">
-                      <div className="flex justify-between items-center border-b border-rose-100/50 pb-2">
-                        <span className="text-xs text-rose-800 font-semibold">Monto a reembolsar:</span>
-                        <span className="text-base font-bold text-rose-700">{formatCurrency(getRestaurantCollectionAmount(transferRefundOrder, profile))}</span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs text-rose-800 font-medium">
-                        <span>Referencia del pedido:</span>
-                        <span className="font-bold">{transferRefundOrder.orderReference}</span>
-                      </div>
-                    </div>
-                  </div>
-
-
-
-                  {transferRefundOrder.paymentProofUrl && (
-                    <div className="mt-4 flex items-center justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setZoomedImageUrl(transferRefundOrder.paymentProofUrl || null)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-sky-50 hover:bg-sky-100 active:scale-[0.97] text-sky-700 px-4 py-2.5 text-xs font-bold border border-sky-100/60 transition shadow-sm"
-                      >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                        </svg>
-                        Inspeccionar comprobante recibido
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="mt-6 flex flex-col gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const orderId = transferRefundOrder.id;
-                        setTransferRefundOrder(null);
-                        void runOrderAction(orderId, 'reject');
-                      }}
-                      className="w-full rounded-full bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white py-3.5 text-sm font-bold shadow-md shadow-rose-600/10 hover:shadow-rose-600/25 transition"
-                    >
-                      Entendido, rechazar pedido
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTransferRefundOrder(null)}
-                      className="w-full rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 active:scale-[0.98] text-neutral-700 py-3.5 text-sm font-semibold transition"
-                    >
-                      Volver (No rechazar)
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : null}
 
           {isMobileNavOpen ? (
             <div id="wl-mobile-navigation" role="dialog" aria-modal="true" aria-label="Menú del restaurante" className="fixed inset-0 z-50 lg:hidden">
@@ -10005,7 +9673,7 @@ export default function Home() {
                         if (isBusinessOpen) {
                           setShowLogoutWarningModal(true);
                         } else {
-                          clearSession('Sesion cerrada. Regresaste al login.');
+                          void remoteLogout('Sesion cerrada. Regresaste al login.');
                         }
                       }}
                       className="flex items-center gap-3 rounded-2xl border border-black/10 bg-white px-4 py-3 text-left text-sm font-semibold text-neutral-800 transition hover:border-black/15 hover:bg-neutral-50"
@@ -10121,7 +9789,7 @@ export default function Home() {
                 <div className="mt-5 rounded-[24px] border border-black/5 bg-white/80 px-4 py-4 text-sm leading-6 text-neutral-600">
                   {profile?.statusReason?.includes('pago vencido') || profile?.statusReason?.includes('impago') ? (
                     <span>
-                      Si tu suspensión es por un corte vencido, puedes liquidar tu saldo y subir el comprobante de pago directamente en la pestaña de <strong>Facturación</strong>. Una vez que el administrador confirme el pago, tu cuenta se reactivará automáticamente.
+                      Tu restaurante tiene un saldo pendiente asociado a un periodo vencido. Contacta a administración para revisar el estado de cuenta y las opciones disponibles de regularización.
                     </span>
                   ) : (
                     <span>
@@ -10171,7 +9839,7 @@ export default function Home() {
                         <ul className="list-disc pl-4 space-y-1">
                           <li>El cliente recibirá una notificación de cancelación.</li>
                           <li>El repartidor será desasignado automáticamente.</li>
-                          <li>Si el pago fue por transferencia, se requerirá reembolso.</li>
+                          <li>Si el pago fue con tarjeta, el reembolso se procesa automáticamente.</li>
                         </ul>
                       </div>
                     </div>
@@ -10413,68 +10081,8 @@ export default function Home() {
   );
 }
 
-function Panel({
-  title,
-  subtitle,
-  tone = 'sand',
-  children,
-}: {
-  title: string;
-  subtitle: string;
-  tone?: 'amber' | 'emerald' | 'sand' | 'sky' | 'rose' | 'slate' | 'violet';
-  children: React.ReactNode;
-}) {
-  const toneStyles: Record<
-    NonNullable<Parameters<typeof Panel>[0]['tone']>,
-    { accent: string; chip: string }
-  > = {
-    amber: {
-      accent: 'from-amber-300/80 via-orange-200/70 to-transparent',
-      chip: 'bg-sky-100 text-sky-700',
-    },
-    emerald: {
-      accent: 'from-emerald-300/80 via-lime-200/70 to-transparent',
-      chip: 'bg-emerald-100 text-emerald-700',
-    },
-    sand: {
-      accent: 'from-stone-300/70 via-amber-100/60 to-transparent',
-      chip: 'bg-stone-100 text-stone-700',
-    },
-    violet: {
-      accent: 'from-sky-300/80 via-blue-200/70 to-transparent',
-      chip: 'bg-sky-100 text-sky-700',
-    },
-    sky: {
-      accent: 'from-sky-300/80 via-cyan-200/70 to-transparent',
-      chip: 'bg-sky-100 text-sky-700',
-    },
-    rose: {
-      accent: 'from-rose-300/80 via-orange-100/70 to-transparent',
-      chip: 'bg-rose-100 text-rose-700',
-    },
-    slate: {
-      accent: 'from-slate-300/80 via-neutral-200/70 to-transparent',
-      chip: 'bg-slate-100 text-slate-700',
-    },
-  };
-  const palette = toneStyles[tone];
-
-  return (
-    <section className="relative overflow-hidden rounded-[28px] border border-black/5 bg-white p-4 shadow-[0_18px_50px_rgba(15,15,15,0.05)] backdrop-blur md:p-5">
-      <div className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${palette.accent}`} />
-      <div className="relative mb-4 border-b border-black/5 pb-3">
-        <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] ${palette.chip}`}>
-          {subtitle}
-        </span>
-        <h2 className="mt-1.5 text-[1.45rem] font-semibold tracking-[-0.035em] text-neutral-950 md:text-[1.6rem]">{title}</h2>
-      </div>
-      {children}
-    </section>
-  );
-}
-
 function RestaurantNavIcon({ kind }: { kind: RestaurantPortalSection }) {
-  const icons = { dashboard: HomeIcon, orders: ClipboardList, store: Store, campaigns: Megaphone, 'menu-content': Layers, customers: Users, loyalty: Award, inperson: ShoppingBag, support: MessageSquareText, settings: Settings };
+  const icons = { dashboard: HomeIcon, orders: ClipboardList, store: Store, campaigns: Megaphone, 'menu-content': Layers, customers: Users, loyalty: Award, inperson: ShoppingBag, support: MessageSquareText, settings: Settings, drivers: Bike };
   const Icon = icons[kind];
   return <Icon className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />;
 }
@@ -10697,7 +10305,6 @@ function EditableNumberInput({
   onCommit,
   min,
   integer = false,
-  step,
   placeholder,
   className,
   ariaLabel,
@@ -10796,7 +10403,6 @@ function CategoryScroller({ children }: { children: ReactNode }) {
         </div>
         {edges.right && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-white to-transparent" />}
       </div>
-      {(edges.left || edges.right) && <p className="mt-2 px-4 text-xs font-medium text-neutral-500 sm:px-5">Desliza para ver más categorías <span aria-hidden="true">↔</span></p>}
     </div>
   );
 }
@@ -10905,47 +10511,6 @@ function StatusBadge({ status }: { status: OrderStatus }) {
   );
 }
 
-function TransferCountdown({ createdAt }: { createdAt: string | Date }) {
-  const [timeLeft, setTimeLeft] = useState<number>(600);
-
-  useEffect(() => {
-    const calculateTimeLeft = () => {
-      const difference = new Date(createdAt).getTime() + 10 * 60 * 1000 - Date.now();
-      return Math.max(0, Math.floor(difference / 1000));
-    };
-
-    setTimeLeft(calculateTimeLeft());
-    const timer = setInterval(() => {
-      setTimeLeft(calculateTimeLeft());
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [createdAt]);
-
-  if (timeLeft <= 0) {
-    return (
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 border border-rose-200 px-3 py-1 text-xs font-bold text-rose-600 animate-pulse">
-        <span>⚠️ Tiempo Expirado</span>
-      </div>
-    );
-  }
-
-  const minutes = Math.floor(timeLeft / 60);
-  const seconds = timeLeft % 60;
-
-  return (
-    <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-xs font-bold text-sky-700">
-      <span className="relative flex h-2 w-2">
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
-        <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500"></span>
-      </span>
-      <span>
-        Aceptar en: {String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}
-      </span>
-    </div>
-  );
-}
-
 
 function ActionButton({
   tone,
@@ -10976,6 +10541,7 @@ function ActionButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      data-tone={tone}
       className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border px-5 py-2 text-sm font-bold tracking-tight transition-all duration-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 disabled:cursor-not-allowed disabled:border-black/5 disabled:bg-none disabled:bg-neutral-200 disabled:text-neutral-400 disabled:shadow-none disabled:active:scale-100 sm:w-auto ${palette[tone]}`}
     >
       {children}
@@ -10994,30 +10560,6 @@ const statusLabelMap: Record<OrderStatus, string> = {
   DELIVERED: 'Entregado',
   CANCELLED: 'Cancelado',
   REJECTED: 'Rechazado',
-};
-
-const ticketStampConfig: Record<string, { label: string; borderSoft: string; borderStrong: string; textSoft: string; textStrong: string }> = {
-  CANCELLED: {
-    label: 'CANCELADO',
-    borderSoft: 'border-rose-600/15',
-    borderStrong: 'border-rose-600/55',
-    textSoft: 'text-rose-600/15',
-    textStrong: 'text-rose-600/60',
-  },
-  DELIVERED: {
-    label: 'ENTREGADO',
-    borderSoft: 'border-emerald-600/15',
-    borderStrong: 'border-emerald-600/55',
-    textSoft: 'text-emerald-600/15',
-    textStrong: 'text-emerald-600/60',
-  },
-  COMPLETED: {
-    label: 'RECOGIDO',
-    borderSoft: 'border-emerald-600/15',
-    borderStrong: 'border-emerald-600/55',
-    textSoft: 'text-emerald-600/15',
-    textStrong: 'text-emerald-600/60',
-  },
 };
 
 const socketStatusCopy: Record<'idle' | 'connecting' | 'connected' | 'reconnecting', string> = {
@@ -11253,28 +10795,11 @@ function formatDate(date: string) {
   }).format(new Date(date));
 }
 
-function formatHourLabel(hour: number) {
-  const date = new Date();
-  date.setHours(hour, 0, 0, 0);
-
-  return new Intl.DateTimeFormat('es-MX', {
-    hour: 'numeric',
-  }).format(date);
-}
-
 function formatWeekday(date: Date) {
   return new Intl.DateTimeFormat('es-MX', { weekday: 'short' })
     .format(date)
     .replace('.', '')
     .slice(0, 3);
-}
-
-function formatCalendarDate(date: Date) {
-  return new Intl.DateTimeFormat('es-MX', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  }).format(date);
 }
 
 type ScheduleDayOption = {
@@ -11608,7 +11133,7 @@ interface CountdownTextProps {
   className?: string;
 }
 
-const CountdownText: React.FC<CountdownTextProps> = memo(({ order, className = "" }) => {
+const CountdownText = memo(function CountdownText({ order, className = "" }: CountdownTextProps) {
   const now = useSharedClock();
 
   const remainingMs = getPreparationRemainingMs(order, now);
@@ -11642,12 +11167,112 @@ const CountdownText: React.FC<CountdownTextProps> = memo(({ order, className = "
   );
 });
 
-const OrdersSection = memo(function OrdersSection(props: any) {
-  const { activeActionKey, apiBase, driverArrivedOrders, driverContactOpen, hasCarriedOverActiveOrders, lastFailedAction, loadOrdersOnly, loading, openAcceptOrderPrompt, orderModalId, orderSearchTerm, ordersFulfillment, ordersPeriod, ordersSearch, periodOrders, profile, profileLoadState, pushToast, refreshOrders, refreshingOrders, retryLastFailedAction, runOrderAction, selectedStatus, sessionUser, setActiveQrCodeData, setActiveTicketTab, setDriverContactOpen, setEmergencyConfirmed, setEmergencyDeliveryOrderId, setEmergencyReason, setHandoverPromptOrderId, selectedOrderForTicket, activeTicketTab, renderTicketExtras, renderTicketChat, onCancelOrder, setOrdersFulfillment, setOrdersPeriod, setOrdersSearch, setPickupConfirmAttemptsLeft, setPickupConfirmError, setPickupConfirmOrderId, setPickupConfirmPinInput, setSelectedOrderForEtaExtension, setSelectedOrderForTicket, setSelectedStatus, setTransferRefundOrder, setUnassignConfirmOrderId, setZoomedImageUrl, supportAliadoNamesByOrder, supportCountdownNow, supportNotifyByOrder, token, unreadMessagesMap, visibleOrders } = props;
+function TicketReading({ order, prepCountdown }: { order: OrderItem; prepCountdown?: React.ReactNode }) {
+  return <>
+    <div className="wl-comanda-customer">
+      <div className="wl-comanda-customer-info">
+        <p><User aria-hidden="true" /><strong>{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong></p>
+        <CustomerPhoneLine phone={order.customer?.user?.phone} />
+        {order.fulfillmentType === 'DELIVERY' && <p><MapPin aria-hidden="true" /><span>{formatAddress(order.address)}</span></p>}
+      </div>
+      {prepCountdown}
+    </div>
+    {!['CANCELLED', 'REJECTED'].includes(order.status) && <div className="wl-comanda-progress" aria-label="Progreso del pedido">{['Preparación', 'Lista', order.fulfillmentType === 'PICKUP' ? 'Recogida' : 'En entrega', 'Completada'].map((label, index) => { const current = ['PENDING', 'CONFIRMED', 'PREPARING'].includes(order.status) ? 0 : order.status === 'READY' ? 1 : ['PICKED_UP', 'IN_TRANSIT'].includes(order.status) ? 2 : 3; return <div key={label} className={index < current ? 'is-done' : index === current ? 'is-current' : ''} aria-current={index === current ? 'step' : undefined}><span>{index < current ? <Check aria-hidden="true" /> : index === current ? <i aria-hidden="true" /> : null}</span><small>{label}</small></div>; })}</div>}
+    {['DELIVERED', 'COMPLETED'].includes(order.status) && <div className="wl-comanda-stamp-area"><span className="wl-comanda-stamp">Entregado</span></div>}
+    <div className="wl-comanda-products"><h3>Productos ({order.items?.length || 0})</h3>{(order.items || []).map((item) => <div className="wl-comanda-product" key={item.id}><span className="wl-order-thumb">{item.product?.image ? <img src={item.product.image} alt="" /> : <Package aria-hidden="true" />}</span><div><strong>{item.product?.name || 'Producto'}{item.weightG ? ` (${item.weightG} g)` : ''}</strong>{item.options?.length ? <p>{item.options.map(option => option.name).join(' · ')}</p> : null}{item.specialInstructions && <p>{item.specialInstructions}</p>}</div><b>×{item.quantity}</b>{item.unitPrice != null && <b>{formatCurrency(Number(item.unitPrice) * item.quantity)}</b>}</div>)}</div>
+    {parseStoreNotes(order.notes) && <div className="wl-comanda-note"><strong>Nota del cliente</strong><p>{parseStoreNotes(order.notes)}</p></div>}
+  </>;
+}
+
+function HistoryTicketReading({ order }: { order: OrderItem }) {
+  const paymentMethod: Record<string, string> = {
+    CASH: 'Efectivo', CREDIT_CARD: 'Tarjeta',
+  };
+  const paymentStatus: Record<string, string> = {
+    PENDING: 'Pendiente', COMPLETED: 'Pagado', FAILED: 'Fallido',
+  };
+  return <>
+    <p className="wl-orders-overview-note">Los nombres de productos y los datos de contacto o dirección pueden reflejar información actual.</p>
+    <TicketReading order={order} />
+    <div className="wl-order-details grid gap-2 text-sm">
+      <p><strong>Tipo:</strong> {order.fulfillmentType === 'PICKUP' ? 'Para recoger' : order.fulfillmentType === 'DELIVERY' ? 'A domicilio' : 'No indicado'}</p>
+      <p><strong>Pago:</strong> {order.paymentMethod ? paymentMethod[order.paymentMethod] || 'Otro' : 'No indicado'} · {order.paymentStatus ? paymentStatus[order.paymentStatus] || order.paymentStatus : 'Estado no indicado'}</p>
+      {order.subtotal != null && <p><strong>Subtotal:</strong> {formatCurrency(order.subtotal)}</p>}
+      {order.taxAmount != null && <p><strong>Impuestos:</strong> {formatCurrency(order.taxAmount)}</p>}
+      {order.serviceFee != null && <p><strong>Servicio:</strong> {formatCurrency(order.serviceFee)}</p>}
+      {order.fulfillmentType === 'DELIVERY' && order.deliveryFee != null && <p><strong>Envío:</strong> {formatCurrency(order.deliveryFee)}</p>}
+      {order.promoDiscountAmount != null && order.promoDiscountAmount > 0 && <p><strong>Descuento:</strong> −{formatCurrency(order.promoDiscountAmount)}{order.promoCode ? ` (${order.promoCode})` : ''}</p>}
+      {order.cancellationReason && <p><strong>Motivo de cancelación:</strong> {order.cancellationReason}</p>}
+    </div>
+  </>;
+}
+
+const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order: OrderItem) => Promise<void>; isPrintingTicket: boolean; [key: string]: any }) {
+  const { onPrintTicket, isPrintingTicket } = props;
+  const { activeActionKey, apiBase, driverArrivedOrders, driverContactOpen, hasCarriedOverActiveOrders, lastFailedAction, loading, openAcceptOrderPrompt, orderModalId, orderSearchTerm, orderSyncError, ordersFulfillment, ordersPeriod, ordersSearch, periodOrders, profile, profileLoadState, pushToast, refreshOrders, refreshingOrders, retryLastFailedAction, runOrderAction, selectedStatus, sessionUser, setActiveQrCodeData, setActiveTicketTab, setDriverContactOpen, setEmergencyConfirmed, setEmergencyDeliveryOrderId, setEmergencyReason, setHandoverPromptOrderId, selectedOrderForTicket, activeTicketTab, renderTicketChat, onCancelOrder, setOrdersFulfillment, setOrdersPeriod, setOrdersSearch, setPickupConfirmAttemptsLeft, setPickupConfirmError, setPickupConfirmOrderId, setPickupConfirmPinInput, setSelectedOrderForEtaExtension, setSelectedOrderForTicket, setSelectedStatus, setUnassignConfirmOrderId, supportAliadoNamesByOrder, supportCountdownNow, supportNotifyByOrder, token, unreadMessagesMap, visibleOrders } = props;
   const kitchenClockNow = useSharedClock();
+  const [ordersView, setOrdersView] = useState<'current' | 'history'>('current');
+  const assignment = useTicketDeliveryAssignment(apiBase, token, orderModalId ?? null);
+  const { state: orderAssignments, refresh: refreshAssignments, previousAssignments } = useOrderAssignments(apiBase, token, !!profile?.hasOwnDelivery && ordersView === 'current');
+  const [choiceOrderId, setChoiceOrderId] = useState<string | null>(null);
+  const [assignOrderId, setAssignOrderId] = useState<string | null>(null);
+  const [checkingQr, setCheckingQr] = useState(false);
+  const qrFlight = useRef(false);
+  const choiceEpoch = useRef(0);
+  const choiceOrder = periodOrders.find((order: OrderItem) => order.id === choiceOrderId) || (selectedOrderForTicket?.id === choiceOrderId ? selectedOrderForTicket : null);
+  const assignOrder = periodOrders.find((order: OrderItem) => order.id === assignOrderId) || (selectedOrderForTicket?.id === assignOrderId ? selectedOrderForTicket : null);
+  const { uncertainAssignments, setUncertainAssignments, onGenerateAssignmentQr, onRefreshAssignmentOrders } = props;
+  const [reassign, setReassign] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
+  const [release, setRelease] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
+  const reassignOrder = periodOrders.find((order: OrderItem) => order.id === reassign?.orderId);
+  const releaseOrder = periodOrders.find((order: OrderItem) => order.id === release?.orderId);
+  const capability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery && ordersView === 'current', refreshAssignments, onRefreshAssignmentOrders);
+  const releaseCapability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery && ordersView === 'current', refreshAssignments, onRefreshAssignmentOrders, 'release');
+   useEffect(() => { incrementRef(choiceEpoch); setChoiceOrderId(null); setAssignOrderId(null); return () => { incrementRef(choiceEpoch); }; }, [apiBase, token, profile?.id, ordersView, orderModalId]);
+  useEffect(() => { setReassign(null); }, [apiBase, token, profile?.id, ordersView, orderModalId]);
+  useEffect(() => { setRelease(null); }, [apiBase, token, profile?.id, ordersView, orderModalId]);
   return (
                    <section className="wl-orders" aria-labelledby="orders-title">
-                    <SectionHeader title="Órdenes" titleId="orders-title" icon={<ClipboardList />} className="wl-orders-section-header" />
+                    {choiceOrder && <DeliveryAssignmentChoice qrBusy={checkingQr || Boolean(activeActionKey)} onClose={() => { if (!checkingQr && !activeActionKey) setChoiceOrderId(null); }}
+                      qrAvailable={choiceOrder.status === 'READY' && assignment.result.state === 'ready' && !assignment.result.assignment && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])}
+                      onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
+                      onGenerateQr={() => { if (qrFlight.current || choiceOrder.status !== 'READY' || assignment.result.state !== 'ready' || assignment.result.assignment || !canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) return;
+                        qrFlight.current = true; setCheckingQr(true);
+                        const epoch = choiceEpoch.current;
+                        void (async () => { try {
+                          const [data, updated] = await Promise.all([refreshAssignments(), onRefreshAssignmentOrders()]);
+                          if (epoch !== choiceEpoch.current) return;
+                          if (!data || !updated || data[choiceOrder.id]) { pushToast('error', 'No se pudo verificar', 'Actualiza el pedido y sus asignaciones antes de continuar.'); return; }
+                          setChoiceOrderId(null); await onGenerateAssignmentQr(choiceOrder.id, () => epoch === choiceEpoch.current);
+                        } finally { qrFlight.current = false; setCheckingQr(false); } })();
+                      }} />}
+                    {assignOrder && <AssignDriver apiBase={apiBase} token={token} order={assignOrder}
+                      canSubmit={assignOrder.restaurantId === profile?.id && canAssignDriver(assignOrder, orderAssignments, uncertainAssignments[assignOrder.id])}
+                      onClose={() => setAssignOrderId(null)} onRefresh={async () => { const [data, updated] = await Promise.all([refreshAssignments(), onRefreshAssignmentOrders()]); return updated ? data : null; }}
+                      onOutcome={() => setUncertainAssignments((current: Record<string, boolean>) => ({ ...current, [assignOrder.id]: true }))}
+                      onConfirmed={() => setUncertainAssignments((current: Record<string, boolean>) => { const next = { ...current }; delete next[assignOrder.id]; return next; })} />}
+                    {reassign && reassignOrder && <ReassignDriver apiBase={apiBase} token={token} order={reassignOrder} observed={reassign.observed}
+                      canSubmit={capability.enabled && reassignOrder.restaurantId === profile?.id && canReassignDriver(reassignOrder, orderAssignments, uncertainAssignments[reassignOrder.id]) && orderAssignments.state === 'ready' && orderAssignments.assignments[reassignOrder.id]?.claimVersion === reassign.observed.claimVersion}
+                      onClose={() => setReassign(null)} onRefresh={async () => { const [data, updated] = await Promise.all([refreshAssignments(), onRefreshAssignmentOrders()]); assignment.retry(); return updated ? data : null; }}
+                      onConflictRefresh={capability.refreshAfterConflict}
+                      onUncertain={() => setUncertainAssignments((current: Record<string, boolean>) => ({ ...current, [reassignOrder.id]: true }))}
+                      onConfirmed={() => setUncertainAssignments((current: Record<string, boolean>) => { const next = { ...current }; delete next[reassignOrder.id]; return next; })}
+                      onUnavailable={capability.markUnavailable} />}
+                    {release && releaseOrder && <ReleaseDriver apiBase={apiBase} token={token} order={releaseOrder} observed={release.observed}
+                      canSubmit={releaseCapability.enabled && releaseOrder.restaurantId === profile?.id && canReassignDriver(releaseOrder, orderAssignments, uncertainAssignments[releaseOrder.id]) && orderAssignments.state === 'ready' && orderAssignments.assignments[releaseOrder.id]?.claimVersion === release.observed.claimVersion}
+                      onClose={() => setRelease(null)} onRefresh={async () => { const [data, updated] = await Promise.all([refreshAssignments(), onRefreshAssignmentOrders()]); assignment.retry(); return updated ? data : null; }}
+                      onConflictRefresh={releaseCapability.refreshAfterConflict}
+                      onUncertain={() => setUncertainAssignments((current: Record<string, boolean>) => ({ ...current, [releaseOrder.id]: true }))}
+                      onConfirmed={() => setUncertainAssignments((current: Record<string, boolean>) => { const next = { ...current }; delete next[releaseOrder.id]; return next; })}
+                      onUnavailable={releaseCapability.markUnavailable} />}
+                    <header className="wl-orders-heading">
+                      <div className="wl-orders-heading-copy"><span className="wl-orders-heading-icon"><ClipboardList aria-hidden="true" /></span><div><h1 id="orders-title">Centro de pedidos</h1><p>Tu operación, de un vistazo.</p></div></div>
+                      <nav aria-label="Vistas de órdenes" className="wl-orders-view-switch">
+                        <button type="button" aria-pressed={ordersView === 'current'} onClick={() => setOrdersView('current')}>En curso</button>
+                        <button type="button" aria-pressed={ordersView === 'history'} onClick={() => { setSelectedOrderForTicket(null); setActiveTicketTab('comanda'); setOrdersView('history'); }}>Historial</button>
+                      </nav>
+                    </header>
+                    {ordersView === 'history' ? <OrderHistory<OrderItem> apiBase={apiBase} token={token} renderDetail={order => <HistoryTicketReading order={order} />} /> : <>
                     <div className="wl-orders-controls">
                     <div className="wl-orders-overview" aria-label="Resumen de pedidos cargados">
                       {[
@@ -11656,10 +11281,10 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                         { label: 'En entrega', statuses: ['PICKED_UP', 'IN_TRANSIT'], Icon: Bike, tone: 'delivery' },
                         { label: 'Entregadas', statuses: ['DELIVERED', 'COMPLETED'], Icon: Check, tone: 'done' },
                       ].map(({ label, statuses, Icon, tone }) => (
-                        <div className={`wl-orders-stat wl-orders-stat--${tone}`} key={label}><Icon aria-hidden="true" /><div><span>{label}</span><strong>{profileLoadState === 'ready' ? periodOrders.filter((order: any) => statuses.includes(order.status)).length : '—'}</strong></div></div>
+                        <div className={`wl-orders-stat wl-orders-stat--${tone}`} key={label}><Icon aria-hidden="true" /><div><span>{label}</span><strong>{profileLoadState === 'ready' && (!orderSyncError || periodOrders.length > 0) ? periodOrders.filter((order: any) => statuses.includes(order.status)).length : '—'}</strong></div></div>
                       ))}
                     </div>
-                    <p className="wl-orders-overview-note">Pedidos activos y de {ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes'}.{hasCarriedOverActiveOrders ? ' Incluye pedidos activos de días anteriores.' : ''}</p>
+                    <p className="wl-orders-overview-note">Resumen de pedidos cargados: activos y finalizados de {ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes'}.{hasCarriedOverActiveOrders ? ' Incluye pedidos activos anteriores al periodo.' : ''}{orderSyncError ? ' Los datos podrían estar desactualizados.' : ''}</p>
                     {lastFailedAction ? (
                       <div className="mb-4 rounded-[28px] border border-rose-100 bg-rose-50 p-4">
                         <p className="text-sm font-semibold text-rose-800">Ultima accion fallida: {lastFailedAction.label}</p>
@@ -11677,7 +11302,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                       </div>
                     ) : null}
                     <div className="wl-orders-toolbar">
-                      <label className="wl-orders-search"><span className="sr-only">Buscar por orden, cliente o producto</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input type="search" placeholder="Orden, cliente o producto" value={ordersSearch} onChange={(event) => setOrdersSearch(event.target.value)} /></label>
+                      <label className="wl-orders-search"><span>Buscar pedidos</span><span className="wl-orders-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input type="search" placeholder="Orden, cliente o producto" value={ordersSearch} onChange={(event) => setOrdersSearch(event.target.value)} /></span></label>
                       <label className="wl-orders-filter wl-orders-status">
                         <span>Estado</span>
                         <select
@@ -11735,7 +11360,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                             // el QR de express es la vía principal que usa el repartidor aliado.
                             ? (order.status === 'READY' ? ['iniciarEntrega'] : order.status === 'IN_TRANSIT' ? ['delivered'] : [])
                             // Pedido de apoyo (restaurante origen): al llegar el repartidor aliado se
-                            // habilita confirmar la entrega (PIN en transferencia / efectivo), igual que
+                            // habilita confirmar la entrega (PIN si se solicita / efectivo), igual que
                             // con un repartidor SaDeL.
                             : (isSupported
                                 ? (order.status === 'READY' && driverArrivedOrders[order.id]
@@ -11752,7 +11377,18 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                           const prepMinutes = Math.ceil(Number(deadlineRemaining ?? 0) / 60000);
                           const countdownTone = isLate ? 'is-late' : preparationActive && !order.scheduledDeliveryAt && prepMinutes <= 5 ? 'is-urgent' : '';
                           const productCount = countOrderProducts(order);
-                          const paymentLabel = order.paymentMethod === 'CASH' ? 'Efectivo' : order.paymentMethod === 'CREDIT_CARD' ? 'Tarjeta' : order.paymentMethod === 'TRANSFER' ? 'Transferencia (histórico)' : order.paymentMethod ? 'Tarjeta' : 'Pago no indicado';
+                          const paymentLabel = order.paymentMethod === 'CASH' ? 'Efectivo' : order.paymentMethod === 'CREDIT_CARD' ? 'Tarjeta' : order.paymentMethod ? 'Pago anterior' : 'Pago no indicado';
+                          const paymentSummary = order.paymentStatus === 'COMPLETED' ? `${paymentLabel} · pagado` : order.paymentStatus === 'PENDING' && order.paymentMethod === 'CASH' ? 'Efectivo · pendiente' : paymentLabel;
+                          const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' });
+                          const orderDate = order.createdAt ? new Date(order.createdAt) : null;
+                          const isToday = orderDate && Number.isFinite(orderDate.getTime()) && localDay.format(orderDate) === localDay.format(new Date(kitchenClockNow));
+                          const summaryDate = isToday && orderDate ? `Hoy · ${new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit' }).format(orderDate)}` : order.createdAt ? formatDate(order.createdAt) : 'Fecha no disponible';
+                          const summaryAssignment = orderAssignments.state === 'ready' ? orderAssignments.assignments[order.id] : undefined;
+                          const deliveryLabel = order.fulfillmentType !== 'DELIVERY' ? null
+                            : order.driver?.user?.name ? `Repartidor: ${order.driver.user.name}`
+                            : summaryAssignment ? `Repartidor: ${summaryAssignment.driverName}`
+                            : hasOwnDelivery && !isHelper && !order.supportRestaurantId && !order.driver && orderAssignments.state === 'ready' && ['PREPARING', 'READY'].includes(order.status) ? 'Sin repartidor asignado'
+                            : null;
                           const prepCountdown = (profile?.businessType === 'RESTAURANT' || (order.preparationTimeMinutes && order.preparationTimeMinutes > 1)) && ['CONFIRMED', 'PREPARING'].includes(order.status) && isPrepCountdownRelevant(order, kitchenClockNow) && (() => {
                             const remainingMs = getPreparationRemainingMs(order, kitchenClockNow);
                             if (remainingMs !== null && remainingMs <= 0) return null;
@@ -11778,6 +11414,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                           return (
                             <article
                               key={order.id}
+                              data-order-status={detailOnly ? undefined : order.status}
                               className={detailOnly ? 'contents' : `wl-order-card rounded-xl border border-neutral-200 bg-white px-5 py-4 shadow-sm border-l-4 ${order.status === 'PENDING' ? 'border-l-amber-500' :
                                 order.status === 'CONFIRMED' ? 'border-l-sky-500' :
                                   order.status === 'PREPARING' ? 'border-l-sky-500' :
@@ -11790,10 +11427,10 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                             >
                               <div className="wl-order-disclosure">
                                 {!detailOnly && <button type="button" className="wl-order-summary" aria-haspopup="dialog" onClick={() => { setActiveTicketTab('comanda'); setSelectedOrderForTicket(order); }}>
-                                  <span className="wl-order-summary-primary"><span className="wl-order-summary-top"><strong className="wl-order-number">{order.dailyCounter ? `#${String(order.dailyCounter).padStart(2, '0')}` : 'Número no disponible'}</strong><StatusBadge status={order.status} /></span><span className="wl-order-summary-date"><Clock aria-hidden="true" />{order.createdAt ? formatDate(order.createdAt) : 'Fecha no disponible'}</span></span>
-                                  <span className="wl-order-summary-person"><strong><User aria-hidden="true" />{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong><span><span className={`wl-order-fulfillment ${order.fulfillmentType === 'PICKUP' ? 'is-pickup' : ''}`}>{order.fulfillmentType === 'PICKUP' ? 'Recogida' : order.fulfillmentType === 'DELIVERY' ? 'Envío' : 'Tipo no disponible'}</span><span>{productCount} {productCount === 1 ? 'producto' : 'productos'}</span></span></span>
-                                  <span className="wl-order-summary-billing"><strong><span className="sr-only">Total: </span>{formatCurrency(order.totalAmount)}</strong><span className="wl-order-payment">{paymentLabel}</span></span>
-                                  <span className="wl-order-summary-time">{preparationActive && hasDeadline ? (order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />Programado: {formatDate(order.scheduledDeliveryAt)}</span> : <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span>) : null}{isLate && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}{(order as any).cancellationRequestedAt && !(order as any).cancelledBy && preparationActive && <span className="wl-order-summary-alert">Cancelación solicitada</span>}</span>
+                                  <span className="wl-order-summary-primary"><span className="wl-order-summary-top"><strong className="wl-order-number">{order.dailyCounter ? `#${String(order.dailyCounter).padStart(2, '0')}` : 'Número no disponible'}</strong><StatusBadge status={order.status} /></span><span className="wl-order-summary-date"><Clock aria-hidden="true" />{summaryDate}</span></span>
+                                  <span className="wl-order-summary-person"><strong><User aria-hidden="true" />{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong><span><span className={`wl-order-fulfillment ${order.fulfillmentType === 'PICKUP' ? 'is-pickup' : ''}`}>{order.fulfillmentType === 'PICKUP' ? 'Pick up' : order.fulfillmentType === 'DELIVERY' ? 'Envío' : 'Tipo no disponible'}</span><span>{productCount} {productCount === 1 ? 'producto' : 'productos'}</span></span>{deliveryLabel && <span className="wl-order-summary-driver"><Bike aria-hidden="true" />{deliveryLabel}</span>}</span>
+                                  <span className="wl-order-summary-billing"><strong><span className="sr-only">Total: </span>{formatCurrency(order.totalAmount)}</strong><span className="wl-order-payment">{paymentSummary}</span></span>
+                                  <span className="wl-order-summary-time">{preparationActive && hasDeadline ? (order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />Programado: {formatDate(order.scheduledDeliveryAt)}</span> : <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span>) : null}{isLate && order.scheduledDeliveryAt && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}{(order as any).cancellationRequestedAt && !(order as any).cancelledBy && preparationActive && <span className="wl-order-summary-alert">Cancelación solicitada</span>}</span>
                                   <span className="wl-order-expand"><ArrowRight aria-hidden="true" /><span className="sr-only">Abrir detalle del pedido</span></span>
                                 </button>}
                                 {orderModalId === order.id && <div className="wl-comanda-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedOrderForTicket(null); }}>
@@ -11801,6 +11438,11 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                   <div className="wl-comanda-heading">
                                     <div className="wl-comanda-heading-info"><span className="wl-comanda-heading-icon"><ClipboardList aria-hidden="true" /></span><div><span className="wl-comanda-eyebrow">Detalle del pedido</span><div className="wl-comanda-title"><h2 id={`wl-comanda-${order.id}`}>{order.dailyCounter ? `#${String(order.dailyCounter).padStart(2, '0')}` : 'Número no disponible'}</h2><StatusBadge status={order.status} /></div><p>{order.createdAt ? formatDate(order.createdAt) : 'Fecha no disponible'} · {order.fulfillmentType === 'PICKUP' ? 'Para recoger' : 'A domicilio'}</p></div></div>
                                     <div className="flex shrink-0 items-center gap-2">
+                                      {profile?.enableTicketPrinting && (
+                                        <button type="button" title={isPrintingTicket ? 'Imprimiendo comanda' : 'Reimprimir comanda'} aria-label={isPrintingTicket ? 'Imprimiendo comanda' : 'Reimprimir comanda'} onClick={() => void onPrintTicket(order)} disabled={isPrintingTicket} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 shadow-[0_3px_12px_rgba(23,23,23,0.07)] transition-all hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700">
+                                          <Printer aria-hidden="true" className="h-5 w-5" />
+                                        </button>
+                                      )}
                                       <button type="button" title="Chat" aria-label={activeTicketTab === 'chat' ? 'Volver al detalle' : 'Abrir chat'} aria-pressed={activeTicketTab === 'chat'} onClick={() => setActiveTicketTab(activeTicketTab === 'chat' ? 'comanda' : 'chat')} className="relative grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 shadow-[0_3px_12px_rgba(23,23,23,0.07)] transition-all hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 aria-pressed:border-red-200 aria-pressed:bg-red-50 aria-pressed:text-red-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 dark:aria-pressed:border-red-800 dark:aria-pressed:bg-red-950 dark:aria-pressed:text-red-300">
                                         <MessageCircle aria-hidden="true" className="h-5 w-5" />
                                         {unreadMessagesMap[order.id] > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-red-700 px-1.5 text-xs font-bold text-white">{unreadMessagesMap[order.id] > 9 ? '9+' : unreadMessagesMap[order.id]}</span>}
@@ -11808,17 +11450,18 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                   </div>
                                   <div className="wl-comanda-content">
                                     {activeTicketTab === 'chat' ? renderTicketChat(order) : <>
-                                    <div className="wl-comanda-customer">
-                                      <div className="wl-comanda-customer-info">
-                                        <p><User aria-hidden="true" /><strong>{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong></p>
-                                        <CustomerPhoneLine phone={order.customer?.user?.phone} />
-                                        {order.fulfillmentType === 'DELIVERY' && <p><MapPin aria-hidden="true" /><span>{formatAddress(order.address)}</span></p>}
-                                      </div>
-                                      {prepCountdown}
-                                    </div>
-                                    {!['CANCELLED', 'REJECTED'].includes(order.status) && <div className="wl-comanda-progress" aria-label="Progreso del pedido">{['Preparación', 'Lista', order.fulfillmentType === 'PICKUP' ? 'Recogida' : 'En entrega', 'Completada'].map((label, index) => { const current = ['PENDING', 'CONFIRMED', 'PREPARING'].includes(order.status) ? 0 : order.status === 'READY' ? 1 : ['PICKED_UP', 'IN_TRANSIT'].includes(order.status) ? 2 : 3; return <div key={label} className={index < current ? 'is-done' : index === current ? 'is-current' : ''} aria-current={index === current ? 'step' : undefined}><span>{index < current ? <Check aria-hidden="true" /> : index === current ? <i aria-hidden="true" /> : null}</span><small>{label}</small></div>; })}</div>}
-                                    <div className="wl-comanda-products"><h3>Productos ({order.items?.length || 0})</h3>{(order.items || []).map((item: any) => <div className="wl-comanda-product" key={item.id}><span className="wl-order-thumb">{item.product?.image ? <img src={item.product.image} alt="" /> : <Package aria-hidden="true" />}</span><div><strong>{item.product?.name || 'Producto'}{item.weightG ? ` (${item.weightG} g)` : ''}</strong>{item.options?.length ? <p>{item.options.map((option: any) => option.name).join(' · ')}</p> : null}{item.specialInstructions && <p>{item.specialInstructions}</p>}</div><b>×{item.quantity}</b>{item.unitPrice != null && <b>{formatCurrency(Number(item.unitPrice) * item.quantity)}</b>}</div>)}</div>
-                                    {parseStoreNotes(order.notes) && <div className="wl-comanda-note"><strong>Nota del cliente</strong><p>{parseStoreNotes(order.notes)}</p></div>}
+                                    <TicketReading order={order} prepCountdown={prepCountdown} />
+                                    {hasOwnDelivery && order.fulfillmentType !== 'PICKUP' && !order.driver && !order.supportRestaurant?.name && ['PREPARING', 'READY', 'IN_TRANSIT'].includes(order.status) && token && (
+                                      <TicketDeliveryAssignment result={assignment.result} retry={assignment.retry}
+                                        onRelease={releaseCapability.enabled && order.restaurantId === profile?.id && orderAssignments.state === 'ready' && assignment.result.state === 'ready' && assignment.result.assignment?.claimVersion === orderAssignments.assignments[order.id]?.claimVersion && periodOrders.some((current: OrderItem) => current.id === order.id && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) ? () => {
+                                          const current = periodOrders.find((item: OrderItem) => item.id === order.id);
+                                          if (current?.restaurantId === profile?.id && orderAssignments.state === 'ready' && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) setRelease({ orderId: current.id, observed: orderAssignments.assignments[current.id] });
+                                        } : undefined} />
+                                    )}
+                                    {uncertainAssignments[order.id] && <p role="alert">Asignación no confirmada; consulta al equipo de reparto antes de volver a intentar.</p>}
+                                    {capability.unavailable && <p role="status">El cambio de repartidor no está disponible en este servidor.</p>}
+                                    {capability.recovering && !reassign && <p role="alert">Actualiza los pedidos y la disponibilidad antes de cambiar de repartidor. <button type="button" onClick={() => void capability.refreshAfterConflict()}>Actualizar</button></p>}
+                                    {releaseCapability.recovering && !release && <p role="alert">Actualiza pedidos y disponibilidad antes de liberar. <button type="button" onClick={() => void releaseCapability.refreshAfterConflict()}>Actualizar</button></p>}
                                 <div className="wl-order-details">
                               {/* Fila 1: Cabecera */}
                               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
@@ -12055,69 +11698,18 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                   </div>
                                 )}
 
-                                {order.status === 'PENDING' && (
-                                  <div
-                                    className={`mt-3 overflow-hidden rounded-2xl border p-4 shadow-sm transition-all duration-300 ${order.paymentMethod === 'TRANSFER'
-                                      ? 'border-sky-100 bg-gradient-to-br from-sky-50/70 to-blue-50/70 animate-float-gentle shadow-md shadow-sky-500/5'
-                                      : 'border-black/5 bg-gradient-to-br from-neutral-50/50 to-white'
-                                      }`}
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    {order.paymentMethod === 'TRANSFER' ? (
-                                      <div className="flex flex-col gap-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                          <div className="flex items-center gap-2">
-                                            <span className="flex h-2.5 w-2.5 rounded-full bg-sky-600 animate-pulse" />
-                                            <span className="text-xs font-bold uppercase tracking-wider text-sky-700 bg-sky-50 border border-sky-100 px-2 py-0.5 rounded-md">
-                                              Pago por Transferencia
-                                            </span>
-                                          </div>
-                                          <TransferCountdown createdAt={order.createdAt} />
-                                        </div>
-                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/60 backdrop-blur-md rounded-xl p-3 border border-white/80">
-                                          <div className="flex flex-col">
-                                            <span className="text-xs font-medium text-neutral-500">Estado de pago</span>
-                                            <span className="text-sm font-bold text-neutral-800 flex items-center gap-1.5 mt-0.5">
-                                              <span className="inline-block w-2 h-2 rounded-full bg-amber-500" />
-                                              Por verificar en banca
-                                            </span>
-                                          </div>
-                                          {order.paymentProofUrl ? (
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setZoomedImageUrl(order.paymentProofUrl || null);
-                                              }}
-                                              className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-4 py-2.5 text-xs font-bold shadow-md shadow-sky-600/10 hover:shadow-sky-600/20 transition active:scale-95 shrink-0"
-                                            >
-                                              <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                                              </svg>
-                                              Ver comprobante
-                                            </button>
-                                          ) : (
-                                            <span className="text-xs font-semibold text-neutral-400 bg-neutral-100/80 px-3 py-2 rounded-xl border border-neutral-200/50">
-                                              Sin comprobante
-                                            </span>
-                                          )}
-                                        </div>
+                                {order.status === 'PENDING' && order.paymentMethod === 'CREDIT_CARD' && (
+                                    <div className="mt-3 rounded-2xl border border-emerald-100 bg-emerald-50 p-4" onClick={(e) => e.stopPropagation()}>
+                                      <div className="flex items-center gap-2">
+                                        <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                                        <span className="rounded-md border border-emerald-100 bg-white px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-emerald-700">
+                                          Pago con tarjeta
+                                        </span>
                                       </div>
-                                    ) : ['CREDIT_CARD', 'DEBIT_CARD', 'DIGITAL_WALLET'].includes(order.paymentMethod || '') ? (
-                                      <div className="flex flex-col gap-2">
-                                        <div className="flex items-center gap-2">
-                                          <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                                          <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-md">
-                                            Pago en Línea Autorizado
-                                          </span>
-                                        </div>
-                                        <p className="text-xs text-emerald-600 font-medium bg-emerald-50/50 rounded-xl p-3 border border-emerald-100/50">
-                                          ✓ Transacción validada por pasarela de pago. No requiere comprobante físico.
-                                        </p>
-                                      </div>
-                                    ) : null}
-                                  </div>
+                                      <p className="mt-2 rounded-xl border border-emerald-100 bg-white/70 p-3 text-xs font-medium text-emerald-700">
+                                        {order.paymentStatus === 'COMPLETED' ? 'Pago confirmado por la pasarela.' : 'Consulta el estado del pago antes de continuar.'}
+                                      </p>
+                                    </div>
                                 )}
                               </div>
 
@@ -12254,22 +11846,11 @@ const OrdersSection = memo(function OrdersSection(props: any) {
 
                                     // Platform delivery
                                     if ((order as any).fulfillmentType === 'PICKUP') {
-                                      if (order.paymentMethod === 'TRANSFER') {
-                                        return (
-                                          <>
-                                            {totalBlock}
-                                            <p className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
-                                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                              El cliente recoge en sucursal
-                                            </p>
-                                          </>
-                                        );
-                                      }
                                       return (
                                         <>
                                           {totalBlock}
                                           <p className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
-                                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
                                             El cliente recoge en sucursal
                                           </p>
                                         </>
@@ -12290,7 +11871,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                       );
                                     }
 
-                                    if (order.paymentMethod === 'TRANSFER') {
+                                    if (order.paymentMethod) {
                                       const handedOver = ['PICKED_UP', 'IN_TRANSIT', 'DELIVERED'].includes(order.status);
                                       return (
                                         <>
@@ -12354,13 +11935,16 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                     </div>
                                   )}
                                 </div>
-                                <div className="flex min-w-0 flex-col items-stretch justify-end gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                                <div className="wl-order-detail-actions">
                                   {!isHelper && ['CONFIRMED', 'PREPARING'].includes(order.status) && !(order as any).cancellationRequestedAt && !(order as any).cancelledBy && (
-                                    <button type="button" onClick={() => onCancelOrder(order)} className="min-h-11 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                                    <button type="button" onClick={() => onCancelOrder(order)} className="wl-order-action-cancel min-h-11 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
                                       Cancelar pedido
                                     </button>
                                   )}
-                                  {((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && (order.status === 'READY' || ((order.status === 'CONFIRMED' || order.status === 'PREPARING') && order.noDriversAvailable)) && !order.driver) && (
+                                  {!isHelper && hasOwnDelivery && order.restaurantId === profile?.id && (canAssignDriver(order, orderAssignments, uncertainAssignments[order.id]) || (orderAssignments.state === 'loading' && previousAssignments && canAssignDriver(order, { state: 'ready', assignments: previousAssignments }, uncertainAssignments[order.id]))) && (
+                                    <button type="button" onClick={() => setChoiceOrderId(order.id)} disabled={orderAssignments.state !== 'ready'} className="wl-order-action-assign min-h-11 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Asignar reparto</button>
+                                  )}
+                                  {!hasOwnDelivery && ((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && order.status === 'READY' && !order.driver) && (
                                     <button
                                       type="button"
                                       onClick={() => void runOrderAction(order.id, 'asumirReparto')}
@@ -12405,7 +11989,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                           pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
                                         }
                                       }}
-                                      className="w-full sm:w-auto justify-center rounded-full bg-amber-500 px-5 py-2.5 sm:py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-600 transition flex items-center gap-2"
+                                      className="wl-order-action-qr w-full sm:w-auto justify-center rounded-full px-5 py-2.5 sm:py-2 text-sm font-semibold transition flex items-center gap-2"
                                     >
                                       <span>🛵 Ver QR de reparto</span>
                                     </button>
@@ -12436,7 +12020,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                           pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
                                         }
                                       }}
-                                      className="w-full sm:w-auto justify-center rounded-full bg-amber-500 px-5 py-2.5 sm:py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-600 transition flex items-center gap-2"
+                                      className="wl-order-action-qr w-full sm:w-auto justify-center rounded-full px-5 py-2.5 sm:py-2 text-sm font-semibold transition flex items-center gap-2"
                                     >
                                       <span>🛵 Ver QR de reparto</span>
                                     </button>
@@ -12444,7 +12028,7 @@ const OrdersSection = memo(function OrdersSection(props: any) {
 
                                   {/* Botones de Accion (solo para pedidos propios; las entregas de apoyo usan el QR) */}
                                   {!isHelper && authorizedActionButtons.length > 0 ? (
-                                    <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                                    <div className="wl-order-detail-action-group">
                                       {authorizedActionButtons.map((actionKey) => {
                                         const action = restaurantActionMap[actionKey];
                                         const isBusy = activeActionKey === `${order.id}:${actionKey}`;
@@ -12469,8 +12053,6 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                                                 setEmergencyReason('');
                                                 setEmergencyConfirmed(false);
                                                 setEmergencyDeliveryOrderId(order.id);
-                                              } else if (actionKey === 'reject' && order.paymentMethod === 'TRANSFER') {
-                                                setTransferRefundOrder(order);
                                               } else if (actionKey === 'cancel') {
                                                 onCancelOrder(order);
                                               } else {
@@ -12500,9 +12082,10 @@ const OrdersSection = memo(function OrdersSection(props: any) {
                       </div>
                     ) : (
                       <>
-                        <div className="wl-orders-empty"><span><ClipboardList aria-hidden="true" /></span><h2>{loading ? 'Cargando órdenes' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Sin resultados' : selectedStatus === 'ACTIVE' ? 'No hay órdenes activas' : 'No hay órdenes en este estado'}</h2><p>{loading ? 'Cargando…' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Ajusta la búsqueda o los filtros.' : 'Prueba con otra fecha o estado.'}</p></div>
+                        <div className="wl-orders-empty" role="status"><span><ClipboardList aria-hidden="true" /></span><h2>{loading ? 'Cargando órdenes' : orderSyncError ? 'No se pudieron actualizar las órdenes' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Sin resultados para estos filtros' : selectedStatus === 'ACTIVE' ? 'No hay órdenes activas' : 'No hay órdenes en este estado'}</h2><p>{loading ? 'Espera un momento.' : orderSyncError ? 'Revisa la conexión e intenta consultar de nuevo.' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Prueba otra búsqueda o limpia los filtros.' : selectedStatus === 'ACTIVE' ? 'Los nuevos pedidos aparecerán aquí.' : 'Prueba con otra fecha o estado.'}</p>{!loading && !orderSyncError && (orderSearchTerm || ordersFulfillment !== 'ALL') ? <button type="button" className="wl-orders-empty-reset" onClick={() => { setOrdersSearch(''); setOrdersFulfillment('ALL'); }}>Limpiar búsqueda y tipo de entrega</button> : null}</div>
                       </>
                     )}
+                    </>}
                   </section>
   );
 });

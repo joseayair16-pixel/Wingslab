@@ -1,309 +1,43 @@
-# API Documentation
+# API de WingsLab
 
-## Base URL
-```
-Development: http://localhost:3001
-Production: https://api.sadel.app
-```
+Esta página es una orientación breve. La referencia contractual completa de
+rutas, payloads y permisos debe mantenerse junto a las rutas y esquemas del
+backend en `packages/backend/src/`; este documento no sustituye esa fuente.
 
-## Authentication
+## Desarrollo local
 
-All endpoints (except `/auth/register` and `/auth/login`) require JWT token in Authorization header:
+- Base URL del backend: `http://localhost:3101`
+- Comensal: `http://localhost:3103`
+- Restaurante: `http://localhost:3102`
 
-```
-Authorization: Bearer <token>
-```
+El flujo local recomendado se inicia con:
 
-## Status Codes
-
-- `200 OK`: Successful request
-- `201 Created`: Resource created successfully
-- `400 Bad Request`: Invalid parameters
-- `401 Unauthorized`: Missing or invalid token
-- `403 Forbidden`: Insufficient permissions
-- `404 Not Found`: Resource not found
-- `429 Too Many Requests`: Rate limited
-- `500 Internal Server Error`: Server error
-
-## Error Response Format
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "ERROR_CODE",
-    "message": "Human readable error message",
-    "details": {}
-  }
-}
+```sh
+bash scripts/wingslab-dev.sh all start
 ```
 
-## Success Response Format
+## Contratos y autenticación
 
-```json
-{
-  "success": true,
-  "data": {}
-}
-```
+- Las rutas HTTP se registran desde `packages/backend/src/routes/`.
+- Los contratos de entrada se validan en el backend; consulta las rutas y
+  pruebas asociadas antes de integrar un cliente.
+- Las rutas protegidas usan tokens de acceso según el contrato de cada endpoint.
+- Salud básica del backend: `GET /health`.
+- Los endpoints de autenticación y sus errores públicos están definidos en
+  `packages/backend/src/routes/auth.routes.ts`.
 
-## Pagination
+No se deben copiar tokens, datos personales ni credenciales a ejemplos,
+capturas o logs. Esta aplicación local no es un entorno para probar operaciones
+reales de pago, pedidos o notificaciones sin autorización.
 
-Endpoints returning lists support pagination:
+## Fuente de verdad
 
-```
-GET /endpoint?page=1&limit=10&sortBy=createdAt&sortOrder=desc
-```
+Para cambios de API, revisa conjuntamente:
 
-Response includes:
+1. La ruta en `packages/backend/src/routes/`.
+2. El servicio o política asociado en `packages/backend/src/`.
+3. Las pruebas HTTP/integración correspondientes.
+4. El cliente web que consume la ruta.
 
-```json
-{
-  "items": [],
-  "total": 100,
-  "page": 1,
-  "limit": 10,
-  "hasMore": true
-}
-```
-
-## Endpoints
-
-### Authentication
-
-#### Register
-```
-POST /auth/register
-Content-Type: application/json
-
-{
-  "email": "user@example.com",
-  "password": "securepassword",
-  "name": "John Doe",
-  "phone": "+1234567890",
-  "role": "CUSTOMER",
-  "region": "region-code"
-}
-
-Response:
-{
-  "success": true,
-  "data": {
-    "id": "user-id",
-    "email": "user@example.com",
-    "token": "jwt-token"
-  }
-}
-```
-
-#### Login
-```
-POST /auth/login
-Content-Type: application/json
-
-{
-  "email": "user@example.com",
-  "password": "securepassword"
-}
-
-Response:
-{
-  "success": true,
-  "data": {
-    "token": "jwt-token",
-    "refreshToken": "refresh-token"
-  }
-}
-```
-
-### Restaurants
-
-#### Get Restaurants
-```
-GET /restaurants?page=1&limit=10&region=region-id&search=name
-
-Response:
-{
-  "items": [
-    {
-      "id": "restaurant-id",
-      "name": "Restaurant Name",
-      "description": "Description",
-      "address": "Address",
-      "rating": 4.5,
-      "minDeliveryTime": 30,
-      "maxDeliveryTime": 60
-    }
-  ],
-  "total": 50,
-  "page": 1,
-  "hasMore": true
-}
-```
-
-#### Get Restaurant Details
-```
-GET /restaurants/:id
-
-Response:
-{
-  "id": "restaurant-id",
-  "name": "Restaurant Name",
-  "categories": [
-    {
-      "id": "category-id",
-      "name": "Category",
-      "products": [
-        {
-          "id": "product-id",
-          "name": "Product",
-          "price": 10.99,
-          "description": "Description"
-        }
-      ]
-    }
-  ]
-}
-```
-
-### Orders
-
-#### Create Order
-```
-POST /orders
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "restaurantId": "restaurant-id",
-  "items": [
-    {
-      "productId": "product-id",
-      "quantity": 2,
-      "specialInstructions": "No onions"
-    }
-  ],
-  "deliveryAddress": {
-    "street": "123 Main St",
-    "number": "123",
-    "neighborhood": "Downtown",
-    "city": "City",
-    "state": "State",
-    "zipCode": "12345"
-  },
-  "paymentMethod": "CASH"
-}
-
-Response:
-{
-  "success": true,
-  "data": {
-    "id": "order-id",
-    "orderReference": "SAD-XXXXX-XXXXX",
-    "totalAmount": 45.99,
-    "status": "PENDING"
-  }
-}
-```
-
-#### Get Order Status
-```
-GET /orders/:id
-Authorization: Bearer <token>
-
-Response:
-{
-  "id": "order-id",
-  "status": "IN_TRANSIT",
-  "items": [...],
-  "driver": {
-    "name": "Driver Name",
-    "phone": "1234567890",
-    "latitude": 40.7128,
-    "longitude": -74.0060
-  },
-  "estimatedDeliveryTime": "2024-01-20T15:30:00Z"
-}
-```
-
-### Drivers
-
-#### Get Available Drivers
-```
-GET /drivers/available?region=region-id&latitude=40.7128&longitude=-74.0060
-Authorization: Bearer <token>
-
-Response:
-{
-  "items": [
-    {
-      "id": "driver-id",
-      "name": "Driver Name",
-      "rating": 4.8,
-      "totalDeliveries": 150,
-      "availability": "AVAILABLE"
-    }
-  ]
-}
-```
-
-#### Update Location
-```
-PATCH /drivers/:id/location
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "latitude": 40.7128,
-  "longitude": -74.0060
-}
-
-Response:
-{
-  "success": true
-}
-```
-
-### Admin
-
-#### Get Dashboard Stats
-```
-GET /admin/stats?region=region-id&startDate=2024-01-01&endDate=2024-01-31
-Authorization: Bearer <token>
-
-Response:
-{
-  "totalOrders": 1250,
-  "totalRevenue": 45000.00,
-  "totalUsers": 5000,
-  "activeRestaurants": 125,
-  "activeDrivers": 450
-}
-```
-
-#### Get Restaurants List
-```
-GET /admin/restaurants?page=1&limit=20&status=ACTIVE
-Authorization: Bearer <token>
-
-Response:
-{
-  "items": [
-    {
-      "id": "restaurant-id",
-      "name": "Restaurant",
-      "owner": "Owner Name",
-      "totalOrders": 250,
-      "totalRevenue": 5000.00,
-      "status": "ACTIVE"
-    }
-  ],
-  "total": 150,
-  "page": 1,
-  "hasMore": true
-}
-```
-
----
-
-**For complete API documentation, see OpenAPI specification (coming soon)**
+Las URLs `localhost:3001` y `api.sadel.app` que aparecían en versiones
+anteriores de este documento eran del proyecto heredado y ya no aplican.

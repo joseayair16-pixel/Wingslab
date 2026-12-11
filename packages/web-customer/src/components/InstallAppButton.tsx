@@ -62,6 +62,12 @@ function readSessionViews(): number {
 
 export default function InstallAppButton() {
   const pathname = usePathname();
+  // The local reparto origin can rewrite "/" internally while the address
+  // bar still shows "/"; it must not show the customer install prompt either.
+  const isDriverApp = pathname === '/reparto' || pathname?.startsWith('/reparto/') ||
+    (typeof window !== 'undefined' &&
+      window.location.port === '3104' &&
+      ['127.0.0.1', 'localhost'].includes(window.location.hostname));
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -78,16 +84,16 @@ export default function InstallAppButton() {
   deferredPromptRef.current = deferredPrompt;
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDriverApp) return;
     setSessionViews((prev) => {
       const next = prev + 1;
       try { window.sessionStorage.setItem(SESSION_KEY, String(next)); } catch { /* ignorar */ }
       return next;
     });
-  }, [pathname]);
+  }, [pathname, isDriverApp]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDriverApp) return;
     const mq = window.matchMedia('(display-mode: standalone)');
     setIsStandalone(mq.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
     const onChange = (event: MediaQueryListEvent) => setIsStandalone(event.matches);
@@ -117,10 +123,10 @@ export default function InstallAppButton() {
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
     };
-  }, []);
+  }, [isDriverApp]);
 
   useEffect(() => {
-    if (isStandalone) {
+    if (isDriverApp || isStandalone) {
       setVisible(false);
       return;
     }
@@ -142,7 +148,7 @@ export default function InstallAppButton() {
       return () => clearTimeout(timer);
     }
     setVisible(false);
-  }, [isStandalone, dismissState, sessionViews, pathname]);
+  }, [isDriverApp, isStandalone, dismissState, sessionViews, pathname]);
 
   const handleInstall = async () => {
     const prompt = deferredPromptRef.current;
@@ -177,7 +183,7 @@ export default function InstallAppButton() {
     return () => window.removeEventListener('sadel:bottom-cta', onChange);
   }, []);
 
-  if (isStandalone || !visible || bottomCtaVisible) return null;
+  if (isDriverApp || isStandalone || !visible || bottomCtaVisible) return null;
   // iOS uses manual instructions; other browsers need an installation prompt.
   const showBanner = isIOS || Boolean(deferredPrompt);
   if (!showBanner) return null;
@@ -195,7 +201,9 @@ export default function InstallAppButton() {
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-100 text-sky-600">
             <Smartphone className="h-5 w-5" />
           </span>
-          <span className="text-sm font-semibold text-neutral-900">Instala WingsLab</span>
+          <span className="text-sm font-semibold text-neutral-900">
+            Instala WingsLab
+          </span>
           <button
             type="button"
             onClick={isIOS ? openIOSGuide : () => void handleInstall()}

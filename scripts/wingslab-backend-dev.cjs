@@ -15,9 +15,14 @@ const { spawn } = require('node:child_process');
 const policy = require('../config/wingslab.cjs');
 const root = path.resolve(__dirname, '..');
 
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 1 || !['--synthetic-driver-lab', '--local-driver-writers-controlled'].includes(args[0]))) {
+  throw new Error('[WingsLab] Unknown backend development option.');
+}
 policy.assertNoLegacyEnvFiles();
 const config = policy.readLocalConfiguration();
-const env = policy.processEnvironment(config, 'backend', 'start');
+const env = policy.processEnvironment(config, 'backend', 'start',
+  args.length ? { driverDeliveryLab: args[0] === '--synthetic-driver-lab' ? 'reviewed-synthetic-lab' : 'local-writers-controlled' } : {});
 policy.assertLocalAuthorization(env);
 if (!fs.existsSync('/.dockerenv') || !fs.existsSync(path.join(root, 'wingslab-build.json'))) {
   throw new Error('[WingsLab] Backend development requires the approved local container image.');

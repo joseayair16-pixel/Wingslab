@@ -4,6 +4,7 @@
 // Este módulo detecta el bridge de Capacitor y usa sus plugins (FCM, GPS
 // nativo, haptics, keep-awake, impresión); fuera del WebView todo se degrada
 // al comportamiento web estándar, de modo que la PWA no cambia.
+import { finishPushRegistration } from '@sadel/shared';
 
 type PushPermissionState = 'granted' | 'denied' | 'unavailable';
 
@@ -34,6 +35,7 @@ const BRIDGE_PLUGIN_NAMES = [
   'Haptics',
   'KeepAwake',
   'Printer',
+  'ThermalPrinter',
   'OrderAlarm',
   'BatteryHelper',
 ];
@@ -168,7 +170,14 @@ export function registerNativePush(
             ...(await nativeAppVersion()),
           }),
         });
-        if (res.ok) persistNativeFcmToken(value);
+        if (res.ok) {
+          const result = await res.json();
+          if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'fcm', identifier: value, authToken, bindingId: result.bindingId })) {
+            finish(false, 'SESSION_CHANGED');
+            return;
+          }
+          persistNativeFcmToken(value);
+        }
         finish(res.ok, res.ok ? undefined : 'SERVER_REJECTED');
       } catch {
         finish(false, 'NETWORK');
@@ -536,11 +545,41 @@ export async function nativePrintHtml(html: string): Promise<boolean> {
   const P = plugin('Printer');
   if (!P) return false;
   try {
-    await P.printHtml({ name: 'SaDeL Comanda', html });
+    await P.printHtml({ name: 'WingsLab Comanda', html });
     return true;
   } catch {
     return false;
   }
+}
+
+export type PairedThermalPrinter = { name: string; address: string };
+
+export type PairedThermalPrinterList = {
+  /** false cuando el teléfono tiene Bluetooth apagado. */
+  enabled: boolean;
+  devices: PairedThermalPrinter[];
+};
+
+/** Impresoras Bluetooth clásicas ya emparejadas en Android (solo app nativa). */
+export async function listPairedThermalPrinters(): Promise<PairedThermalPrinterList> {
+  if (!isNativePlatform()) throw new Error('La impresión directa solo está disponible en la app Android.');
+  const printer = plugin('ThermalPrinter');
+  if (!printer) throw new Error('Actualiza la app Android para imprimir por Bluetooth.');
+  const result = await printer.listPaired();
+  return {
+    enabled: result?.enabled !== false,
+    devices: Array.isArray(result?.devices)
+      ? result.devices.filter((device: any) => typeof device?.address === 'string')
+      : [],
+  };
+}
+
+/** Envía una comanda ESC/POS a la impresora emparejada, sin diálogos. */
+export async function printThermalText(address: string, text: string): Promise<void> {
+  if (!isNativePlatform()) throw new Error('La impresión directa solo está disponible en la app Android.');
+  const printer = plugin('ThermalPrinter');
+  if (!printer) throw new Error('Actualiza la app Android para imprimir por Bluetooth.');
+  await printer.printText({ address, text });
 }
 
 // ---------------------------------------------------------------------------

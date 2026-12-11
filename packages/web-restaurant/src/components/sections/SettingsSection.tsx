@@ -1,10 +1,12 @@
 'use client';
-import { SectionHeader } from '../SectionHeader';
+
+import ThermalPrinterSettings from '../ThermalPrinterSettings';
+import { PRINT_DOCUMENTS_KEY, parsePrintDocuments, type PrintDocuments } from '../../lib/thermal-printer';
+import styles from './SectionSurfaces.module.css';
 import { Info, Settings2, Tag } from 'lucide-react';
 
 import React, { useEffect, useState } from 'react';
 import { requestJson } from '@sadel/shared';
-import { getGoogleMaps } from '../../lib/googleMaps';
 import { fetchSelectedPlaceFields } from '../../lib/places';
 import { hasNativeOrderAlarm, isNativePlatform } from '../../lib/native';
 import { CategoryIcon } from '../CategoryIcon';
@@ -116,12 +118,6 @@ interface SettingsSectionProps {
   operatingHoursDraft: any[];
   setOperatingHoursDraft: (draft: any) => void;
   savingOperatingHours: boolean;
-  transferBankName: string;
-  setTransferBankName: (value: string) => void;
-  transferAccountNumber: string;
-  setTransferAccountNumber: (value: string) => void;
-  transferBeneficiaryName: string;
-  setTransferBeneficiaryName: (value: string) => void;
   currentPasswordDraft: string;
   setCurrentPasswordDraft: (value: string) => void;
   newPasswordDraft: string;
@@ -140,6 +136,8 @@ interface SettingsSectionProps {
   setActiveSettingsTab: (tab: string) => void;
   settingsTabs: any[];
   savingStoreProfile: boolean;
+  onOpenLogoModal: () => void;
+  onOpenCoverImageModal: () => void;
   saveStoreProfile: (section?: 'perfil' | 'ubicacion' | 'entrega' | 'pagos') => void;
   saveOperatingHours: () => void;
   savePasswordChange: () => void;
@@ -172,12 +170,6 @@ export const SettingsSection = React.memo(function SettingsSection({
   operatingHoursDraft,
   setOperatingHoursDraft,
   savingOperatingHours,
-  transferBankName,
-  setTransferBankName,
-  transferAccountNumber,
-  setTransferAccountNumber,
-  transferBeneficiaryName,
-  setTransferBeneficiaryName,
   currentPasswordDraft,
   setCurrentPasswordDraft,
   newPasswordDraft,
@@ -196,6 +188,8 @@ export const SettingsSection = React.memo(function SettingsSection({
   setActiveSettingsTab,
   settingsTabs,
   savingStoreProfile,
+  onOpenLogoModal,
+  onOpenCoverImageModal,
   saveStoreProfile,
   saveOperatingHours,
   savePasswordChange,
@@ -272,6 +266,11 @@ export const SettingsSection = React.memo(function SettingsSection({
       return '80';
     }
   });
+  const [printDocuments, setPrintDocuments] = useState<PrintDocuments>('kitchen');
+  const [printDocumentsError, setPrintDocumentsError] = useState(false);
+  useEffect(() => {
+    try { setPrintDocuments(parsePrintDocuments(window.localStorage.getItem(PRINT_DOCUMENTS_KEY))); } catch { setPrintDocumentsError(true); }
+  }, []);
   const [copySourceDay, setCopySourceDay] = useState(1);
   const [editingHoursDay, setEditingHoursDay] = useState<number | null>(null);
   const [categorySearch, setCategorySearch] = useState('');
@@ -307,7 +306,7 @@ export const SettingsSection = React.memo(function SettingsSection({
     }).then(res => {
       setPromoProducts((res.data || []).filter(p => p.isAvailable !== false && !p.deleted && p.sellBy !== 'WEIGHT' && !p.isAdultOnly).map(p => ({ id: p.id, name: p.name })));
     }).catch(() => {});
-  }, [activeSettingsTab, token, promoProducts.length]);
+  }, [activeSettingsTab, apiBase, token, promoProducts.length]);
 
   const loadPromoCodes = async () => {
     if (!token) return;
@@ -326,12 +325,14 @@ export const SettingsSection = React.memo(function SettingsSection({
       setPromoCodesLoading(false);
     }
   };
+  const loadPromoCodesRef = React.useRef(loadPromoCodes);
+  loadPromoCodesRef.current = loadPromoCodes;
 
   useEffect(() => {
     if (activeSettingsTab === 'cupones') {
-      void loadPromoCodes();
+      void loadPromoCodesRef.current();
     }
-  }, [activeSettingsTab]);
+  }, [activeSettingsTab, apiBase, token]);
 
   const openPromoCodeModal = (promo?: PromoCodeItem) => {
     setEditingPromoCode(promo ?? null);
@@ -599,19 +600,8 @@ export const SettingsSection = React.memo(function SettingsSection({
               ? (savingStoreProfile ? 'Guardando...' : 'Guardar datos bancarios')
               : (savingStoreProfile ? 'Guardando...' : 'Guardar perfil');
 
-  // La barra de guardado inferior es el ÚNICO punto de guardado manual:
-  // Preferencias y Cupones se guardan solos (toggles, CRUD y promociones inline).
-  const showSaveBar = activeSettingsTab !== 'preferencias' && activeSettingsTab !== 'cupones';
-
-  const saveBarCopy: Record<string, { title: string; subtitle: string }> = {
-    perfil: { title: 'Perfil público', subtitle: '' },
-    ubicacion: { title: 'Ubicación', subtitle: 'Dirección y mapa' },
-    entrega: { title: 'Entrega', subtitle: 'Modalidad, tiempos y tarifas' },
-    horarios: { title: 'Horarios', subtitle: 'Días y turnos de servicio' },
-    pagos: { title: 'Métodos de pago', subtitle: 'Efectivo y transferencias' },
-    seguridad: { title: 'Seguridad', subtitle: 'Contraseña y acceso' },
-  };
-  const activeSaveBarCopy = saveBarCopy[activeSettingsTab] ?? saveBarCopy.perfil;
+  // Preferencias y cupones se guardan por acción, sin botón general.
+  const showSectionSave = activeSettingsTab !== 'preferencias' && activeSettingsTab !== 'cupones';
 
   const toggleAutoOpen = async (checked: boolean) => {
     if (!token) return;
@@ -659,8 +649,10 @@ export const SettingsSection = React.memo(function SettingsSection({
   );
 
   return (
-    <div className="wl-settings">
-        <SectionHeader title="Configuración" icon={<Settings2 />} />
+    <div className={`wl-settings ${styles.settings}`}>
+        <header className="wl-orders-heading">
+          <div className="wl-orders-heading-copy"><span className="wl-orders-heading-icon"><Settings2 aria-hidden="true" /></span><div><h1>Configuración</h1><p>Administra los datos y la operación de tu negocio.</p></div></div>
+        </header>
 
         {/* Contenedor Principal */}
         <div className="wl-settings-layout">
@@ -701,6 +693,14 @@ export const SettingsSection = React.memo(function SettingsSection({
                 <div className="min-w-0">
                   <h3>{currentSettingsTab.label}</h3>
                 </div>
+                {showSectionSave && <button type={activeSettingsTab === 'seguridad' ? 'submit' : 'button'}
+                  form={activeSettingsTab === 'seguridad' ? 'sadel-security-form' : undefined}
+                  onClick={activeSettingsTab === 'seguridad' ? undefined : handleGlobalSave}
+                  disabled={globalSaving || (activeSettingsTab === 'horarios' && hasInvalidHours)}
+                  title={activeSettingsTab === 'horarios' && hasInvalidHours ? 'Revisa los horarios marcados en rojo antes de guardar.' : undefined}
+                  className="wl-settings-save-button wl-settings-profile-save">
+                  {globalLabel}
+                </button>}
               </div>
 
             {/* ─── PERFIL ─── */}
@@ -790,6 +790,20 @@ export const SettingsSection = React.memo(function SettingsSection({
                       onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, seoDescription: value }))}
                       placeholder="Ej. Pide alitas y comida rápida en línea. Recoge en tienda o recibe a domicilio."
                     />
+                  </div>
+                </div>
+                <div className="md:col-span-2 rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="mb-3">
+                    <h4 className="text-sm font-bold text-neutral-900">Imágenes de la tienda</h4>
+                    <p className="mt-1 text-xs text-neutral-600">Actualiza el logo y la portada que ven tus clientes.</p>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button type="button" onClick={onOpenLogoModal} className="min-h-11 rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100">
+                      Cambiar logo
+                    </button>
+                    <button type="button" onClick={onOpenCoverImageModal} className="min-h-11 rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100">
+                      Cambiar portada
+                    </button>
                   </div>
                 </div>
                 {false && <div className="md:col-span-2 min-w-0">
@@ -904,7 +918,6 @@ export const SettingsSection = React.memo(function SettingsSection({
                             try {
                               const place = await fetchSelectedPlaceFields(suggestion, ['location', 'formattedAddress']);
                               if (!place.location) return;
-                              const google = getGoogleMaps();
                               const lat = place.location.lat();
                               const lng = place.location.lng();
                               ignoreAddressSearchRef.current = true;
@@ -1357,7 +1370,7 @@ export const SettingsSection = React.memo(function SettingsSection({
                 <ToggleField
                   mobileCompact
                   label="Impresión de comandas térmicas"
-                  description="Muestra los botones de impresión en pedidos."
+                  description="Imprime la comanda automáticamente al aceptar un pedido y permite reimprimirla. En Android se envía a la impresora Bluetooth elegida."
                   checked={storeDraft.enableTicketPrinting}
                   onChange={async (checked: boolean) => {
                     setStoreDraft((c: any) => ({ ...c, enableTicketPrinting: checked }));
@@ -1407,6 +1420,34 @@ export const SettingsSection = React.memo(function SettingsSection({
                         </button>
                       ))}
                     </div>
+                    <fieldset className="mt-5 border-t border-neutral-200 pt-4">
+                      <legend className="sr-only">Documentos a imprimir</legend>
+                      <p className="text-sm font-bold text-neutral-900">Documentos a imprimir</p>
+                      <p className="mt-1 text-xs text-neutral-500">Se aplica en este dispositivo al aceptar y al reimprimir pedidos.</p>
+                      <div className="mt-3 grid gap-2">
+                        {([
+                          ['kitchen', 'Solo comanda', 'Productos y notas para cocina, sin precios.'],
+                          ['receipt', 'Solo ticket', 'Detalle de venta, pago y total.'],
+                          ['both', 'Comanda y ticket', 'Imprime ambos documentos.'],
+                        ] as const).map(([value, label, description]) => (
+                          <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-white p-3 ${printDocuments === value ? 'border-sky-500 ring-1 ring-sky-500' : 'border-neutral-200'}`}>
+                            <input type="radio" name="print-documents" value={value} checked={printDocuments === value} onChange={() => {
+                              try { window.localStorage.setItem(PRINT_DOCUMENTS_KEY, value); setPrintDocuments(value); setPrintDocumentsError(false); }
+                              catch { setPrintDocumentsError(true); }
+                            }} className="mt-1 accent-sky-600" />
+                            <span><span className="block text-sm font-bold text-neutral-900">{label}</span><span className="block text-xs text-neutral-500">{description}</span></span>
+                          </label>
+                        ))}
+                      </div>
+                      {printDocumentsError && <p role="alert" className="mt-2 text-xs text-rose-700">No se pudo guardar la preferencia en este dispositivo.</p>}
+                    </fieldset>
+                    <ThermalPrinterSettings
+                      store={{
+                        name: storeDraft.name || 'WingsLab',
+                        address: storeDraft.address,
+                        phone: storeDraft.contactPhone,
+                      }}
+                    />
                   </div>
                 )}                {orderAlertAudioState === 'unsupported' && (
                   <div className="rounded-[16px] border border-amber-100 bg-amber-50 p-3.5 text-sm text-amber-800">
@@ -1734,38 +1775,6 @@ export const SettingsSection = React.memo(function SettingsSection({
             )}
 
           </div>
-      {showSaveBar && (
-        <div className="wl-settings-save-wrap">
-          <div className="wl-settings-save">
-            <div className="min-w-0 flex-1">
-              <p>{activeSaveBarCopy.title}</p>
-              <span>{activeSaveBarCopy.subtitle}</span>
-            </div>
-            {activeSettingsTab === 'seguridad' ? (
-              <button
-                type="submit"
-                form="sadel-security-form"
-                disabled={globalSaving}
-                className="wl-settings-save-button"
-              >
-                <span className="md:hidden">{globalSaving ? 'Actualizando' : 'Actualizar'}</span>
-                <span className="hidden md:inline">{globalLabel}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleGlobalSave}
-                disabled={globalSaving || (activeSettingsTab === 'horarios' && hasInvalidHours)}
-                title={activeSettingsTab === 'horarios' && hasInvalidHours ? 'Revisa los horarios marcados en rojo antes de guardar.' : undefined}
-                className="wl-settings-save-button"
-              >
-                <span className="md:hidden">{globalSaving ? 'Guardando' : 'Guardar'}</span>
-                <span className="hidden md:inline">{globalLabel}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
         </div>
       </div>
       {promoCodeModalOpen && (

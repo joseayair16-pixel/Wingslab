@@ -21,6 +21,20 @@ function assertOrigin(value, role, profile = 'host') {
   return url.origin;
 }
 
+/** @param {string | undefined} value @param {string} role @param {boolean} [socket] */
+function assertDeploymentOrigin(value, role, socket = false) {
+  if (!['backend', 'customer', 'restaurant'].includes(role)) {
+    throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
+  }
+  let url;
+  try { url = new URL(value || ''); } catch { throw new Error(`[WingsLab] Missing deployment origin: ${role}`); }
+  if (url.protocol !== (socket ? 'wss:' : 'https:') || !url.hostname ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
+  }
+  return url.origin;
+}
+
 /** @param {string | undefined} value @param {'postgres' | 'redis'} kind @param {string} profile */
 function assertConnection(value, kind, profile) {
   if (!['host', 'container'].includes(profile)) throw new Error('[WingsLab] Invalid profile.');
@@ -38,4 +52,4 @@ function assertConnection(value, kind, profile) {
   return url.toString();
 }
 
-module.exports = { browserOrigins, assertOrigin, assertConnection };
+module.exports = { browserOrigins, assertOrigin, assertDeploymentOrigin, assertConnection };

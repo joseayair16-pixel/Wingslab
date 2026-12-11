@@ -4,9 +4,10 @@ import { RESTAURANT_ID } from '../config/single-restaurant';
 import { calculateInPersonSaleItems, type InPersonSaleItemInput } from './loyalty-inperson-policy';
 import { findLoyaltyGift, loyaltyQuote, loyaltyState, readProgram, type Program } from './loyalty-runtime.service';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { cancelLoyaltyVisitNotifications, enqueueLoyaltyNotification } from './loyalty-notification.service';
 
 type Tx = Prisma.TransactionClient;
-type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
+type PaymentMethod = 'CASH' | 'CARD';
 type SaleInput = {
   code: string;
   items: InPersonSaleItemInput[];
@@ -254,9 +255,12 @@ export async function registerInPersonStamp(db: PrismaClient, input: StampInput)
       rewardProductId: gift?.id ?? null, giftStockDecremented: false,
     } });
     const progress = await appendStamp(tx, card, visitId);
+    await enqueueLoyaltyNotification(tx, customerId, 'stamp', visitId, progress.stamps, progress.goal);
+    if (progress.completed) await enqueueLoyaltyNotification(tx, customerId, 'completed', visitId);
     if (input.deliverReward) {
       // Discounts are confirmed at the counter; this flow has no sale total.
       await tx.loyaltyRedemption.create({ data: { id: randomUUID(), cardId: card.id, visitId, state: 'COMPLETED', discountCents: 0, completedAt: new Date() } });
+      await enqueueLoyaltyNotification(tx, customerId, 'reward', visitId);
     }
     const result = { ...progress, visitId, rewardDelivered: input.deliverReward, rewardDescription: target.rewardDescription };
     await tx.loyaltyVisit.update({ where: { id: visitId }, data: { resultJson: JSON.stringify(result) } });
@@ -289,7 +293,7 @@ function normalizeSaleInput(input: SaleInput) {
  * local sale, updates optional stock and awards/redeems loyalty. Repeated exact
  * requests with the same QR are idempotent after a lost HTTP response. */
 export async function registerInPerson(prisma: PrismaClient, input: SaleInput) {
-  if (!['CASH', 'CARD', 'TRANSFER', 'OTHER'].includes(input.paymentMethod)) throw new AppError(400, 'INVALID_PAYMENT_METHOD', 'Selecciona una forma de pago válida.');
+  if (!['CASH', 'CARD'].includes(input.paymentMethod)) throw new AppError(400, 'INVALID_PAYMENT_METHOD', 'Selecciona efectivo o tarjeta.');
   const requestHash = hash(normalizeSaleInput(input));
   return prisma.$transaction(async (tx: Tx) => {
     const session = await claimScanCode(tx, input.code);
@@ -336,6 +340,9 @@ export async function registerInPerson(prisma: PrismaClient, input: SaleInput) {
     }
     const card = await openCard(tx, customerId, program);
     const { stamps, completed } = await appendStamp(tx, card, visitId);
+    await enqueueLoyaltyNotification(tx, customerId, 'stamp', visitId, stamps, card.goal);
+    if (completed) await enqueueLoyaltyNotification(tx, customerId, 'completed', visitId);
+    if (reward?.eligible) await enqueueLoyaltyNotification(tx, customerId, 'reward', visitId);
     await tx.auditLog.create({ data: { userId: input.staffUserId, action: 'LOYALTY_IN_PERSON_VISIT', entity: 'LoyaltyVisit', entityId: visitId,
       newValue: JSON.stringify({ subtotalCents: sale.subtotalCents, totalCents, rewardAppliedCents, completed, giftStockDecremented, paymentMethod: input.paymentMethod }) } });
     const result = { visitId, customerId, stamps, goal: card.goal, completed, subtotalCents: sale.subtotalCents, totalCents, rewardAppliedCents, rewardDescription, amountCents: sale.subtotalCents, paymentMethod: input.paymentMethod };
@@ -397,6 +404,7 @@ export async function voidInPerson(prisma: PrismaClient, visitId: string, staffU
       await tx.loyaltyStamp.delete({ where: { id: stamp.id } });
     }
     if (redemption) await tx.loyaltyRedemption.delete({ where: { id: redemption.id } });
+    await cancelLoyaltyVisitNotifications(tx, current.customerId, visitId);
     await tx.loyaltyVisit.update({ where: { id: visitId }, data: { voidedAt: new Date(), voidedBy: staffUserId } });
     await tx.auditLog.create({ data: { userId: staffUserId, action: 'LOYALTY_IN_PERSON_VISIT_VOIDED', entity: 'LoyaltyVisit', entityId: visitId,
       oldValue: JSON.stringify({ amountCents: current.amountCents, totalCents: current.totalCents, rewardAppliedCents: current.rewardAppliedCents }) } });

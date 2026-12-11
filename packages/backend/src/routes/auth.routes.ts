@@ -9,22 +9,23 @@ import { prisma } from '../config/database';
 import { getRedis } from '../config/redis';
 import { localOtpSimulationAllowed } from '../config/env';
 import { isEmailConfigured, sendOtpEmail } from '../services/email.service';
-import {
-  createRefreshToken,
-  revokeAllUserRefreshTokens,
-  validateAndRotateRefreshToken,
-} from '../services/refresh-token.service';
+import { createAccountSession, insertAccountSession, rotateAccountSessionPrepared, revokeAccountSession } from '../services/account-session.service';
 import { isMexicanLocalPhone, normalizeStoredMexicanPhone } from '../utils/mexican-phone';
 import {
   FirebaseAuthNotConfiguredError,
+  FirebaseAuthTimeoutError,
   isFirebaseAuthConfigured,
   verifyFirebasePhoneToken,
 } from '../services/firebase-auth.service';
+import { logger } from '../utils/logger';
+import { authenticate, authorize } from '../middleware/auth';
 
 const EMAIL_OTP_TTL_SECONDS = 300;
 const EMAIL_OTP_MAX_ATTEMPTS = 5;
 const EMAIL_OTP_STARTS_PER_HOUR = 5;
 const SMS_OTP_STARTS_PER_HOUR = 5;
+const SMS_OTP_CONFIRM_ATTEMPTS = 5;
+const SMS_OTP_START_TTL_SECONDS = 10 * 60;
 const EMAIL_OTP_HMAC_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 const CUSTOMER_MINIMUM_AGE = 12;
 
@@ -126,8 +127,31 @@ function getSmsOtpStartsKey(phone: string): string {
   return `firebase_sms:starts:${hash}`;
 }
 
+function getSmsOtpStartKey(jti: string): string {
+  const hash = crypto.createHash('sha256').update(jti).digest('hex');
+  return `firebase_sms:start:${hash}`;
+}
+
+function getSmsOtpAttemptsKey(jti: string): string {
+  const hash = crypto.createHash('sha256').update(jti).digest('hex');
+  return `firebase_sms:attempts:${hash}`;
+}
+
+// Never log a full phone number: it is personal data and the logs are
+// shipped to the host. The last four digits are enough to correlate support
+// requests without exposing the number.
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 4 ? `••••••${digits.slice(-4)}` : '••••';
+}
+
 function hashEmailOtp(challengeId: string, code: string): string {
   return crypto.createHmac('sha256', EMAIL_OTP_HMAC_SECRET).update(`${challengeId}:${code}`).digest('hex');
+}
+
+export function passwordResetVersion(userId: string, password: string): string {
+  return crypto.createHmac('sha256', EMAIL_OTP_HMAC_SECRET)
+    .update('password-reset-version\0').update(userId).update('\0').update(password).digest('hex');
 }
 
 function emailOtpCodesMatch(challengeId: string, code: string, expectedHash: string): boolean {
@@ -201,7 +225,12 @@ async function authenticateUserByRole(params: {
     passwordMatches = user.password === params.password;
     if (passwordMatches) {
       const hashed = await bcryptjs.hash(params.password, 12);
-      await prisma.user.update({ where: { id: user.id }, data: { password: hashed } });
+      const upgraded = await prisma.user.updateMany({
+        where: { id: user.id, password: user.password },
+        data: { password: hashed },
+      });
+      if (upgraded.count !== 1) return { error: 'INVALID_CREDENTIALS' as const };
+      user.password = hashed;
     }
   }
 
@@ -210,10 +239,6 @@ async function authenticateUserByRole(params: {
   }
 
   return { user };
-}
-
-function createCustomerProfile(userId: string) {
-  return prisma.customer.create({ data: { userId } });
 }
 
 export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void> {
@@ -244,7 +269,10 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
   fastify.post(
     '/auth/sms-otp/iniciar',
-    { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
+    // The real per-user limiter is the per-phone counter below (5/hour). This
+    // per-IP limit only stops a single host from mass-enumerating numbers; it
+    // must stay loose enough for shared NAT/CGNAT connections.
+    { config: { rateLimit: { max: 60, timeWindow: '1 hour' } } },
     async (request, reply) => {
       const parsed = smsOtpStartSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -314,6 +342,10 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       if (starts === 1) await redis.expire(startsKey, 60 * 60);
       if (starts > SMS_OTP_STARTS_PER_HOUR) {
         await redis.decr(startsKey);
+        logger.warn('SMS OTP start limited by phone', {
+          phone: maskPhone(phone),
+          intent: parsed.data.intent,
+        });
         return reply.status(429).send({
           success: false,
           error: { code: 'SMS_OTP_LIMIT', message: 'Alcanzaste el límite de códigos. Intenta de nuevo más tarde.' },
@@ -322,6 +354,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
       const verificationToken = await reply.jwtSign({
         purpose: 'firebase_sms_start',
+        jti: crypto.randomUUID(),
         intent: parsed.data.intent,
         phone,
         ...(parsed.data.intent === 'register'
@@ -343,7 +376,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
   fastify.post(
     '/auth/sms-otp/confirmar',
-    { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } },
+    { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const parsed = z.object({
         verificationToken: z.string().min(1).max(8192),
@@ -358,6 +391,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
       type SmsStartClaims = {
         purpose?: string;
+        jti?: string;
         intent?: 'register' | 'recovery';
         phone?: string;
         email?: string;
@@ -379,11 +413,30 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
         claims.purpose !== 'firebase_sms_start' ||
         (claims.intent !== 'register' && claims.intent !== 'recovery') ||
         !claims.phone ||
-        !isMexicanLocalPhone(claims.phone)
+        !isMexicanLocalPhone(claims.phone) ||
+        typeof claims.jti !== 'string' ||
+        claims.jti.length < 16
       ) {
         return reply.status(401).send({
           success: false,
           error: { code: 'SMS_VERIFICATION_INVALID', message: 'La verificación SMS es inválida.' },
+        });
+      }
+
+      // Bound the confirmation attempts per start token so a leaked token
+      // cannot be used to hammer the endpoint.
+      const redis = getRedis();
+      const attemptsKey = getSmsOtpAttemptsKey(claims.jti);
+      const attempts = await redis.incr(attemptsKey);
+      if (attempts === 1) await redis.expire(attemptsKey, SMS_OTP_START_TTL_SECONDS);
+      if (attempts > SMS_OTP_CONFIRM_ATTEMPTS) {
+        logger.warn('SMS OTP confirmation limited by token', {
+          phone: maskPhone(claims.phone),
+          intent: claims.intent,
+        });
+        return reply.status(429).send({
+          success: false,
+          error: { code: 'SMS_OTP_LIMIT', message: 'Demasiados intentos. Solicita un código nuevo.' },
         });
       }
 
@@ -397,6 +450,22 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
             error: { code: 'SMS_VERIFICATION_UNAVAILABLE', message: 'La verificación por SMS no está configurada.' },
           });
         }
+        if (error instanceof FirebaseAuthTimeoutError) {
+          // A provider outage is not a failed attempt by the user.
+          await redis.decr(attemptsKey);
+          logger.warn('Firebase phone token verification timed out', {
+            phone: maskPhone(claims.phone),
+          });
+          return reply.status(503).send({
+            success: false,
+            error: { code: 'SMS_VERIFICATION_PROVIDER_TIMEOUT', message: 'El servicio de SMS no respondió. Intenta de nuevo.' },
+          });
+        }
+        // A provider outage is not a failed attempt by the user.
+        await redis.decr(attemptsKey);
+        logger.warn('Firebase phone token verification failed', {
+          phone: maskPhone(claims.phone),
+        });
         return reply.status(503).send({
           success: false,
           error: { code: 'SMS_VERIFICATION_PROVIDER_ERROR', message: 'No se pudo confirmar el código SMS. Intenta de nuevo.' },
@@ -415,6 +484,17 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
         return reply.status(401).send({
           success: false,
           error: { code: 'INVALID_FIREBASE_TOKEN', message: 'El código SMS es inválido o venció.' },
+        });
+      }
+
+      // A start token is a one-shot capability: consume it before issuing any
+      // grant so a leaked token cannot be reused with a different SMS proof.
+      const startKey = getSmsOtpStartKey(claims.jti);
+      const startFirstUse = await redis.set(startKey, '1', 'EX', SMS_OTP_START_TTL_SECONDS, 'NX');
+      if (!startFirstUse) {
+        return reply.status(409).send({
+          success: false,
+          error: { code: 'SMS_VERIFICATION_ALREADY_USED', message: 'Esta verificación ya se utilizó. Solicita un código nuevo.' },
         });
       }
 
@@ -446,10 +526,18 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
           intent: 'register_confirm',
         }, { expiresIn: '15m' });
       } else {
-        const existingUser = await prisma.user.findFirst({
-          where: { phoneNormalized: claims.phone, role: UserRole.CUSTOMER },
-          select: { id: true, phone: true },
-        });
+        let existingUser;
+        try {
+          existingUser = await prisma.user.findFirst({
+            where: { phoneNormalized: claims.phone, role: UserRole.CUSTOMER },
+            select: { id: true, phone: true, password: true },
+          });
+        } catch {
+          return reply.status(503).send({
+            success: false,
+            error: { code: 'RECOVERY_UNAVAILABLE', message: 'No se pudo completar la recuperación. Intenta de nuevo.' },
+          });
+        }
         if (!existingUser || (claims.userId && claims.userId !== existingUser.id)) {
           return reply.status(404).send({
             success: false,
@@ -461,13 +549,14 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
           phone: existingUser.phone,
           verification: 'firebase_sms',
           intent: 'password_reset',
+          credentialVersion: passwordResetVersion(existingUser.id, existingUser.password),
         }, { expiresIn: '15m' });
       }
 
       const proofHash = crypto.createHash('sha256').update(parsed.data.firebaseIdToken).digest('hex');
       const proofTtl = Math.max(1, Math.min(5 * 60, firebaseIdentity.authTime + 5 * 60 - now));
-      const firstUse = await getRedis().set(`firebase_sms:proof:${proofHash}`, '1', 'EX', proofTtl, 'NX');
-      if (!firstUse) {
+      const proofFirstUse = await redis.set(`firebase_sms:proof:${proofHash}`, '1', 'EX', proofTtl, 'NX');
+      if (!proofFirstUse) {
         return reply.status(409).send({
           success: false,
           error: { code: 'SMS_VERIFICATION_ALREADY_USED', message: 'Este código ya se utilizó. Solicita uno nuevo.' },
@@ -547,7 +636,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
             error: { code: 'USER_NOT_FOUND', message: 'No existe una cuenta con ese teléfono.' },
           });
         }
-        if (!isRealEmail(existingUser.email)) {
+        if (!existingUser.email || !isRealEmail(existingUser.email)) {
           return reply.status(409).send({
             success: false,
             error: { code: 'EMAIL_NOT_AVAILABLE', message: 'Esta cuenta no tiene un correo de recuperación. Usa SMS para verificar tu número.' },
@@ -764,19 +853,9 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
   fastify.post('/auth/enviar-codigo', retiredOtpResponse);
   fastify.post('/auth/verificar-codigo', retiredOtpResponse);
 
-  fastify.get('/auth/perfil', async (request, reply) => {
-    try {
-      await request.jwtVerify();
-    } catch {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Debes iniciar sesion para consultar tu perfil.',
-        },
-      });
-    }
-
+  fastify.get('/auth/perfil', {
+    preHandler: [authenticate, authorize(Object.values(UserRole))],
+  }, async (request, reply) => {
     const payload = request.user as { sub: string };
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
@@ -805,6 +884,18 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       });
     }
 
+    // The authentication middleware caches status; use this fresh profile
+    // lookup as well so a recently disabled account cannot read its profile.
+    if (user.status === 'INACTIVE') {
+      return reply.status(403).send({
+        success: false,
+        error: {
+          code: 'ACCOUNT_DISABLED',
+          message: 'Tu cuenta no se encuentra activa. Contacta al administrador.',
+        },
+      });
+    }
+
     return reply.send({
       success: true,
       data: user,
@@ -829,11 +920,16 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       });
     }
 
-    const result = await authenticateUserByRole({
-      phone: parsed.data.phone,
-      password: parsed.data.password,
-      role: UserRole.CUSTOMER,
-    });
+    let result;
+    try {
+      result = await authenticateUserByRole({
+        phone: parsed.data.phone,
+        password: parsed.data.password,
+        role: UserRole.CUSTOMER,
+      });
+    } catch {
+      return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } });
+    }
 
     if ('error' in result) {
       const statusMap: Record<string, [number, string]> = {
@@ -848,13 +944,18 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
     const { user } = result;
 
+    let session;
+    try { session = await createAccountSession(user.id, user.password); }
+    catch { return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } }); }
+    if (!session) return reply.status(401).send({ success: false, error: { code: 'INVALID_CREDENTIALS' } });
     const token = await reply.jwtSign({
       sub: user.id,
       phone: user.phone,
       role: user.role,
-    });
+      sid: session.id,
+    }, { expiresIn: '15m' });
 
-    const refreshToken = await createRefreshToken(user.id);
+    const refreshToken = session.refreshToken;
 
     return reply.send({
       success: true,
@@ -888,11 +989,16 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       });
     }
 
-    const result = await authenticateUserByRole({
-      phone: parsed.data.phone,
-      password: parsed.data.password,
-      role: UserRole.RESTAURANT,
-    });
+    let result;
+    try {
+      result = await authenticateUserByRole({
+        phone: parsed.data.phone,
+        password: parsed.data.password,
+        role: UserRole.RESTAURANT,
+      });
+    } catch {
+      return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } });
+    }
 
     if ('error' in result) {
       const statusMap: Record<string, [number, string]> = {
@@ -907,13 +1013,18 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
 
     const { user } = result;
 
+    let session;
+    try { session = await createAccountSession(user.id, user.password); }
+    catch { return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } }); }
+    if (!session) return reply.status(401).send({ success: false, error: { code: 'INVALID_CREDENTIALS' } });
     const token = await reply.jwtSign({
       sub: user.id,
       phone: user.phone,
       role: user.role,
-    });
+      sid: session.id,
+    }, { expiresIn: '15m' });
 
-    const refreshToken = await createRefreshToken(user.id);
+    const refreshToken = session.refreshToken;
 
     return reply.send({
       success: true,
@@ -952,39 +1063,63 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       });
     }
 
+    let decoded: { sub?: string; intent?: string; verification?: string; credentialVersion?: string };
     try {
       await request.jwtVerify();
-      const decoded = request.user as { sub: string, intent?: string; verification?: string };
+      decoded = request.user as typeof decoded;
 
       if (
         decoded.intent !== 'password_reset' ||
-        decoded.verification !== 'firebase_sms'
+        decoded.verification !== 'firebase_sms' ||
+        typeof decoded.sub !== 'string' || !decoded.sub ||
+        typeof decoded.credentialVersion !== 'string' || !/^[a-f0-9]{64}$/.test(decoded.credentialVersion)
       ) {
         throw new Error('Invalid intent');
       }
 
-      await prisma.user.update({
-        where: { id: decoded.sub },
-        data: {
-          password: await bcryptjs.hash(parsed.data.newPassword, 12),
-        },
-      });
-      // A password reset must invalidate every existing session.
-      await revokeAllUserRefreshTokens(decoded.sub);
-
-      return reply.send({
-        success: true,
-        data: {
-          message: 'La contraseña se actualizo correctamente.',
-        },
-      });
-    } catch (err) {
+    } catch {
       return reply.status(401).send({
         success: false,
         error: {
           code: 'INVALID_TOKEN',
           message: 'El token de recuperación es inválido o ha expirado.',
         },
+      });
+    }
+    try {
+      const userId = decoded.sub!;
+      const newHash = await bcryptjs.hash(parsed.data.newPassword, 12);
+      const changed = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+        const user = await tx.user.findUnique({ where: { id: userId }, select: { password: true } });
+        if (!user) return false;
+        const expected = Buffer.from(passwordResetVersion(userId, user.password), 'hex');
+        const actual = Buffer.from(decoded.credentialVersion!, 'hex');
+        if (!crypto.timingSafeEqual(expected, actual)) return false;
+        const result = await tx.user.updateMany({
+          where: { id: userId, password: user.password, role: UserRole.CUSTOMER },
+          data: { password: newHash },
+        });
+        if (result.count !== 1) return false;
+        await tx.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = clock_timestamp()
+          WHERE "userId" = ${userId} AND "revokedAt" IS NULL`;
+        await tx.refreshToken.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        return true;
+      }, { isolationLevel: 'ReadCommitted' });
+      if (!changed) {
+        return reply.status(401).send({
+          success: false,
+          error: { code: 'INVALID_TOKEN', message: 'El token de recuperación es inválido o ha expirado.' },
+        });
+      }
+      return reply.send({ success: true, data: { message: 'La contraseña se actualizo correctamente.' } });
+    } catch {
+      return reply.status(503).send({
+        success: false,
+        error: { code: 'RECOVERY_UNAVAILABLE', message: 'No se pudo completar la recuperación. Intenta de nuevo.' },
       });
     }
   });
@@ -1068,8 +1203,10 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       }
 
       let createdUser;
+      let session;
       try {
-        createdUser = await prisma.user.create({
+        ({ createdUser, session } = await prisma.$transaction(async tx => {
+        const createdUser = await tx.user.create({
           data: {
             email,
             password: hashedPassword,
@@ -1082,6 +1219,10 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
             region,
           },
         });
+        await tx.customer.create({ data: { userId: createdUser.id } });
+        const session = await insertAccountSession(tx, createdUser.id);
+        return { createdUser, session };
+        }, { isolationLevel: 'ReadCommitted' }));
       } catch (err) {
         // Race de registro simultáneo: violación de unicidad (email o phone)
         if (err && (err as { code?: string }).code === 'P2002') {
@@ -1096,22 +1237,20 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
         throw err;
       }
 
-      await createCustomerProfile(createdUser.id);
-
-      const user = await prisma.user.findUniqueOrThrow({
-        where: { id: createdUser.id },
-      });
+      const user = createdUser;
 
       const token = await reply.jwtSign({
         sub: user.id,
         phone: user.phone,
         role: user.role,
-      });
+        sid: session.id,
+      }, { expiresIn: '15m' });
 
       return reply.send({
         success: true,
         data: {
           token,
+          refreshToken: session.refreshToken,
           user: {
             id: user.id,
             name: user.name,
@@ -1126,69 +1265,52 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
         },
       });
     } catch (err) {
-      return reply.status(401).send({
+      const invalidJwt = (err as { code?: string }).code?.startsWith('FST_JWT');
+      return reply.status(invalidJwt || (err as Error).message === 'Invalid intent' ? 401 : 503).send({
         success: false,
         error: {
-          code: 'INVALID_TOKEN',
-          message: 'El token de registro es inválido o ha expirado.',
+          code: invalidJwt || (err as Error).message === 'Invalid intent' ? 'INVALID_TOKEN' : 'SESSION_UNAVAILABLE',
+          message: 'No se pudo completar el registro.',
         },
       });
     }
   });
 
+  class InvalidRefreshPrincipal extends Error {}
+  const refreshCredential = z.object({ refreshToken: z.string().regex(/^[A-Za-z0-9_-]{64}$/) }).strict();
+  const refreshRequest = refreshCredential.extend({
+    operation: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  });
   fastify.post('/auth/refresh', async (request, reply) => {
-    const parsed = z.object({
-      refreshToken: z.string().min(1, 'El refresh token es obligatorio.'),
-    }).safeParse(request.body);
-
-    if (!parsed.success) {
-      return reply.status(400).send({
-        success: false,
-        error: {
-          code: 'INVALID_PAYLOAD',
-          message: parsed.error.issues[0]?.message || 'Datos invalidos.',
-        },
-      });
+    reply.header('Cache-Control', 'no-store');
+    const parsed = refreshRequest.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD' } });
+    try {
+      const data = await rotateAccountSessionPrepared(parsed.data.refreshToken, async (tx, session) => {
+        const user = await tx.user.findUnique({ where: { id: session.userId } });
+        if (!user || !await businessPrincipalAllowed(tx, { sub: user.id, role: user.role })) {
+          throw new InvalidRefreshPrincipal();
+        }
+        const token = await reply.jwtSign({ sub: user.id, phone: user.phone, role: user.role, sid: session.id }, { expiresIn: '15m' });
+        return { token, refreshToken: session.refreshToken };
+      }, parsed.data.operation);
+      if (!data) return reply.status(401).send({ success: false, error: { code: 'INVALID_REFRESH_TOKEN' } });
+      return reply.send({ success: true, data });
+    } catch (error) {
+      if (error instanceof InvalidRefreshPrincipal)
+        return reply.status(401).send({ success: false, error: { code: 'INVALID_REFRESH_TOKEN' } });
+      return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } });
     }
-
-    const result = await validateAndRotateRefreshToken(parsed.data.refreshToken);
-
-    if (!result) {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'INVALID_REFRESH_TOKEN',
-          message: 'El refresh token es inválido o ha expirado.',
-        },
-      });
+  });
+  fastify.post('/auth/logout', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = refreshCredential.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD' } });
+    try {
+      await revokeAccountSession(parsed.data.refreshToken);
+      return reply.send({ success: true });
+    } catch {
+      return reply.status(503).send({ success: false, error: { code: 'SESSION_UNAVAILABLE' } });
     }
-
-    const user = await prisma.user.findUnique({
-      where: { id: result.userId },
-    });
-
-    if (!user || !await businessPrincipalAllowed(prisma, { sub: user.id, role: user.role })) {
-      return reply.status(401).send({
-        success: false,
-        error: {
-          code: 'USER_NOT_FOUND',
-          message: 'El usuario asociado al token ya no existe.',
-        },
-      });
-    }
-
-    const token = await reply.jwtSign({
-      sub: user.id,
-      phone: user.phone,
-      role: user.role,
-    });
-
-    return reply.send({
-      success: true,
-      data: {
-        token,
-        refreshToken: result.refreshToken,
-      },
-    });
   });
 }

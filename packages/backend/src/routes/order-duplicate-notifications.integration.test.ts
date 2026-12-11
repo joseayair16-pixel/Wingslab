@@ -6,7 +6,7 @@
  * ruta que un pedido nuevo; si la ruta no respetara `isDuplicate`, el
  * restaurante vería el mismo pedido dos veces en su bandeja.
  */
-import { OrderStatus, PaymentMethod, UserRole } from '@prisma/client';
+import { OrderStatus, UserRole } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
 
 import { buildApp } from '../app';
@@ -20,7 +20,7 @@ const duplicateOrder = {
   id: 'order-dup-1',
   orderReference: 'SAD-DUP-1',
   totalAmount: 245,
-  paymentMethod: PaymentMethod.CASH,
+  paymentMethod: 'CASH',
   status: OrderStatus.PENDING,
   createdAt: new Date('2026-01-01T12:00:00.000Z'),
   restaurant: {
@@ -95,7 +95,7 @@ describe('POST /pedidos — un reintento duplicado no vuelve a notificar', () =>
         clientOrderKey: 'clave-idempotente-1234',
         items: [{ productId: 'product-1', quantity: 1 }],
         fulfillmentType: 'DELIVERY',
-        paymentMethod: PaymentMethod.CASH,
+        paymentMethod: 'CASH',
         deliveryAddress: {
           street: 'Av 1',
           number: '10',

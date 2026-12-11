@@ -1,0 +1,59 @@
+.root {
+  gap: 16px;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 2px 0;
+  color: var(--wl-admin-text);
+}
+.header > div { min-width: 0; }
+
+.headerIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(187, 10, 14, .09);
+  color: #bb0a0e;
+}
+
+.headerIcon svg { width: 20px; height: 20px; }
+.header h1 { margin: 0; font-size: 25px; font-weight: 850; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
+.header p { margin: 3px 0 0; color: var(--wl-admin-secondary); font-size: 12px; line-height: 1.4; }
+.panelHeading { margin-bottom: 16px; }
+.panelHeading h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.panelHeading p { margin: 4px 0 0; color: var(--wl-admin-secondary); font-size: 12px; line-height: 1.5; }
+
+.root :global(.wl-campaign-card) { border-radius: 18px; background: var(--wl-admin-surface); }
+.root :global(.wl-customers-heading h2),
+.root :global(.wl-campaign-preview-title h2) { font-size: 16px; font-weight: 800; }
+.root :global(.wl-customers-search:focus-within),
+.root :global(.wl-customers-status:focus-within) { outline: 2px solid #d85d62; outline-offset: 2px; }
+.root :global(.wl-loyalty-summary) { margin: 0; }
+.root :global(.wl-loyalty-workspace) { gap: 16px; }
+.root :global(.wl-loyalty-editor fieldset) { min-width: 0; }
+.root :global(.wl-customers-confirm textarea:focus-visible) { outline: 2px solid #d85d62; outline-offset: 2px; }
+
+:global(html.dark) .headerIcon { color: #ff9295; background: rgba(255, 146, 149, .12); }
+:global(html.dark) .root :global(.wl-customers-avatar) { background: #422326; color: #ffadaf; }
+:global(html.dark) .root :global(.wl-customers-badge.is-active) { background: #203b29; color: #a5dfb2; }
+:global(html.dark) .root :global(.wl-customers-badge.is-suspended) { background: #482723; color: #ffb8aa; }
+:global(html.dark) .root :global(.wl-customers-confirm) { border-color: #733d40; background: #3a2022; color: #ffc2c4; }
+:global(html.dark) .root :global(.wl-customers-confirm textarea) { border-color: #733d40; background: #222225; color: #f4f1ef; }
+:global(html.dark) .root :global(.wl-customers-action-error) { color: #ffadaf !important; }
+
+@media (max-width: 768px) {
+  .root { gap: 12px; }
+  .header h1 { font-size: 21px; }
+  .root :global(.wl-customers-directory) { padding-bottom: 17px; }
+  .root :global(.wl-customers-row) { gap: 10px 8px; padding: 12px; border-radius: 13px; }
+  .root :global(.wl-customers-row .wl-customers-purchases),
+  .root :global(.wl-customers-row .wl-customers-date) { padding: 9px; }
+  .root :global(.wl-loyalty-workspace) { gap: 12px; }
+}

@@ -4,6 +4,7 @@
 // Este módulo detecta el bridge de Capacitor y usa sus plugins (FCM, GPS
 // nativo, haptics, keep-awake, ajustes de batería); fuera del WebView todo
 // se degrada al comportamiento web estándar, de modo que la PWA no cambia.
+import { finishPushRegistration } from '@sadel/shared';
 
 type PushPermissionState = 'granted' | 'denied' | 'unavailable';
 
@@ -221,7 +222,14 @@ export function registerNativePush(
           },
           body: JSON.stringify({ token: value, platform: 'android' }),
         });
-        if (res.ok) persistNativeFcmToken(value);
+        if (res.ok) {
+          const result = await res.json();
+          if (!await finishPushRegistration({ apiBase, prefix: 'sadel.customer', kind: 'fcm', identifier: value, authToken, bindingId: result.bindingId })) {
+            finish(false, 'SESSION_CHANGED');
+            return;
+          }
+          persistNativeFcmToken(value);
+        }
         finish(res.ok, res.ok ? undefined : 'SERVER_REJECTED');
       } catch {
         finish(false, 'NETWORK');

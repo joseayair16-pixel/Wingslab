@@ -145,6 +145,7 @@ export function ensureGoogleMapsScript(apiKey?: string): Promise<GoogleMaps | nu
       const previousAuthFailure = (window as any).gm_authfailure;
       (window as any).gm_authfailure = () => {
         mapsKnownUnavailable = true;
+        window.dispatchEvent(new Event('wingslab:maps-auth-error'));
         if (typeof previousAuthFailure === 'function') previousAuthFailure();
         finish(null, true);
       };

@@ -1,9 +1,19 @@
 'use client';
-import { CalendarDays, Check, Clock, Clock3, Copy, Pause, Play, Power, PackageCheck, ReceiptText, Users } from 'lucide-react';
+import { CalendarDays, Check, Clock3, Copy, Pause, Play, Power, PackageCheck, ReceiptText, Users } from 'lucide-react';
 
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isActiveOrderStatus, requestJson } from '@sadel/shared';
 import { useSharedClock } from '../../lib/clock';
+import { AssignDriver } from './AssignDriver';
+import { DeliveryAssignmentChoice } from '../DeliveryAssignmentChoice';
+import { ReassignDriver } from './ReassignDriver';
+import { ReleaseDriver } from './ReleaseDriver';
+import { assignmentLabel, canAssignDriver, canReassignDriver, parseAssignments, type AssignmentState, type DeliveryAssignment } from '../../lib/driver-assignment';
+import { useReassignCapability } from '../../lib/use-reassign-capability';
+
+function incrementRef(ref: { current: number }): void {
+  ref.current += 1;
+}
 
 function useRestaurantReport(apiBase: string, token: string, query: string) {
   const [result, setResult] = useState<{ data: any; query: string; apiBase: string; token: string } | null>(null);
@@ -33,10 +43,6 @@ interface DashboardSectionProps {
   profile: any;
   products: any[];
   kitchenClockNow: number;
-  sessionOpenedAt: number | null;
-  selectedWeekOffset: number;
-  dashboardChartView: 'revenue' | 'orders';
-  revenueMode: 'gross' | 'net';
   isPrintingTicket: boolean;
   unreadMessagesMap: Record<string, number>;
   updatingOperationalStatus: boolean;
@@ -46,14 +52,16 @@ interface DashboardSectionProps {
   operationalStatusLabel: string;
   restaurantName: string;
   onTogglePause: () => void;
+  onRefreshOrders: () => Promise<boolean>;
+  onGenerateAssignmentQr: (orderId: string, isCurrent: () => boolean) => Promise<void>;
+  qrBusy: boolean;
+  uncertainAssignments: Record<string, boolean>;
+  setUncertainAssignments: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   onToggleOperational: () => void;
   onSelectOrderForTicket: (order: any) => void;
   onSelectOrderForEtaExtension: (order: any) => void;
   onSetActiveTicketTab: (tab: string) => void;
   onPrintTicket: (order: any) => void;
-  onSetDashboardChartView: (view: 'revenue' | 'orders') => void;
-  onSetSelectedWeekOffset: (offset: number) => void;
-  onSetRevenueMode: (mode: 'gross' | 'net') => void;
   onPushToast: (type: 'success' | 'error' | 'info', title: string, message?: string) => void;
   formatCurrency: (amount: number) => string;
   formatDate: (date: string) => string;
@@ -61,26 +69,69 @@ interface DashboardSectionProps {
   isPreparationTimeUrgent: (order: any, now: number) => boolean;
   getRestaurantCollectionAmount: (order: any, profile?: { id?: string; hasOwnDelivery?: boolean } | null) => number;
   getCustomerOrigin: () => string | null;
-  formatWeekday: (date: Date) => string;
-  formatCalendarDate: (date: Date) => string;
-  formatHourLabel: (hour: number) => string;
-  Panel: React.FC<any>;
 }
 
 export const DashboardSection = React.memo(function DashboardSection({
-  apiBase, token, orders, profile, products, kitchenClockNow,
-  selectedWeekOffset, dashboardChartView, revenueMode, isPrintingTicket,
+  apiBase, token, orders, profile, products, kitchenClockNow, isPrintingTicket,
   unreadMessagesMap, updatingOperationalStatus, isBusinessOpen, isBusinessPaused,
   isWithinHours, operationalStatusLabel, restaurantName,
-  onTogglePause, onToggleOperational, onSelectOrderForTicket,
+  onTogglePause, onToggleOperational, onSelectOrderForTicket, onRefreshOrders,
   onSelectOrderForEtaExtension, onSetActiveTicketTab, onPrintTicket,
-  onSetDashboardChartView, onSetSelectedWeekOffset, onSetRevenueMode, onPushToast,
+  onPushToast,
   formatCurrency, formatDate, getPreparationRemainingMs, isPreparationTimeUrgent,
-  getRestaurantCollectionAmount,   getCustomerOrigin, formatWeekday, formatCalendarDate,
-  Panel,
+  getRestaurantCollectionAmount, getCustomerOrigin,
+  onGenerateAssignmentQr, qrBusy, uncertainAssignments, setUncertainAssignments,
 }: DashboardSectionProps) {
   const [weekOffset, setWeekOffset] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
+  const [assignOrderId, setAssignOrderId] = useState<string | null>(null);
+  const [choiceOrderId, setChoiceOrderId] = useState<string | null>(null);
+  const [checkingQr, setCheckingQr] = useState(false);
+  const qrFlight = useRef(false);
+  const choiceEpoch = useRef(0);
+  const [reassign, setReassign] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
+  const [release, setRelease] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
+  const scope = `${apiBase}\n${token}\n${profile?.id || ''}`;
+  const [assignmentResult, setAssignmentResult] = useState<{ scope: string; value: AssignmentState }>({ scope, value: { state: 'loading' } });
+  const assignmentSequence = useRef(0);
+  const assignments: AssignmentState = assignmentResult.scope === scope ? assignmentResult.value : { state: 'loading' };
+  const loadAssignments = useCallback(async (): Promise<Record<string, DeliveryAssignment> | null> => {
+    const sequence = ++assignmentSequence.current;
+    setAssignmentResult({ scope, value: { state: 'loading' } });
+    try {
+      const result = await requestJson<unknown>({ apiBase, token, path: '/wingslab/restaurant/delivery/assignments', retry: { attempts: 0 } });
+      const data = parseAssignments(result);
+      if (sequence !== assignmentSequence.current) return null;
+      setAssignmentResult({ scope, value: { state: 'ready', assignments: data } });
+      return data;
+    } catch {
+      if (sequence === assignmentSequence.current) setAssignmentResult({ scope, value: { state: 'error' } });
+      return null;
+    }
+  }, [apiBase, token, scope]);
+  const capability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery, loadAssignments, onRefreshOrders);
+  const releaseCapability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery, loadAssignments, onRefreshOrders, 'release');
+  const reassignEnabled = capability.enabled;
+  useEffect(() => {
+    choiceEpoch.current++;
+    setAssignOrderId(null);
+    setChoiceOrderId(null);
+    setReassign(null);
+    setRelease(null);
+    if (profile?.hasOwnDelivery) void loadAssignments();
+    const onVisible = () => { if (document.visibilityState === 'visible' && profile?.hasOwnDelivery) { void loadAssignments(); } };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { incrementRef(choiceEpoch); incrementRef(assignmentSequence); document.removeEventListener('visibilitychange', onVisible); };
+  }, [loadAssignments, profile?.hasOwnDelivery]);
+  useEffect(() => {
+    if (!profile?.hasOwnDelivery || assignOrderId || choiceOrderId || reassign || release) return;
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void loadAssignments(); }, 30000);
+    return () => window.clearInterval(timer);
+  }, [loadAssignments, profile?.hasOwnDelivery, assignOrderId, choiceOrderId, reassign, release]);
+  const assignOrder = orders.find(order => order.id === assignOrderId);
+  const choiceOrder = orders.find(order => order.id === choiceOrderId);
+  const reassignOrder = orders.find(order => order.id === reassign?.orderId);
+  const releaseOrder = orders.find(order => order.id === release?.orderId);
   useEffect(() => {
     if (!copyCount) return;
     const timer = window.setTimeout(() => setCopyCount(0), 2000);
@@ -140,7 +191,42 @@ export const DashboardSection = React.memo(function DashboardSection({
         {todayError ? <div className="wl-dash-report-error" role="alert"><span>{todayError}</span><button type="button" onClick={retryToday}>Reintentar</button></div> : !today || todayLoading ? <p role="status" className="wl-dash-report-state">Cargando ventas del día…</p> : <><div className="wl-dash-today-grid"><article><span>Importe vendido</span><strong>{formatCurrency(today.sales.net)}</strong></article><article><span>Pedidos completados</span><strong>{today.sales.completedOrders}</strong></article><article><span>Ticket promedio</span><strong>{formatCurrency(today.sales.averageTicket)}</strong></article></div><p className="wl-dash-today-note">Total de pedidos completados; no descuenta costos ni representa ganancia.</p></>}
       </section>
         <section className="wl-dash-panel wl-dash-stats-panel" aria-busy={reportLoading} aria-label="Indicadores de la semana seleccionada"><p className="wl-dash-stats-label">Indicadores · {weekOptions.find(option => option.offset === weekOffset)?.label || "Semana seleccionada"}</p>{!report ? <p className="wl-dash-report-state">{reportError ? 'No se pudieron cargar los indicadores.' : 'Cargando indicadores…'}</p> : <div className="wl-dash-metrics"><article><PackageCheck aria-hidden="true" /><span>Pedidos completados</span><strong>{report.sales.completedOrders}</strong><small>Entregados o recogidos</small></article><article><ReceiptText aria-hidden="true" /><span>Ticket promedio</span><strong>{formatCurrency(report.sales.averageTicket)}</strong><small>Por pedido completado</small></article><article><Users aria-hidden="true" /><span>Compradores</span><strong>{report.customers.uniqueBuyers}</strong><small>Clientes con compras completadas</small></article><article><Clock3 aria-hidden="true" /><span>Inicio de preparación</span><strong>{report.operations.averagePreparationMinutes === null ? '—' : `${report.operations.averagePreparationMinutes} min`}</strong><small>Tiempo promedio desde el pedido</small></article></div>}</section>
-      <section className="wl-dash-panel" aria-labelledby="wl-live-title"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Operación en vivo</p><h2 id="wl-live-title">Pedidos en curso</h2><p>Consulta y atiende los pedidos de cada etapa.</p></div><span className="wl-dash-live">{activeOrders.length} {activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</span></div><div className="wl-dash-columns">{columns.map(column => <OrderColumn key={column.title} {...column} onSelectOrder={onSelectOrderForTicket} onSelectOrderChat={(order: any) => { onSetActiveTicketTab('chat'); onSelectOrderForTicket(order); }} onPrintTicket={onPrintTicket} isPrintingTicket={isPrintingTicket} unreadMessagesMap={unreadMessagesMap} formatCurrency={formatCurrency} formatDate={formatDate} profile={profile} getRestaurantCollectionAmount={getRestaurantCollectionAmount} kitchenClockNow={kitchenClockNow} onSelectOrderForEtaExtension={onSelectOrderForEtaExtension} getPreparationRemainingMs={getPreparationRemainingMs} isPreparationTimeUrgent={isPreparationTimeUrgent} />)}</div></section>
+      <section className="wl-dash-panel" aria-labelledby="wl-live-title"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Operación en vivo</p><h2 id="wl-live-title">Pedidos en curso</h2><p>Consulta y atiende los pedidos de cada etapa.</p></div><span className="wl-dash-live">{activeOrders.length} {activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</span></div>
+        {profile?.hasOwnDelivery && assignments.state !== 'ready' && <div className="wl-dash-report-error" role={assignments.state === 'error' ? 'alert' : 'status'}><span>{assignments.state === 'loading' ? 'Actualizando asignaciones de reparto…' : 'No se pudieron cargar las asignaciones. La asignación de pedidos está deshabilitada.'}</span>{assignments.state === 'error' && <button type="button" onClick={() => void loadAssignments()}>Reintentar</button>}</div>}
+        {capability.unavailable && <p role="status" className="mt-2 text-sm text-neutral-600">El cambio de repartidor no está disponible en este servidor.</p>}
+        {capability.recovering && !reassign && <div className="wl-dash-report-error" role="alert"><span>Actualiza los pedidos y la disponibilidad antes de cambiar de repartidor.</span><button type="button" onClick={() => void capability.refreshAfterConflict()}>Actualizar</button></div>}
+        {releaseCapability.recovering && !release && <div role="alert">Actualiza pedidos y disponibilidad antes de liberar. <button type="button" onClick={() => void releaseCapability.refreshAfterConflict()}>Actualizar</button></div>}
+        <div className="wl-dash-columns">{columns.map(column => <OrderColumn key={column.title} {...column} assignments={assignments} uncertainAssignments={uncertainAssignments} reassignEnabled={reassignEnabled} releaseEnabled={releaseCapability.enabled} onReleaseDriver={(order: any) => { if (releaseCapability.enabled && order.restaurantId === profile?.id && assignments.state === 'ready' && canReassignDriver(order, assignments, uncertainAssignments[order.id])) setRelease({ orderId: order.id, observed: assignments.assignments[order.id] }); }} onReassignDriver={(order: any) => { if (reassignEnabled && assignments.state === 'ready' && canReassignDriver(order, assignments, uncertainAssignments[order.id])) setReassign({ orderId: order.id, observed: assignments.assignments[order.id] }); }} onAssignDriver={(order: any) => setChoiceOrderId(order.id)} onSelectOrder={onSelectOrderForTicket} onSelectOrderChat={(order: any) => { onSetActiveTicketTab('chat'); onSelectOrderForTicket(order); }} onPrintTicket={onPrintTicket} isPrintingTicket={isPrintingTicket} unreadMessagesMap={unreadMessagesMap} formatCurrency={formatCurrency} formatDate={formatDate} profile={profile} getRestaurantCollectionAmount={getRestaurantCollectionAmount} kitchenClockNow={kitchenClockNow} onSelectOrderForEtaExtension={onSelectOrderForEtaExtension} getPreparationRemainingMs={getPreparationRemainingMs} isPreparationTimeUrgent={isPreparationTimeUrgent} />)}</div></section>
+      {choiceOrder && <DeliveryAssignmentChoice onClose={() => { if (!checkingQr && !qrBusy) setChoiceOrderId(null); }} qrBusy={checkingQr || qrBusy}
+        qrAvailable={choiceOrder.status === 'READY' && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])}
+        onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
+        onGenerateQr={() => { if (qrFlight.current || choiceOrder.status !== 'READY' || !canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])) return; qrFlight.current = true; setCheckingQr(true); void (async () => {
+          const epoch = choiceEpoch.current;
+          try {
+            const [data, updated] = await Promise.all([loadAssignments(), onRefreshOrders()]);
+            if (epoch !== choiceEpoch.current) return;
+            if (!data || !updated || data[choiceOrder.id]) { onPushToast('error', 'No se pudo verificar', 'Actualiza el pedido y sus asignaciones antes de continuar.'); return; }
+            setChoiceOrderId(null);
+            await onGenerateAssignmentQr(choiceOrder.id, () => epoch === choiceEpoch.current);
+          } finally { qrFlight.current = false; setCheckingQr(false); }
+        })(); }} />}
+      {assignOrder && <AssignDriver apiBase={apiBase} token={token} order={assignOrder} canSubmit={canAssignDriver(assignOrder, assignments, uncertainAssignments[assignOrder.id])} onClose={() => setAssignOrderId(null)} onRefresh={async () => {
+        const [data, ordersUpdated] = await Promise.all([loadAssignments(), onRefreshOrders()]);
+        return ordersUpdated ? data : null;
+      }} onOutcome={() => setUncertainAssignments(current => ({ ...current, [assignOrder.id]: true }))} onConfirmed={() => setUncertainAssignments(current => { const next = { ...current }; delete next[assignOrder.id]; return next; })} />}
+      {reassign && reassignOrder && <ReassignDriver apiBase={apiBase} token={token} order={reassignOrder} observed={reassign.observed}
+        canSubmit={reassignEnabled && canReassignDriver(reassignOrder, assignments, uncertainAssignments[reassignOrder.id]) && assignments.state === 'ready' && assignments.assignments[reassignOrder.id]?.claimVersion === reassign.observed.claimVersion}
+        onClose={() => setReassign(null)} onRefresh={async () => {
+          const [data, ordersUpdated] = await Promise.all([loadAssignments(), onRefreshOrders()]);
+          return ordersUpdated ? data : null;
+        }} onConflictRefresh={capability.refreshAfterConflict} onUncertain={() => setUncertainAssignments(current => ({ ...current, [reassignOrder.id]: true }))}
+        onConfirmed={() => setUncertainAssignments(current => { const next = { ...current }; delete next[reassignOrder.id]; return next; })}
+        onUnavailable={capability.markUnavailable} />}
+      {release && releaseOrder && <ReleaseDriver apiBase={apiBase} token={token} order={releaseOrder} observed={release.observed}
+        canSubmit={releaseCapability.enabled && releaseOrder.restaurantId === profile?.id && canReassignDriver(releaseOrder, assignments, uncertainAssignments[releaseOrder.id]) && assignments.state === 'ready' && assignments.assignments[releaseOrder.id]?.claimVersion === release.observed.claimVersion}
+        onClose={() => setRelease(null)} onRefresh={async () => { const [data, updated] = await Promise.all([loadAssignments(), onRefreshOrders()]); return updated ? data : null; }}
+        onConflictRefresh={releaseCapability.refreshAfterConflict} onUncertain={() => setUncertainAssignments(current => ({ ...current, [releaseOrder.id]: true }))}
+        onConfirmed={() => setUncertainAssignments(current => { const next = { ...current }; delete next[releaseOrder.id]; return next; })} onUnavailable={releaseCapability.markUnavailable} />}
       <section className="wl-dash-results" aria-labelledby="business-report-title">
         <div className="wl-dash-panel wl-dash-sales"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Resultados del negocio</p><h2 id="business-report-title">Resumen de ventas</h2><p>Pedidos creados en la semana y completados · Ciudad de México.</p></div><label className="wl-dash-period wl-dash-week-selector"><span className="sr-only">Seleccionar semana</span><select value={weekOffset} onChange={event => setWeekOffset(Number(event.target.value))}>{weekOptions.map(option => <option key={option.offset} value={option.offset}>{option.shortLabel}</option>)}</select><span className="wl-dash-week-range">{weekOptions.find(option => option.offset === weekOffset)?.range}</span></label></div>
           {reportError && <div role="alert" className="wl-dash-report-error"><span>{reportError}{report ? ' Se muestran los datos del periodo anterior.' : ''}</span><button type="button" onClick={retryReport}>Reintentar</button></div>}
@@ -209,41 +295,12 @@ function SalesTrend({ points, formatCurrency }: { points?: SalesTrendPoint[]; fo
   </div>;
 }
 
-function MetricGlyph({ kind }: { kind: string }) {
-  if (kind === 'revenue') {
-    return (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    );
-  }
-  if (kind === 'orders') {
-    return (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-      </svg>
-    );
-  }
-  if (kind === 'catalog') {
-    return (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-      </svg>
-    );
-  }
-  return (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-  );
-}
-
 const OrderColumn = React.memo(function OrderColumn({
   title, dotClass, orders, emptyText,
   onSelectOrder, onSelectOrderChat, onPrintTicket, isPrintingTicket,
   unreadMessagesMap, formatCurrency, formatDate, profile, getRestaurantCollectionAmount,
   kitchenColumn, kitchenClockNow, onSelectOrderForEtaExtension, getPreparationRemainingMs, isPreparationTimeUrgent,
-  isDispatch,
+  isDispatch, onAssignDriver, onReassignDriver, reassignEnabled, onReleaseDriver, releaseEnabled, assignments, uncertainAssignments,
 }: any) {
   return (
     <div className="wl-dashboard-column rounded-[20px] border border-black/5 bg-neutral-50/80 p-3">
@@ -287,6 +344,16 @@ const OrderColumn = React.memo(function OrderColumn({
             {isDispatch && (
               <DispatchOrderActions order={order} />
             )}
+            {assignmentLabel(order, assignments, uncertainAssignments[order.id]) && <p className="mt-2 text-xs font-semibold text-neutral-700" role="status">{assignmentLabel(order, assignments, uncertainAssignments[order.id])}</p>}
+            {profile?.hasOwnDelivery && order.restaurantId === profile.id && canAssignDriver(order, assignments, uncertainAssignments[order.id]) && <div>
+              <button type="button" onClick={event => { event.stopPropagation(); onAssignDriver(order); }}
+                className="mt-2 min-h-11 w-full rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700">Asignar repartidor</button>
+            </div>}
+            {reassignEnabled && profile?.hasOwnDelivery && order.restaurantId === profile.id && canReassignDriver(order, assignments, uncertainAssignments[order.id]) && <div>
+              <button type="button" onClick={event => { event.stopPropagation(); onReassignDriver(order); }}
+                className="mt-2 min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-bold text-neutral-800">Consultar cambio de repartidor</button>
+            </div>}
+            {releaseEnabled && profile?.hasOwnDelivery && order.restaurantId === profile.id && canReassignDriver(order, assignments, uncertainAssignments[order.id]) && <button type="button" onClick={event => { event.stopPropagation(); onReleaseDriver(order); }} className="mt-2 min-h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-bold">Liberar repartidor</button>}
             <div className="mt-2.5 flex items-center justify-between border-t border-dashed border-neutral-100 pt-2">
               <span className="text-[10px] text-neutral-400">
                 {profile?.businessType !== 'RESTAURANT' && order.estimatedDeliveryTime ? formatDate(order.estimatedDeliveryTime) : formatDate(order.createdAt)}

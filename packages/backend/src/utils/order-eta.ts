@@ -1,4 +1,3 @@
-import { PaymentMethod } from '@prisma/client';
 import { getDistanceInKm } from './restaurant';
 
 type Coordinates = {
@@ -11,7 +10,7 @@ type EtaRestaurant = Coordinates & {
 };
 
 type EtaOrder = Coordinates & {
-  paymentMethod?: PaymentMethod;
+  paymentMethod?: string;
 };
 
 function getPositiveNumberEnv(name: string, fallback: number): number {

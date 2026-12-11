@@ -58,7 +58,7 @@ modal muestra sellos, por lo que hoy no representan una tarjeta canjeable.
 El checkout calcula promociones en `order.service.ts` y el frontend calcula una
 vista previa independiente en `Storefront.tsx`. No se debe aplicar una recompensa
 solo en el navegador ni modificar el total sin actualizar el resumen del pedido,
-comprobantes, comandas y reportes. El cálculo final debe ser del servidor y la
+detalle, comandas y reportes. El cálculo final debe ser del servidor y la
 vista previa debe dejar claro que está sujeta a validación al confirmar.
 
 ## Persistencia e integridad necesarias

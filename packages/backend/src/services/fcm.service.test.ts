@@ -87,6 +87,7 @@ describe('buildFcmMessage — lo que Android muestra solo', () => {
     expect(msg.notification).toEqual({ title: 'Pedido listo', body: 'Pasa a recogerlo.' });
     expect(msg.android.priority).toBe('high');
     expect(msg.android.notification.channelId).toBe('llegue');
+    expect(msg.android.notification.icon).toBe('ic_stat_sadel');
     expect(msg.data.click_action).toBe('OPEN_ORDER');
   });
 

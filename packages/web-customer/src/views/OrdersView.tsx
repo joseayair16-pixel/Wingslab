@@ -1,6 +1,5 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
-import { useStore } from '../store';
 import { ReceiptText, ChevronRight } from 'lucide-react';
 import logo from '../assets/wingslab-wordmark.png';
 
@@ -36,7 +35,6 @@ export function OrdersView({
   loadMoreOrders
 }: OrdersViewProps) {
   const router = useRouter();
-  const setActiveSection = useStore(state => state.setActiveSection);
 
   return (
     <div className="wl-order-history max-w-3xl mx-auto w-full space-y-4">

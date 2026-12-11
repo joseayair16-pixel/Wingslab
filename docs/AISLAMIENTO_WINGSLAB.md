@@ -1,13 +1,11 @@
-# WingsLab — aislamiento técnico: Fases 1, 2A y preflight 2B
+# Histórico — protocolo de aislamiento inicial de WingsLab
 
-> **Estado vigente: Fase 2B detenida antes de crear recursos.** Ver sección 10:
-> Docker local accesible, imágenes esenciales pendientes y autorización de creación
-> todavía NO concedida. No se han iniciado aplicaciones ni creado secretos.
-> La sección 9 describe la preparación de 2A y reemplaza las
-> instrucciones de configuración y las limitaciones corregidas de las secciones
-> 1–8, que se conservan como registro histórico de Fase 1. No iniciar servicios.
-> Las verificaciones de red, identidades, builds y comportamiento siguen pendientes
-> de autorización y ejecución controlada en Fase 2B.
+> **Registro histórico; no es la instrucción operativa vigente.** El estado de
+> autorización y las afirmaciones de ejecución de este documento corresponden
+> a la fase en que se escribió. El desarrollo local actual se rige por
+> [`DESARROLLO_WEB_LOCAL.md`](DESARROLLO_WEB_LOCAL.md), `AGENTS.md` y el estado
+> comprobado del repositorio. No reutilices pasos antiguos de configuración sin
+> revisar código y contexto.
 
 ## Estado y alcance — registro histórico de Fase 1
 
@@ -969,7 +967,7 @@ Creado: 1 región, 4 usuarios (admin, restaurante, cliente, repartidor), 1 resta
 (`PENDING`, `PREPARING`, `DELIVERED`) y 3 ítems.
 
 Verificado: teléfonos solo ficticios (`550000…`), 0 tokens FCM, 0 suscripciones push,
-0 comprobantes de pago, `whatsappNotifications` en falso, repartidor asignado solo
+0 documentos financieros, `whatsappNotifications` en falso, repartidor asignado solo
 al pedido entregado, totales calculados y dirección vinculada.
 
 Acceso ficticio (no son credenciales de ningún sistema real):

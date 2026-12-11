@@ -8,10 +8,12 @@
  */
 import {
   ApiRequestError,
+  clearStoredSession,
   handleSocketUnauthorized,
   isSessionInvalidError,
   persistStoredSession,
   readStoredSession,
+  refreshAccessToken,
   refreshStoredSessionForSocket,
   requestJson,
   setDefaultRefreshConfig,
@@ -84,7 +86,7 @@ function jsonResponse(status: number, body: unknown) {
 }
 
 function seedSession(token: string, refreshToken: string | null) {
-  persistStoredSession({ storageKey: KEY, apiBase: API, token, user: USER });
+  persistStoredSession({ storageKey: KEY, apiBase: API, token, user: USER, replaceRefreshToken: true });
   if (refreshToken) {
     window.localStorage.setItem(`${KEY}.refreshToken`, refreshToken);
   } else {
@@ -95,6 +97,10 @@ function seedSession(token: string, refreshToken: string | null) {
 function wireDefaultConfig(spies: { refreshed: Array<{ t: string; r: string }>; failed: number }) {
   setDefaultRefreshConfig({
     refreshToken: () => readStoredSession(KEY).refreshToken,
+    isCurrent: (token, refresh) => {
+      const current = readStoredSession(KEY);
+      return current.token === token && current.refreshToken === refresh;
+    },
     onRefreshed: (t, r) => {
       spies.refreshed.push({ t, r });
       const current = readStoredSession(KEY);
@@ -112,6 +118,90 @@ beforeEach(() => {
   installWindowStub();
   setDefaultRefreshConfig(null);
   setGlobalSessionExpiredHandler(null);
+});
+
+test('una respuesta de refresh perdida seguida de 401 no invalida definitivamente la sesión', async () => {
+  const fetchMock = jest.fn()
+    .mockRejectedValueOnce(new Error('response lost'))
+    .mockResolvedValueOnce(jsonResponse(401, { success: false }) as Response);
+  (globalThis as any).fetch = fetchMock;
+  expect(await refreshAccessToken(API, 'ambiguous-refresh', 1000)).toEqual({ ok: false, definitive: false });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('un 401 sin un intento ambiguo sigue siendo definitivo', async () => {
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(401, { success: false }) as Response);
+  (globalThis as any).fetch = fetchMock;
+  expect(await refreshAccessToken(API, 'rejected-refresh', 1000)).toEqual({ ok: false, definitive: true });
+});
+
+describe('aislamiento de sesión y grants', () => {
+  it.each(['/auth/login', '/auth/complete-register', '/auth/reset-password', '/auth/sms-otp/confirmar'])(
+    'un 401 de %s no renueva ni cierra la sesión existente',
+    async (path) => {
+      seedSession('A', 'RA');
+      const spies = { refreshed: [] as Array<{ t: string; r: string }>, failed: 0 };
+      wireDefaultConfig(spies);
+      let expired = 0;
+      setGlobalSessionExpiredHandler(() => { expired += 1; });
+      const urls: string[] = [];
+      (globalThis as any).fetch = async (url: string) => {
+        urls.push(url);
+        return jsonResponse(401, { success: false });
+      };
+      await expect(requestJson({ apiBase: API, path, token: 'grant', retry: { attempts: 0 } })).rejects.toBeInstanceOf(ApiRequestError);
+      expect(urls).toEqual([API + path]);
+      expect(spies.failed).toBe(0);
+      expect(expired).toBe(0);
+      expect(readStoredSession(KEY).refreshToken).toBe('RA');
+    },
+  );
+
+  it.each(['logout', 'otra cuenta'])('descarta refresh HTTP tardío tras %s', async (change) => {
+    seedSession('A', 'RA');
+    const spies = { refreshed: [] as Array<{ t: string; r: string }>, failed: 0 };
+    wireDefaultConfig(spies);
+    let expired = 0;
+    setGlobalSessionExpiredHandler(() => { expired += 1; });
+    let release!: (response: any) => void;
+    let started!: () => void;
+    const refreshing = new Promise<void>((resolve) => { started = resolve; });
+    (globalThis as any).fetch = async (url: string) => {
+      if (url.endsWith('/auth/refresh')) {
+        started();
+        return new Promise((resolve) => { release = resolve; });
+      }
+      return jsonResponse(401, { success: false });
+    };
+    const pending = requestJson({ apiBase: API, path: '/private', token: 'A' }).catch((error) => error);
+    await refreshing;
+    if (change === 'logout') clearStoredSession(KEY);
+    else seedSession('B', 'RB');
+    release(jsonResponse(200, { success: true, data: { token: 'A2', refreshToken: 'RA2' } }));
+    await pending;
+    expect(readStoredSession(KEY).token).toBe(change === 'logout' ? null : 'B');
+    expect(readStoredSession(KEY).refreshToken).toBe(change === 'logout' ? null : 'RB');
+    expect(spies.refreshed).toEqual([]);
+    expect(expired).toBe(0);
+  });
+
+  it('no restaura credenciales desde un refresh tardío del socket', async () => {
+    seedSession('A', 'RA');
+    let release!: (response: any) => void;
+    (globalThis as any).fetch = () => new Promise((resolve) => { release = resolve; });
+    const pending = refreshStoredSessionForSocket({ apiBase: API, storageKey: KEY });
+    clearStoredSession(KEY);
+    release(jsonResponse(200, { success: true, data: { token: 'A2', refreshToken: 'RA2' } }));
+    expect(await pending).toEqual({ ok: false, definitive: false });
+    expect(readStoredSession(KEY).token).toBeNull();
+  });
+
+  it('al sustituir sesión sin refresh elimina la credencial anterior', () => {
+    seedSession('A', 'RA');
+    persistStoredSession({ storageKey: KEY, apiBase: API, token: 'B', user: USER, replaceRefreshToken: true });
+    expect(readStoredSession(KEY).refreshToken).toBeNull();
+  });
 });
 
 afterEach(() => {

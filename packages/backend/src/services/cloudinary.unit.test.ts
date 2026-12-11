@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import { cloudinaryPublicIdFromUrl, deleteImagesFromCloudinary, uploadImageToCloudinary } from './cloudinary.service';
+import {
+  cloudinaryPublicIdFromUrl,
+  deleteImagesFromCloudinary,
+  uploadImageToCloudinary,
+} from './cloudinary.service';
 
 const ENV_KEYS = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'] as const;
 

@@ -42,6 +42,7 @@ type Props = {
   onVerified: (state: ConfirmedCardPayment) => void;
   onError: (message: string) => void;
   savedCard?: SavedCard | null;
+  savedCardsAvailable?: boolean;
 };
 type IntentStatus = { id: string; state: string; amountCents: number; expiresAt: string; declineReason?: string };
 type PaymentNotice = { kind: 'DECLINED' | 'EXPIRED'; code?: string };
@@ -111,7 +112,7 @@ const secureFieldStyle = {
 const labelClass = 'mb-1.5 block text-xs font-semibold text-neutral-700 dark:text-zinc-300';
 
 /** PAN, expiry and CVV stay inside the provider's individual Secure Fields. */
-export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVerified, onError, savedCard = null }: Props) {
+export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVerified, onError, savedCard = null, savedCardsAvailable = false }: Props) {
   const selectedSavedCard = savedCard;
   const [sdkReady, setSdkReady] = useState(false);
   const [fieldsReady, setFieldsReady] = useState(false);
@@ -382,7 +383,7 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
         const cardholderName = value('cardholderName');
         const identificationType = value('identificationType');
         const identificationNumber = value('identificationNumber');
-        const shouldSaveCard = !selectedSavedCard && saveCardRef.current;
+        const shouldSaveCard = !selectedSavedCard && savedCardsAvailable && saveCardRef.current;
         if ((!selectedSavedCard && !cardholderName) || Boolean(identificationType) !== Boolean(identificationNumber)) {
           setMessage('Completa el nombre del titular y, si proporcionas identificación, captura ambos campos.');
           return;
@@ -449,7 +450,7 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
         try { field.unmount(); } catch { /* An unsuccessful mount may already be unmounted. */ }
       }
     };
-  }, [intent, publicKey, sdkReady, submitToken, mountAttempt, selectedSavedCard, request]);
+  }, [intent, publicKey, sdkReady, submitToken, mountAttempt, selectedSavedCard, request, savedCardsAvailable]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -522,14 +523,14 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
             <div><label htmlFor="wl-mp-cardholder" className={labelClass}>Nombre del titular</label><input id="wl-mp-cardholder" name="cardholderName" autoComplete="cc-name" placeholder="Como aparece en la tarjeta" required className={fieldClass} /></div>
             {issuers.length > 0 && <div><label htmlFor="wl-mp-issuer" className={labelClass}>Banco emisor</label><select key={issuers.map(issuer => issuer.id).join(',')} id="wl-mp-issuer" name="issuerId" className={fieldClass}>{issuers.map(issuer => <option key={issuer.id} value={issuer.id}>{issuer.name}</option>)}</select></div>}
             <div><label htmlFor="wl-mp-email" className={labelClass}>Correo electrónico</label><input id="wl-mp-email" type="email" value={payerEmail} onChange={event => { payerEmailRef.current = event.target.value; setPayerEmail(event.target.value); }} autoComplete="email" placeholder="tu@correo.com" required className={fieldClass} /></div>
-            <label className="flex min-h-16 cursor-pointer items-center gap-3 rounded-2xl bg-red-50 p-3.5 dark:bg-red-950/30">
+            {savedCardsAvailable ? <label className="flex min-h-16 cursor-pointer items-center gap-3 rounded-2xl bg-red-50 p-3.5 dark:bg-red-950/30">
               <input type="checkbox" checked={saveCard} disabled={busy} onChange={event => setSaveCard(event.target.checked)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]" />
               <span>
                 <span className="block text-sm font-semibold text-neutral-900 dark:text-white">Guardar tarjeta</span>
                 <span className="block text-xs text-neutral-500 dark:text-zinc-400">Para mi próxima compra</span>
               </span>
-            </label>
+            </label> : <p className="rounded-xl bg-neutral-50 p-3 text-xs text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300">Por ahora no es posible guardar tarjetas. Puedes continuar con una tarjeta nueva sin guardarla.</p>}
           </>}
           {!fieldsReady && <p role="status" className="text-sm">{mountFailed ? `Mercado Pago no pudo activar los campos seguros. ${diagnostic}` : diagnostic}</p>}
           {mountFailed && <button type="button" className="min-h-11 text-sm font-semibold underline" onClick={() => setMountAttempt(value => value + 1)}>Volver a cargar los campos</button>}

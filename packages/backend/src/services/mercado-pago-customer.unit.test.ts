@@ -57,3 +57,9 @@ test('falla de forma segura con respuestas HTTP o contratos inesperados', async 
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([{ ...card, last_four_digits: '123' }])));
   await expect(listMercadoPagoCards('test-access', 'mp-customer-1')).rejects.toThrow();
 });
+
+test('conserva el estado HTTP del proveedor cuando falla la eliminación', async () => {
+  jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('{"error":"unauthorized","message":"private"}', { status: 403 }));
+  await expect(deleteMercadoPagoCard('test-access', 'mp-customer-1', 'card_123'))
+    .rejects.toMatchObject({ status: 403, providerCode: 'unauthorized' });
+});

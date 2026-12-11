@@ -1,6 +1,6 @@
 'use client';
 
-import { SectionHeader } from '../SectionHeader';
+import styles from './CampaignContent.module.css';
 
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Eye, Image as ImageIcon, Images, Info, Layers, LayoutPanelTop, Pencil, Plus, Trash2, Users, UserRound } from 'lucide-react';
@@ -125,8 +125,8 @@ export function MenuContentSection({ apiBase, token }: { apiBase: string; token:
   const rows = content?.items.filter(i => i.kind === kind) || [];
   const editing = !!draft && !!content?.items.some(i => i.id === draft.id);
 
-  return <section className="wl-campaigns wl-menu-content" aria-labelledby="menu-content-title">
-    <SectionHeader title="Contenido del menú" titleId="menu-content-title" icon={<Layers />} description="Personaliza lo que ven tus clientes al visitar tu menú." />
+  return <section className={`wl-campaigns wl-menu-content ${styles.section}`} aria-labelledby="menu-content-title">
+    <header className={styles.header}><span className={styles.headerIcon}><Layers aria-hidden="true" /></span><div><h1 id="menu-content-title">Contenido del menú</h1><p>Personaliza lo que ven tus clientes al visitar tu menú.</p></div></header>
 
     <div className="wl-menu-toolbar wl-campaign-card">
       <div className="wl-menu-tabs" aria-label="Tipo de contenido">

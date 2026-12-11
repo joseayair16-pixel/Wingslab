@@ -1,6 +1,6 @@
 'use client';
 
-import { SectionHeader } from '../SectionHeader';
+import styles from './CustomersLoyalty.module.css';
 
 import { useCallback, useEffect, useState } from 'react';
 import { Award, Eye, Save } from 'lucide-react';
@@ -52,8 +52,8 @@ export function LoyaltySection({ apiBase, token }: { apiBase: string; token: str
       ? config.rewardValue
       : config.rewardValue / 100;
 
-  return <section className="wl-campaigns wl-loyalty-manager" aria-labelledby="loyalty-title">
-    <SectionHeader title="Fidelidad" titleId="loyalty-title" icon={<Award />} />
+  return <section className={`wl-campaigns wl-loyalty-manager ${styles.root}`} aria-labelledby="loyalty-title">
+    <header className={styles.header}><span className={styles.headerIcon}><Award aria-hidden="true" /></span><div><h1 id="loyalty-title">Fidelidad</h1><p>Configura las recompensas para tus clientes.</p></div></header>
 
     {loading ? <p role="status">Cargando…</p> : !configLoaded ? <div role="alert" className="wl-campaign-feedback is-error">{error} <button type="button" className="font-semibold underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></div> : null}
 
@@ -62,6 +62,7 @@ export function LoyaltySection({ apiBase, token }: { apiBase: string; token: str
       <div className="wl-loyalty-workspace">
         <form className="wl-campaign-card wl-loyalty-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
           <fieldset disabled={saving}>
+            <div className={styles.panelHeading}><h2>Programa de fidelidad</h2><p>Define cómo se obtiene y canjea la recompensa.</p></div>
             <label className="wl-loyalty-enable"><strong>Programa activo</strong><input type="checkbox" checked={config.enabled} onChange={e => setConfig({ ...config, enabled: e.target.checked })} /></label>
             <div className="wl-menu-fields">
               <label>Compras para el premio<input className="wl-menu-field" type="number" required min={2} max={30} step={1} value={config.stampGoal || ''} onChange={e => setConfig({ ...config, stampGoal: Number(e.target.value) })} /></label>

@@ -121,7 +121,7 @@ export interface Order {
   deliveryFee: number;
   totalAmount: number;
   status: OrderStatus;
-  paymentMethod: PaymentMethod;
+  paymentMethod: string;
   paymentStatus: PaymentStatus;
   fulfillmentType: FulfillmentType;
   deliveryAddress?: Address;
@@ -165,13 +165,13 @@ export enum OrderStatus {
 
 export type FulfillmentType = 'DELIVERY' | 'PICKUP';
 
-export enum PaymentMethod {
-  CASH = 'CASH',
-  TRANSFER = 'TRANSFER',
-  CREDIT_CARD = 'CREDIT_CARD',
-  DEBIT_CARD = 'DEBIT_CARD',
-  DIGITAL_WALLET = 'DIGITAL_WALLET',
-}
+export const PAYMENT_METHODS = ['CASH', 'CREDIT_CARD'] as const;
+export type SupportedPaymentMethod = typeof PAYMENT_METHODS[number];
+export const PaymentMethod = {
+  CASH: 'CASH',
+  CREDIT_CARD: 'CREDIT_CARD',
+} as const;
+export type PaymentMethod = SupportedPaymentMethod;
 
 export enum PaymentStatus {
   PENDING = 'PENDING',
@@ -191,7 +191,6 @@ export interface Driver {
   availability: DriverAvailability;
   rating: number;
   totalDeliveries: number;
-  bankAccount?: BankAccount;
   documentNumber: string;
   documentType: string;
   profilePhoto: string;
@@ -211,13 +210,6 @@ export enum DriverAvailability {
   AVAILABLE = 'AVAILABLE',
   BUSY = 'BUSY',
   OFFLINE = 'OFFLINE',
-}
-
-export interface BankAccount {
-  accountHolder: string;
-  accountNumber: string;
-  bankCode: string;
-  accountType: string;
 }
 
 // ============== Address & Location Types ==============
@@ -333,30 +325,6 @@ export interface Notification {
   data?: Record<string, unknown>;
   read: boolean;
   createdAt: Date;
-}
-
-// ============== Featured Purchase Types ==============
-export enum FeaturedPurchaseStatus {
-  PENDING = 'PENDING',
-  APPROVED = 'APPROVED',
-  REJECTED = 'REJECTED',
-  EXPIRED = 'EXPIRED',
-}
-
-export interface FeaturedPurchase {
-  id: string;
-  restaurantId: string;
-  daysRequested: number;
-  totalPrice: number;
-  status: FeaturedPurchaseStatus;
-  paymentProof?: string | null;
-  adminNotes?: string | null;
-  startDate?: Date | null;
-  endDate?: Date | null;
-  reviewedBy?: string | null;
-  reviewedAt?: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
 }
 
 export enum NotificationType {

@@ -26,7 +26,6 @@ const orderBaseScalarSelect = {
   status: true,
   paymentMethod: true,
   paymentStatus: true,
-  paymentProofUrl: true,
   estimatedDeliveryTime: true,
   actualDeliveryTime: true,
   preparationTimeMinutes: true,
@@ -73,7 +72,6 @@ const orderBaseScalarSelect = {
   pickupReadyAt: true,
   nearlyReadySentAt: true,
   completedAt: true,
-  pickupPin: true,
 } satisfies Prisma.OrderSelect;
 
 const addressSelect = {
@@ -141,6 +139,8 @@ const trackingSelect = {
 
 export const restaurantOrderListSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  // Internal only: converted to hasPickupPin at the restaurant API boundary.
+  pickupPin: true,
   customer: {
     select: {
       id: true,
@@ -194,6 +194,25 @@ export const restaurantOrderListSelect = Prisma.validator<Prisma.OrderSelect>()(
   },
 });
 
+// Historial: sólo datos útiles para consultar e imprimir la comanda; nunca PIN.
+export const restaurantOrderHistorySelect = Prisma.validator<Prisma.OrderSelect>()({
+  id: true, orderReference: true, dailyCounter: true, status: true,
+  fulfillmentType: true, createdAt: true, updatedAt: true, completedAt: true,
+  deliveredAt: true, actualDeliveryTime: true, scheduledDeliveryAt: true,
+  subtotal: true, taxAmount: true, serviceFee: true, deliveryFee: true,
+  totalAmount: true, promoCode: true, promoDiscountAmount: true, discountBreakdown: true,
+  paymentMethod: true, paymentStatus: true, notes: true, deliveryPreference: true,
+  cancellationReason: true, cancelledBy: true, deliveredByRestaurant: true,
+  customer: { select: { user: { select: { name: true, lastName: true, phone: true } } } },
+  address: { select: { street: true, number: true, apartment: true, neighborhood: true, city: true, state: true, zipCode: true, country: true, reference: true } },
+  items: { select: { id: true, quantity: true, unitPrice: true, subtotal: true, specialInstructions: true, sellBy: true, weightG: true,
+    options: { select: { id: true, name: true, price: true } },
+    product: { select: { id: true, name: true } },
+  } },
+  restaurant: { select: { id: true, name: true, hasOwnDelivery: true } },
+  supportRestaurant: { select: { id: true, name: true, contactPhone: true } },
+});
+
 export const restaurantScopedOrderSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...restaurantOrderListSelect,
   restaurant: {
@@ -213,9 +232,6 @@ export const restaurantScopedOrderSelect = Prisma.validator<Prisma.OrderSelect>(
       maxDeliveryTime: true,
       deliveryFee: true,
       hasOwnDelivery: true,
-      transferBankName: true,
-      transferAccountNumber: true,
-      transferBeneficiaryName: true,
       createdAt: true,
       updatedAt: true,
     },
@@ -228,6 +244,7 @@ export const restaurantScopedOrderSelect = Prisma.validator<Prisma.OrderSelect>(
 
 export const restaurantOrderWorkflowSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  pickupPin: true,
   restaurant: {
     select: {
       id: true,
@@ -273,6 +290,7 @@ export const restaurantOrderWorkflowSelect = Prisma.validator<Prisma.OrderSelect
 
 export const customerOrderListSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  pickupPin: true,
   restaurant: {
     select: {
       id: true,
@@ -296,6 +314,7 @@ export const customerOrderListSelect = Prisma.validator<Prisma.OrderSelect>()({
 
 export const customerOrderDetailSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  pickupPin: true,
   items: {
     select: {
       id: true,
@@ -365,6 +384,7 @@ export const customerOrderDetailSelect = Prisma.validator<Prisma.OrderSelect>()(
 
 export const customerCreatedOrderSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  pickupPin: true,
   items: {
     select: {
       id: true,

@@ -2,39 +2,16 @@ import { UserRole } from '@prisma/client';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { prisma } from '../config/database';
 import { getOrCreateRequestContext } from '../utils/request-context';
+import { verifyAccountSession } from '../services/account-session.service';
 
 type AuthenticatedUser = {
   sub: string;
   phone: string;
   role: UserRole;
+  scope?: string;
+  sid?: string;
+  intent?: string;
 };
-
-// In-memory cache for user status with TTL to avoid DB query on every request
-const userStatusCache = new Map<string, { status: string; expiresAt: number }>();
-const CACHE_TTL_MS = 30_000; // 30 seconds
-
-function getCachedUserStatus(userId: string): string | null {
-  const cached = userStatusCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.status;
-  }
-  userStatusCache.delete(userId);
-  return null;
-}
-
-function setCachedUserStatus(userId: string, status: string): void {
-  userStatusCache.set(userId, { status, expiresAt: Date.now() + CACHE_TTL_MS });
-
-  // Evitar memory leak: si el caché crece demasiado, limpiar entradas expiradas
-  if (userStatusCache.size > 10000) {
-    const now = Date.now();
-    for (const [key, value] of userStatusCache) {
-      if (value.expiresAt <= now) {
-        userStatusCache.delete(key);
-      }
-    }
-  }
-}
 
 export async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   try {
@@ -55,7 +32,10 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
 
   const authenticatedUser = request.user as AuthenticatedUser | undefined;
 
-  if (!authenticatedUser?.sub) {
+  // The experimental driver-account token is accepted only by endpoints that
+  // explicitly validate its scope and current driver membership. A signed JWT
+  // alone must not grant access to the legacy role-based routes.
+  if (!authenticatedUser?.sub || authenticatedUser.scope || authenticatedUser.intent) {
     const requestContext = getOrCreateRequestContext(request);
     return reply.status(401).send({
       success: false,
@@ -70,18 +50,20 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
   }
 
   try {
-    const cachedStatus = getCachedUserStatus(authenticatedUser.sub);
-    let status: string | null = cachedStatus;
+    const dbUser = await prisma.user.findUnique({
+      where: { id: authenticatedUser.sub },
+      select: { status: true, role: true },
+    });
+    const status = dbUser?.status ?? null;
 
-    if (!status) {
-      const dbUser = await prisma.user.findUnique({
-        where: { id: authenticatedUser.sub },
-        select: { status: true },
+    if (dbUser && (dbUser.role !== authenticatedUser.role ||
+      ((dbUser.role === UserRole.CUSTOMER || dbUser.role === UserRole.RESTAURANT) &&
+        !await verifyAccountSession(authenticatedUser.sid, authenticatedUser.sub)))) {
+      const requestContext = getOrCreateRequestContext(request);
+      return reply.status(401).send({
+        success: false, meta: { requestId: requestContext.requestId },
+        error: { code: 'UNAUTHORIZED', message: 'Sesión inválida o expirada.' },
       });
-      status = dbUser?.status ?? null;
-      if (status) {
-        setCachedUserStatus(authenticatedUser.sub, status);
-      }
     }
 
     if (status === null) {
@@ -165,14 +147,17 @@ export function getAuthenticatedUser(request: FastifyRequest): AuthenticatedUser
 export type OptionalAuthenticatedUser = AuthenticatedUser | null;
 
 export async function tryAuthenticate(request: FastifyRequest): Promise<OptionalAuthenticatedUser> {
+  let user: AuthenticatedUser | undefined;
   try {
     await request.jwtVerify();
-    const user = request.user as AuthenticatedUser | undefined;
-    if (user?.sub) {
-      return user;
-    }
+    user = request.user as AuthenticatedUser | undefined;
   } catch {
-    // Sin token o token inválido: el request continúa como anónimo.
+    return null;
   }
-  return null;
+  if (!user?.sub || user.scope || user.intent) return null;
+  const dbUser = await prisma.user.findUnique({ where: { id: user.sub }, select: { role: true, status: true } });
+  if (!dbUser || dbUser.status === 'INACTIVE' || dbUser.role !== user.role) return null;
+  if ((dbUser.role === UserRole.CUSTOMER || dbUser.role === UserRole.RESTAURANT) &&
+    !await verifyAccountSession(user.sid, user.sub)) return null;
+  return user;
 }

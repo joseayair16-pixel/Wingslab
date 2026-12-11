@@ -32,6 +32,14 @@ export function isVapidConfigured(): boolean {
   return vapidConfigured;
 }
 
+/** Mantiene imágenes personalizadas y actualiza las rutas históricas de marca. */
+export function normalizePushImages(payload: NotificationPayload): NotificationPayload {
+  const legacy = /^\/(?:app-icon-192\.png|app-icon-512\.png|badge\.png|SaDeL\.png)(?:[?#].*)?$/;
+  const normalize = (value?: string) =>
+    !value || legacy.test(value) ? '/wingslab-pwa-192.png' : value;
+  return { ...payload, icon: normalize(payload.icon), badge: normalize(payload.badge) };
+}
+
 const RETRY_CONFIG = {
   maxAttempts: 3,
   baseDelayMs: 1000,
@@ -69,7 +77,7 @@ export async function probePushSubscription(sub: {
     keys: { p256dh: sub.p256dh, auth: sub.auth },
   };
   const payload = JSON.stringify({
-    title: 'SaDeL',
+    title: 'WingsLab',
     body: '',
     silent: true,
     tag: 'sadel-push-probe',
@@ -162,7 +170,7 @@ export const sendPushNotification = async (
   let fcmResult: { success: boolean; totalSent: number; totalAttempted: number } | null = null;
 
   if (webPushEnabled) {
-    const payloadString = JSON.stringify(payload);
+    const payloadString = JSON.stringify(normalizePushImages(payload));
     const ttl = options?.ttl ?? Math.ceil(computeRetryTtlMs(payload) / 1000);
     const urgency = options?.urgency ?? determineUrgency(payload);
 

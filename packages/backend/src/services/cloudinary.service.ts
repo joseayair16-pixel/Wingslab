@@ -10,23 +10,21 @@ import { createHash } from 'node:crypto';
 import { AppError } from '../errors/app-error';
 import type { MediaUploadKind } from './storage.service';
 
-type DeliveryType = 'upload' | 'authenticated';
+type DeliveryType = 'upload';
 
 type KindDefinition = {
-  folderScope: 'public' | 'private';
   folderName: string;
   deliveryType: DeliveryType;
   tags: string[];
 };
 
 const cloudinaryKindMap: Record<MediaUploadKind, KindDefinition> = {
-  'restaurant-logo': { folderScope: 'public', folderName: 'restaurant/logos', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'logo'] },
-  'restaurant-cover': { folderScope: 'public', folderName: 'restaurant/covers', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'cover'] },
-  'product-image': { folderScope: 'public', folderName: 'restaurant/products', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'product'] },
-  'payment-proof': { folderScope: 'public', folderName: 'payments/proofs', deliveryType: 'upload', tags: ['wingslab', 'payment', 'proof'] },
-  'driver-photo': { folderScope: 'public', folderName: 'drivers/photos', deliveryType: 'upload', tags: ['wingslab', 'driver', 'photo'] },
-  'customer-avatar': { folderScope: 'public', folderName: 'customers/avatars', deliveryType: 'upload', tags: ['wingslab', 'customer', 'avatar'] },
-  'menu-image': { folderScope: 'public', folderName: 'menu/carousel', deliveryType: 'upload', tags: ['wingslab', 'menu', 'banner'] },
+  'restaurant-logo': { folderName: 'restaurant/logos', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'logo'] },
+  'restaurant-cover': { folderName: 'restaurant/covers', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'cover'] },
+  'product-image': { folderName: 'restaurant/products', deliveryType: 'upload', tags: ['wingslab', 'restaurant', 'product'] },
+  'driver-photo': { folderName: 'drivers/photos', deliveryType: 'upload', tags: ['wingslab', 'driver', 'photo'] },
+  'customer-avatar': { folderName: 'customers/avatars', deliveryType: 'upload', tags: ['wingslab', 'customer', 'avatar'] },
+  'menu-image': { folderName: 'menu/carousel', deliveryType: 'upload', tags: ['wingslab', 'menu', 'banner'] },
 };
 
 export type CloudinaryConfig = {
@@ -34,7 +32,6 @@ export type CloudinaryConfig = {
   apiKey: string;
   apiSecret: string;
   publicFolder: string;
-  privateFolder: string;
 };
 
 export function getCloudinaryConfig(): Omit<CloudinaryConfig, 'cloudName' | 'apiKey' | 'apiSecret'> & Partial<Pick<CloudinaryConfig, 'cloudName' | 'apiKey' | 'apiSecret'>> {
@@ -43,7 +40,6 @@ export function getCloudinaryConfig(): Omit<CloudinaryConfig, 'cloudName' | 'api
     apiKey: process.env.CLOUDINARY_API_KEY?.trim() || undefined,
     apiSecret: process.env.CLOUDINARY_API_SECRET?.trim() || undefined,
     publicFolder: process.env.CLOUDINARY_PUBLIC_FOLDER?.trim() || 'wingslab/public',
-    privateFolder: process.env.CLOUDINARY_PRIVATE_FOLDER?.trim() || 'wingslab/private',
   };
 }
 
@@ -71,8 +67,7 @@ function sanitizePathToken(value: string): string {
 function buildCloudinaryFolder(kind: MediaUploadKind, actorId?: string): string {
   const config = getRequiredCloudinaryConfig();
   const definition = cloudinaryKindMap[kind];
-  const root = definition.folderScope === 'public' ? config.publicFolder : config.privateFolder;
-  return [root, definition.folderName, actorId ? sanitizePathToken(actorId) : 'anonymous']
+  return [config.publicFolder, definition.folderName, actorId ? sanitizePathToken(actorId) : 'anonymous']
     .filter(Boolean)
     .join('/');
 }

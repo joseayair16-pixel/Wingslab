@@ -32,7 +32,7 @@
         <!-- Receptor de FCM propio: distingue los mensajes de alarma (data-only)
              y delega el resto en el plugin de Capacitor. -->
         <service
-            android:name=".SaDelMessagingService"
+            android:name=".WingsLabMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -56,6 +56,13 @@
 
     <!-- Internet (WebView + API + socket.io) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Bluetooth clásico: solo dispositivos emparejados, sin escaneo. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- La impresora térmica es un perfil SPP (Bluetooth clásico) opcional:
+         la app debe poder instalarse en equipos sin Bluetooth. -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
     <!-- Geolocalización en vivo del reparto propio/apoyo -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

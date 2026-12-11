@@ -2,6 +2,13 @@ import { UserRole } from '@prisma/client';
 import { buildApp } from '../app';
 import { prisma } from '../config/database';
 
+jest.mock('../services/account-session.service', () => ({
+  ...jest.requireActual('../services/account-session.service'),
+  // Estas suites prueban reglas de negocio; la verificación de sesión HTTP
+  // tiene su propia suite en middleware/account-session-auth.unit.test.ts.
+  verifyAccountSession: jest.fn().mockResolvedValue(true),
+}));
+
 describe('retirar categorías del menú', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let authorization: string;
@@ -10,7 +17,7 @@ describe('retirar categorías del menú', () => {
     authorization = `Bearer ${app.jwt.sign({ sub: 'owner-1', role: UserRole.RESTAURANT })}`;
   });
   beforeEach(() => {
-    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE' } as never);
+    jest.spyOn(prisma.user, 'findUnique').mockResolvedValue({ status: 'ACTIVE', role: 'RESTAURANT' } as never);
     jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({ id: 'restaurant-1', userId: 'owner-1', status: 'ACTIVE' } as never);
   });
   afterEach(() => jest.restoreAllMocks());

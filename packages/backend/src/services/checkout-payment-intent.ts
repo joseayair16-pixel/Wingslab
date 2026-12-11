@@ -38,7 +38,7 @@ export async function claimCheckoutPaymentReconciliation(db: PrismaClient, id: s
   const result = await db.checkoutPaymentIntent.updateMany({
     where: {
       id,
-      state: 'SUBMITTING',
+      state: { in: ['SUBMITTING', 'VERIFIED'] },
       OR: [{ lastReconciledAt: null }, { lastReconciledAt: { lte: new Date(now.getTime() - 10_000) } }],
     },
     data: { lastReconciledAt: now },
@@ -203,7 +203,9 @@ export async function reconcileSubmittedCheckoutPayments(
 ) {
   if (!accessToken) return 0;
   const due = await db.checkoutPaymentIntent.findMany({
-    where: { state: 'SUBMITTING' },
+    // VERIFIED means the provider charge was already validated and persisted,
+    // but order finalization may have failed transiently. Retry settlement too.
+    where: { state: { in: ['SUBMITTING', 'VERIFIED'] } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: Math.min(Math.max(limit, 1), 100),
     select: { id: true, providerOrderId: true },

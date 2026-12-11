@@ -41,7 +41,8 @@ function fixture(stamps: number) {
     loyaltyStamp: { create: jest.fn() },
     loyaltyRedemption: { create: jest.fn() },
     product: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    customer: { findUniqueOrThrow: jest.fn().mockResolvedValue({ user: { name: 'Ana', lastName: 'Prueba' } }) },
+    customer: { findUniqueOrThrow: jest.fn().mockResolvedValue({ userId: 'user-1', user: { name: 'Ana', lastName: 'Prueba' } }) },
+    notificationRetry: { upsert: jest.fn().mockResolvedValue({}) },
     auditLog: { create: jest.fn() },
   };
   const db = {
@@ -68,6 +69,7 @@ test('verifica el progreso de la tarjeta activa y registra solo un sello aunque 
   await expect(registerInPersonStamp(db, request)).resolves.toEqual(first);
   await expect(registerInPersonStamp(db, { ...request, staffUserId: 'another-staff' })).rejects.toMatchObject({ code: 'LOYALTY_CODE_INVALID' });
   expect(tx.loyaltyStamp.create).toHaveBeenCalledTimes(1);
+  expect(tx.notificationRetry.upsert).toHaveBeenCalledTimes(1);
   expect(tx.loyaltyVisit.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 0, scanSessionId: session.id }) });
   expect(tx.product.updateMany).not.toHaveBeenCalled();
   expect(tx.loyaltyRedemption.create).not.toHaveBeenCalled();
@@ -82,6 +84,7 @@ test('en el último sello completa la tarjeta y registra la entrega del premio d
     .resolves.toMatchObject({ stamps: 8, goal: 8, completed: true, rewardDelivered: true });
   expect(tx.loyaltyCard.update).toHaveBeenCalledWith({ where: { id: 'active-card' }, data: expect.objectContaining({ state: 'COMPLETED' }) });
   expect(tx.loyaltyRedemption.create).toHaveBeenCalledWith({ data: expect.objectContaining({ cardId: 'active-card', state: 'COMPLETED' }) });
+  expect(tx.notificationRetry.upsert).toHaveBeenCalledTimes(3);
   expect(tx.product.updateMany).not.toHaveBeenCalled();
 });
 

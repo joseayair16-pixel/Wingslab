@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   waitForNativeBridge,
   saveStoredPushEndpoint,
-  readStoredPushEndpoint,
+  finishPushRegistration,
 } from '@sadel/shared';
 import { getSubscriptionSecrets } from '../lib/subscriptionSecrets';
 import {
@@ -324,6 +324,12 @@ export const usePushNotifications = () => {
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
   }, [isNative, subscribe]);
 
+  useEffect(() => {
+    const reconcile = () => { void subscribe().catch(() => {}); };
+    window.addEventListener('sadel:push-reconcile', reconcile);
+    return () => window.removeEventListener('sadel:push-reconcile', reconcile);
+  }, [subscribe]);
+
   // Un refresh silencioso del JWT cambia la credencial con la que el service
   // worker reportaría una rotación de suscripción. Si no se actualiza, el SW
   // sigue usando el token viejo y el backend responde 401; el re-registro muere.
@@ -387,6 +393,10 @@ async function sendSubscriptionToBackend(subscription: PushSubscription, tokenOv
     throw new Error('Fallo al guardar la suscripción en el backend');
   }
 
+  const result = await response.json();
+  if (!await finishPushRegistration({ apiBase: API_URL, prefix: 'sadel.customer', kind: 'web', identifier: subscription.endpoint, authToken: token, bindingId: result.bindingId })) {
+    throw new Error('La sesión cambió durante el registro de notificaciones.');
+  }
   saveStoredPushEndpoint('sadel.customer', subscription.endpoint);
 }
 

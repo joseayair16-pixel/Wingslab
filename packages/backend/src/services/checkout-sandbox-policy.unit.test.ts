@@ -5,7 +5,7 @@ const authorizedSandbox = {
   WINGSLAB_CHECKOUT_SANDBOX_ROUTES: 'true',
   WINGSLAB_CHECKOUT_RESERVATION_SWEEP: 'true',
   WINGSLAB_CHECKOUT_SANDBOX_CHARGES: 'true',
-  WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'configured',
+  WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'TEST-configured',
 };
 
 describe('sandbox card charging authorization', () => {
@@ -22,5 +22,27 @@ describe('sandbox card charging authorization', () => {
     expect(isSandboxCardChargingEnabled({})).toBe(false);
     expect(isSandboxCardChargingEnabled({ ...authorizedSandbox, WINGSLAB_CHECKOUT_SANDBOX_CHARGES: '1' })).toBe(false);
     expect(isSandboxCardChargingEnabled({ ...authorizedSandbox, WINGSLAB_CHECKOUT_RESERVATION_SWEEP: 'false' })).toBe(false);
+    expect(isSandboxCardChargingEnabled({ ...authorizedSandbox, WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'APP_USR-configured' })).toBe(false);
+  });
+
+  it('requires verified test account identity for APP_USR in local only', () => {
+    const candidate = { ...authorizedSandbox, WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'APP_USR-example' };
+    expect(isSandboxCardChargingEnabled(candidate)).toBe(false);
+    expect(isSandboxCardChargingEnabled({ ...candidate, WINGSLAB_MP_TEST_ACCOUNT_VERIFIED: 'true' })).toBe(true);
+    expect(isSandboxCardChargingEnabled({ ...candidate, WINGSLAB_MP_TEST_ACCOUNT_VERIFIED: 'true', WINGSLAB_ENVIRONMENT: 'production' })).toBe(false);
+  });
+
+  it('permits only explicitly configured TEST credentials on the Railway staging profile', () => {
+    const railwayStaging = {
+      ...authorizedSandbox,
+      WINGSLAB_ENVIRONMENT: 'staging',
+      WINGSLAB_DEPLOYMENT_TARGET: 'railway',
+      WINGSLAB_PROFILE: 'railway',
+      WINGSLAB_RUNTIME_AUTHORIZED: 'railway',
+    };
+    expect(isSandboxCardChargingEnabled(railwayStaging)).toBe(true);
+    expect(isSandboxCardChargingEnabled({ ...railwayStaging, WINGSLAB_ENVIRONMENT: 'production' })).toBe(false);
+    expect(isSandboxCardChargingEnabled({ ...railwayStaging, WINGSLAB_RUNTIME_AUTHORIZED: '' })).toBe(false);
+    expect(isSandboxCardChargingEnabled({ ...railwayStaging, WINGSLAB_PROFILE: 'container' })).toBe(false);
   });
 });

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Solo se aplica al build de depuración. Permite cargar el backend local por
+  http durante el desarrollo (por ejemplo con `adb reverse tcp:3102 tcp:3102`).
+  El build de release conserva el bloqueo de tráfico en claro.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:usesCleartextTraffic="true" />
+</manifest>

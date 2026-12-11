@@ -3,7 +3,8 @@
 import { getWingslabSocketUrl } from '@sadel/shared';
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { requestJson, readStoredSession, forceSessionExpired, handleSocketUnauthorized } from '@sadel/shared';
+import { requestJson, readStoredSession, forceSessionExpired, isSessionInvalidError } from '@sadel/shared';
+import { installSocketRecovery } from '../../../shared/src/socket-recovery';
 import { useStore } from '../store';
 import { useCustomerSounds } from '../hooks/useCustomerSounds';
 
@@ -20,7 +21,7 @@ type DriverArrivedOrder = {
   orderReference: string;
   status: string;
   totalAmount: number;
-  paymentMethod: 'CASH' | 'TRANSFER' | string;
+  paymentMethod: string;
   deliveryPin?: string | null;
   handoverPin?: string | null;
   driverArrivedAtCustomer?: string | null;
@@ -36,20 +37,24 @@ export default function DriverArrivalModal() {
   // Sincroniza la sesión desde el store global y, si está vacío (deep-link directo
   // a una ruta que no pasa por la home), desde localStorage.
   useEffect(() => {
-    if (storeToken && storeSessionUser) {
-      setSession({ token: storeToken, user: storeSessionUser, apiBase: storeApiBase });
-      return;
-    }
-    try {
+    const syncSession = () => {
       const saved = readStoredSession('sadel.customer');
       if (saved.token && saved.user) {
         setSession({ token: saved.token, user: saved.user, apiBase: saved.apiBase || storeApiBase });
       } else {
         setSession(null);
       }
-    } catch {
-      setSession(null);
-    }
+    };
+    syncSession();
+    window.addEventListener('sadel:token-refreshed', syncSession);
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === 'sadel.customer.token') syncSession();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('sadel:token-refreshed', syncSession);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [storeToken, storeSessionUser, storeApiBase]);
 
   const token = session?.token ?? '';
@@ -89,8 +94,13 @@ export default function DriverArrivalModal() {
   // Polling global: detecta la llegada del repartidor sin importar la ruta.
   useEffect(() => {
     if (!token || !sessionUser || sessionUser.role !== 'CUSTOMER' || isDeliveryScreen) return;
+    let active = true;
+    let inFlight = false;
 
     const checkArrival = async () => {
+      const current = readStoredSession('sadel.customer');
+      if (!active || inFlight || current.token !== token || current.user?.id !== sessionUser.id) return;
+      inFlight = true;
       try {
         const res = await requestJson<{
           success: true;
@@ -100,7 +110,8 @@ export default function DriverArrivalModal() {
           path: '/me/pedidos?page=1&limit=15',
           token,
         });
-        if (!res.success || !res.data || !Array.isArray(res.data.items)) return;
+        const latest = readStoredSession('sadel.customer');
+        if (!active || latest.user?.id !== sessionUser.id || !latest.token || !res.success || !res.data || !Array.isArray(res.data.items)) return;
 
         const now = Date.now();
         for (const order of res.data.items) {
@@ -121,8 +132,13 @@ export default function DriverArrivalModal() {
           openArrivalModal(order);
           return; // solo un modal a la vez
         }
-      } catch {
-        // ignore polling errors
+      } catch (error) {
+        if (active && isSessionInvalidError(error)) {
+          active = false;
+          setSession(null);
+        }
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -134,10 +150,11 @@ export default function DriverArrivalModal() {
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      active = false;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [apiBase, token, sessionUser]);
+  }, [apiBase, token, sessionUser, isDeliveryScreen]);
 
   // Socket global: reacción inmediata al evento de llegada (además del polling).
   useEffect(() => {
@@ -161,6 +178,7 @@ export default function DriverArrivalModal() {
       socket.auth = { token: getSocketToken() };
     };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
+    const stopRecovery = installSocketRecovery({ apiBase, storageKey: 'sadel.customer', socket, isActive: () => !cancelled, onLoggedOut: () => forceSessionExpired() });
 
     const sessionUserIdRef = sessionUser.id;
     socket.on('connect', () => {
@@ -171,17 +189,7 @@ export default function DriverArrivalModal() {
       // Token rechazado: intentar renovar y reconectar antes de sentenciar la
       // sesión. Solo un refresh definitivamente inválido cierra sesión; un
       // fallo transitorio deja el polling de respaldo sin formar bucles.
-      if (String((err as Error)?.message || '').includes('UNAUTHORIZED')) {
-        socket.disconnect();
-        void handleSocketUnauthorized({
-          apiBase,
-          storageKey: 'sadel.customer',
-          socket,
-          isActive: () => !cancelled,
-          onLoggedOut: () => forceSessionExpired(),
-        });
-        return;
-      }
+      if (String((err as Error)?.message || '').includes('UNAUTHORIZED')) return;
       // Fallo de conexión: el polling de respaldo sigue cubriendo la llegada del
       // repartidor mientras socket.io reintenta por su cuenta.
       if (process.env.NODE_ENV !== 'production') {
@@ -215,10 +223,11 @@ export default function DriverArrivalModal() {
 
     return () => {
       cancelled = true;
+      stopRecovery();
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       socket.disconnect();
     };
-  }, [apiBase, token, sessionUser]);
+  }, [apiBase, token, sessionUser, isDeliveryScreen]);
 
   if (!modalOpen || !arrivedOrder || isDeliveryScreen) return null;
 
@@ -231,8 +240,6 @@ export default function DriverArrivalModal() {
     localStorage.removeItem('sadel_driver_arrived_order');
     localStorage.removeItem('sadel_persistent_modal');
   };
-
-  const isTransfer = arrivedOrder.paymentMethod === 'TRANSFER';
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-neutral-950/60 backdrop-blur-sm px-4 py-6">
@@ -268,11 +275,9 @@ export default function DriverArrivalModal() {
                 <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
                   arrivedOrder.paymentMethod === 'CASH'
                     ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                    : isTransfer
-                      ? 'bg-white text-neutral-700 border border-neutral-200'
-                      : 'bg-green-100 text-green-800 border border-green-200'
+                  : 'bg-green-100 text-green-800 border border-green-200'
                 }`}>
-                  {arrivedOrder.paymentMethod === 'CASH' ? '💵 Efectivo' : isTransfer ? '🏦 Transferencia' : '💳 Pago Online'}
+                  {arrivedOrder.paymentMethod === 'CASH' ? '💵 Efectivo' : '💳 Tarjeta'}
                 </span>
                 <p className="text-[10px] text-neutral-400 mt-1.5 font-medium">
                   {arrivedOrder.paymentMethod === 'CASH' ? 'Prepara el efectivo exacto' : 'Ya pagado vía app'}

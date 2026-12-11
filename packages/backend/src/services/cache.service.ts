@@ -9,6 +9,9 @@ import { logger } from '../utils/logger';
 const DEFAULT_TTL_SECONDS = 60; // 1 minuto por defecto
 const RESTAURANT_LIST_TTL = 30; // 30 segundos para listas de restaurantes
 const MENU_TTL = 120; // 2 minutos para menús (cambian menos seguido)
+type CacheLoad = { generation: number; promise: Promise<unknown> };
+const inFlightLoads = new Map<string, CacheLoad>();
+const generations = new Map<string, number>();
 
 type CacheableData = string | number | boolean | Record<string, unknown> | Array<unknown> | null;
 
@@ -32,6 +35,36 @@ export async function getCached<T = CacheableData>(
   }
 }
 
+/** Read-through cache with per-key stampede protection and stale-fill fencing. */
+export async function getOrLoadCached<T extends CacheableData>(
+  prefix: string,
+  identifier: string,
+  ttlSeconds: number,
+  load: () => Promise<T>,
+): Promise<T> {
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 300) {
+    throw new Error('[WingsLab] Read-through cache TTL must be between 1 and 300 seconds.');
+  }
+  const key = buildKey(prefix, identifier);
+  const cached = await getCached<T>(prefix, identifier);
+  if (cached !== null) return cached;
+
+  const generation = generations.get(key) || 0;
+  const inFlight = inFlightLoads.get(key);
+  if (inFlight?.generation === generation) return inFlight.promise as Promise<T>;
+
+  const promise = load().then(async (value) => {
+    if ((generations.get(key) || 0) === generation) {
+      await setCache(prefix, identifier, value, ttlSeconds);
+    }
+    return value;
+  }).finally(() => {
+    if (inFlightLoads.get(key)?.promise === promise) inFlightLoads.delete(key);
+  });
+  inFlightLoads.set(key, { generation, promise });
+  return promise;
+}
+
 export async function setCache(
   prefix: string,
   identifier: string,
@@ -50,9 +83,9 @@ export async function setCache(
 
 export async function invalidateCache(prefix: string, identifier: string): Promise<void> {
   try {
-    const redis = getRedis();
     const key = buildKey(prefix, identifier);
-    await redis.del(key);
+    generations.set(key, (generations.get(key) || 0) + 1);
+    await getRedis().del(key);
   } catch (error) {
     logger.warn('[Cache] Error invalidating cache', { prefix, identifier, error });
   }

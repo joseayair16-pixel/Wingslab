@@ -1,173 +1,45 @@
-# Contributing to SaDeL
+# Contribuir a WingsLab
 
-Thank you for your interest in contributing to SaDeL! This document provides guidelines and instructions for contributing.
+Gracias por contribuir. Antes de editar, lee [`AGENTS.md`](AGENTS.md), que
+define el flujo local y las restricciones del repositorio.
 
-## Code of Conduct
+## Flujo de trabajo
 
-- Be respectful and professional
-- No harassment or discrimination
-- Focus on the code, not the person
+1. Confirma el alcance y revisa `git status`; puede haber cambios locales ajenos
+   a tu tarea.
+2. Trabaja únicamente en los paquetes necesarios y conserva el estilo existente.
+3. Ejecuta las pruebas y comprobaciones pertinentes al cambio.
+4. Revisa el diff, `git diff --check` y las rutas/documentos afectados.
+5. Resume qué cambió, qué se validó y qué quedó pendiente.
 
-## Getting Started
+No hagas commit, push, despliegues ni limpieza de imágenes salvo solicitud
+explícita. No ejecutes comandos destructivos sobre datos, volúmenes, backups o
+artefactos locales sin autorización.
 
-1. Fork the repository
-2. Clone your fork: `git clone <your-fork>`
-3. Create a feature branch: `git checkout -b feature/your-feature`
-4. Set up development environment: `npm install && npm run docker:up`
+## Desarrollo local
 
-## Development Workflow
+El comando soportado para iniciar los servicios web y sus dependencias es:
 
-### Before Starting
-
-```bash
-npm install
-npm run lint
-npm run type-check
+```sh
+bash scripts/wingslab-dev.sh all start
 ```
 
-### Making Changes
+Para backend, sigue además las instrucciones en
+[`docs/DESARROLLO_WEB_LOCAL.md`](docs/DESARROLLO_WEB_LOCAL.md).
 
-1. Create a feature branch from `develop`
-2. Make your changes following the code style
-3. Write tests for new functionality
-4. Update documentation if needed
+## Seguridad y datos
 
-### Code Style
+- No imprimas credenciales ni el contenido de `config/wingslab.local.json`.
+- No agregues secretos, tokens, datos personales o dumps a git.
+- No crees pedidos reales ni envíes notificaciones de prueba sin autorización.
+- No cambies a producción, reconstruyas imágenes ni edites `runtime.env` para
+  un cambio de código ordinario.
+- Trata archivos ignorados y no versionados como posible trabajo local del
+  usuario; inspecciónalos antes de modificar o quitar.
 
-- **TypeScript**: Strict mode enabled, no `any` types
-- **Formatting**: Use Prettier (automatic with pre-commit)
-- **Linting**: Follow ESLint rules
-- **Naming**: camelCase for variables/functions, PascalCase for classes/types
+## Pruebas
 
-### Commit Messages
-
-Follow conventional commits:
-
-```
-feat: add new feature
-fix: fix bug
-docs: update documentation
-style: formatting changes
-refactor: code restructuring
-test: add/update tests
-chore: maintenance tasks
-```
-
-Example:
-```
-feat(orders): add real-time order notifications
-
-- Implement Socket.io events for order status
-- Add notification service
-- Update order schema
-```
-
-### Testing
-
-```bash
-npm run test
-npm run test:watch
-npm run test:coverage
-```
-
-- Write tests for new features
-- Maintain >80% code coverage
-- Update tests when modifying existing code
-
-### Linting & Formatting
-
-```bash
-npm run lint
-npm run lint -- --fix
-npm run format
-```
-
-## Pull Request Process
-
-1. Ensure all tests pass: `npm run test`
-2. Ensure code is formatted: `npm run format`
-3. Ensure no linting errors: `npm run lint`
-4. Ensure types are correct: `npm run type-check`
-5. Update docs if necessary
-6. Submit PR with descriptive title and description
-
-### PR Template
-
-```markdown
-## Description
-Brief description of changes
-
-## Type of Change
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Breaking change
-- [ ] Documentation update
-
-## Related Issues
-Fixes #(issue number)
-
-## Testing
-How to test these changes
-
-## Checklist
-- [ ] Code follows style guidelines
-- [ ] Tests added/updated
-- [ ] Documentation updated
-- [ ] No breaking changes
-```
-
-## Branch Naming
-
-- `feature/description`: New features
-- `bugfix/description`: Bug fixes
-- `docs/description`: Documentation
-- `refactor/description`: Code refactoring
-
-## Release Process
-
-1. Update version in `package.json`
-2. Update CHANGELOG.md
-3. Create git tag: `git tag v1.0.0`
-4. Build and push Docker images
-5. Deploy to production
-
-## Reporting Issues
-
-### Bug Reports
-
-Include:
-- Description of the bug
-- Steps to reproduce
-- Expected behavior
-- Actual behavior
-- Screenshots/logs if applicable
-- Environment (OS, Node version, etc.)
-
-### Feature Requests
-
-Include:
-- Use case/motivation
-- Proposed solution
-- Alternatives considered
-- Additional context
-
-## Documentation
-
-- Keep README.md updated
-- Add JSDoc comments to functions
-- Update API documentation
-- Add examples for complex features
-
-## Questions?
-
-- Open a discussion on GitHub
-- Check existing issues/discussions
-- Read architecture docs
-
-## License
-
-By contributing, you agree that your contributions will be licensed under the project's license.
-
----
-
-Thank you for contributing to SaDeL! 🚀
+Elige pruebas proporcionales al cambio y reporta cualquier suite que no se haya
+podido ejecutar. Los flujos que requieran servicios, cuentas, dispositivos o
+proveedores reales deben realizarse únicamente con autorización y en el entorno
+apropiado.

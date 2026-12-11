@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../errors/app-error';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { loyaltyDiscount } from './loyalty-policy';
+import { enqueueLoyaltyNotification } from './loyalty-notification.service';
 
 export const LOYALTY_KEY = 'wingslab.restaurant.loyalty.v1';
 type Tx = Prisma.TransactionClient;
@@ -62,14 +63,17 @@ export async function reconcileLoyalty(tx: Tx, customerId: string, program: Prog
     }
     await tx.$executeRaw`INSERT INTO "LoyaltyStamp" (id,"cardId","orderId","earnedAt") VALUES (${randomUUID()},${card.id},${order.id},${order.earnedAt})`;
     card.stamps++;
+    await enqueueLoyaltyNotification(tx, customerId, 'stamp', order.id, card.stamps, card.goal);
     if (card.stamps === card.goal) {
       await tx.$executeRaw`UPDATE "LoyaltyCard" SET state='COMPLETED',"completedAt"=${order.earnedAt} WHERE id=${card.id}`;
       card.state = 'COMPLETED';
+      await enqueueLoyaltyNotification(tx, customerId, 'completed', order.id);
     }
   }
-  await tx.$executeRaw`UPDATE "LoyaltyRedemption" r SET state='COMPLETED',"completedAt"=COALESCE(o."deliveredAt",o."completedAt",o."pickedUpAt",o."updatedAt")
+  const redeemed = await tx.$queryRaw<Array<{ orderId: string }>>`UPDATE "LoyaltyRedemption" r SET state='COMPLETED',"completedAt"=COALESCE(o."deliveredAt",o."completedAt",o."pickedUpAt",o."updatedAt")
     FROM "Order" o,"LoyaltyCard" c WHERE r."orderId"=o.id AND r."cardId"=c.id AND c."restaurantId"=${RESTAURANT_ID} AND c."customerId"=${customerId}
-    AND r.state='RESERVED' AND o."paymentStatus"::text='COMPLETED' AND o."noShowReleasedAt" IS NULL AND (o.status::text IN ('DELIVERED','COMPLETED') OR (o.status::text='PICKED_UP' AND o."fulfillmentType"::text='PICKUP'))`;
+    AND r.state='RESERVED' AND o."paymentStatus"::text='COMPLETED' AND o."noShowReleasedAt" IS NULL AND (o.status::text IN ('DELIVERED','COMPLETED') OR (o.status::text='PICKED_UP' AND o."fulfillmentType"::text='PICKUP')) RETURNING r."orderId"`;
+  for (const redemption of redeemed) await enqueueLoyaltyNotification(tx, customerId, 'reward', redemption.orderId);
   return cards(tx, customerId);
 }
 
@@ -92,13 +96,15 @@ export async function loyaltyState(tx: Tx, customerId: string) {
   return { program, list, reserved, available, open, next, eligible: program.enabled && !reserved && !!next && (next.state === 'COMPLETED' || next.stamps === next.goal - 1) };
 }
 
-export async function findLoyaltyGift(tx: Tx, productId: string | null) {
+export async function findLoyaltyGift(tx: Tx, productId: string | null, allowRequiredOptions = false) {
   if (!productId) return null;
+  // El catálogo usa disponibilidad manual: trackStock y stock son históricos,
+  // no una reserva ni una garantía de existencias para este flujo.
   const product = await tx.product.findFirst({
     where: { id: productId, restaurantId: RESTAURANT_ID, isAvailable: true, deleted: false, sellBy: 'UNIT', isAdultOnly: false },
     select: { id: true, name: true, trackStock: true, stock: true, optionGroups: { select: { minSelection: true } } },
   });
-  if (!product || product.optionGroups.some(group => group.minSelection > 0)) return null;
+  if (!product || (!allowRequiredOptions && product.optionGroups.some(group => group.minSelection > 0))) return null;
   return { id: product.id, name: product.name, trackStock: product.trackStock, stock: product.stock };
 }
 
@@ -112,12 +118,12 @@ export async function loyaltyQuote(tx: Tx, customerId: string, subtotalCents: nu
   let gift: { id: string; name: string; trackStock: boolean; stock: number } | null = null;
   let discountCents = 0;
   if (card.rewardKind === 'PRODUCT') {
-    gift = await findLoyaltyGift(tx, card.rewardProductId);
+    gift = await findLoyaltyGift(tx, card.rewardProductId, true);
     if (!gift) return { eligible: false as const, reason: 'El producto de regalo no está disponible ahora. Tu recompensa se conserva.' };
   } else {
     discountCents = loyaltyDiscount({ subtotalCents, kind: card.rewardKind === 'AMOUNT' ? 'amount' : 'percent', value: card.rewardValue!, otherPromotionApplied: false });
   }
-  return { eligible: true as const, cardId: card.id, discountCents, gift, rewardDescription: card.rewardDescription, terms: card.terms };
+  return { eligible: true as const, eligibility: card.state === 'COMPLETED' ? 'earned' as const : 'completing' as const, cardId: card.id, discountCents, gift, rewardDescription: card.rewardDescription, terms: card.terms };
 }
 
 export async function reserveRuntimeReward(tx: Tx, customerId: string, orderId: string, quote: { cardId: string; discountCents: number }) {

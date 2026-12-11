@@ -76,7 +76,7 @@ describe('orderIntent — identidad de intentos de compra', () => {
     const variants: Array<Record<string, unknown>> = [
       { restaurantId: 'rest-2' },
       { fulfillmentType: 'PICKUP' },
-      { paymentMethod: 'TRANSFER' },
+      { paymentMethod: 'CREDIT_CARD' },
       { notes: 'otro texto' },
       { promoCode: 'PROMO10' },
       { items: [{ productId: 'p1', quantity: 3, optionIds: ['o2', 'o1'] }, { productId: 'p2', quantity: 1, specialInstructions: 'sin sal' }] },
@@ -96,6 +96,26 @@ describe('orderIntent — identidad de intentos de compra', () => {
     );
     const delivery = buildOrderIntentSignature(orderIntentFromRequestBody(baseBody));
     expect(pickup).not.toBe(delivery);
+  });
+
+  it('incluye la selección de lealtad y todos sus importes en la firma', () => {
+    const loyalty = { cardId: 'card-1', discountCents: 100, expectedTotalCents: 900 };
+    const signature = (selection?: typeof loyalty | null) =>
+      buildOrderIntentSignature(orderIntentFromRequestBody({ ...baseBody, loyalty: selection }));
+    expect(signature(null)).toBe(signature());
+    expect(signature(loyalty)).not.toBe(signature());
+    expect(signature({ ...loyalty, cardId: 'card-2' })).not.toBe(signature(loyalty));
+    expect(signature({ ...loyalty, discountCents: 0 })).not.toBe(signature(loyalty));
+    expect(signature({ ...loyalty, expectedTotalCents: 1000 })).not.toBe(signature(loyalty));
+    expect(signature({ expectedTotalCents: 900, cardId: 'card-1', discountCents: 100 })).toBe(signature(loyalty));
+  });
+
+  it('la firma distingue opciones y nota del regalo sin depender del orden', () => {
+    const loyalty = { cardId: 'card-1', discountCents: 0, expectedTotalCents: 900, optionIds: ['b', 'a'], specialInstructions: ' salsa aparte ' };
+    const signature = (value: typeof loyalty) => buildOrderIntentSignature(orderIntentFromRequestBody({ ...baseBody, loyalty: value }));
+    expect(signature(loyalty)).toBe(signature({ ...loyalty, optionIds: ['a', 'b'], specialInstructions: 'salsa aparte' }));
+    expect(signature(loyalty)).not.toBe(signature({ ...loyalty, optionIds: ['a'] }));
+    expect(signature(loyalty)).not.toBe(signature({ ...loyalty, specialInstructions: 'sin salsa' }));
   });
 
   it('el hash es determinista y no expone el contenido', () => {

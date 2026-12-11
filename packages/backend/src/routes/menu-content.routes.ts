@@ -5,7 +5,7 @@ import { authenticate, authorize, getAuthenticatedUser } from '../middleware/aut
 import { prisma } from '../config/database';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { menuContentSchema, visibleMenuContent } from '../services/menu-content-policy';
-import { readMenuContent, readMenuImage, saveMenuContent, saveMenuImage } from '../services/menu-content.service';
+import { readMenuContent, readPublicMenuContent, readMenuImage, saveMenuContent, saveMenuImage } from '../services/menu-content.service';
 
 type MenuImage = { bytes: Buffer; contentType: string };
 const IMAGE_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -67,7 +67,7 @@ export async function registerMenuContentRoutes(app: FastifyInstance) {
       customer = getAuthenticatedUser(request).role === UserRole.CUSTOMER;
     }
     reply.header('Cache-Control', 'no-store');
-    const content = await readMenuContent();
+    const content = await readPublicMenuContent();
     return { success: true, data: visibleMenuContent(content.items, customer) };
   });
   app.get('/public/menu-images/:id', async (request, reply) => {

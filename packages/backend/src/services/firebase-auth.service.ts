@@ -2,6 +2,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { getBackendConfiguration } from '../config/env';
 
 const FIREBASE_AUTH_APP_NAME = 'wingslab-phone-auth';
+const FIREBASE_VERIFY_TIMEOUT_MS = 8000;
 const INVALID_FIREBASE_TOKEN_CODES = new Set([
   'auth/argument-error',
   'auth/id-token-expired',
@@ -23,6 +24,35 @@ export class FirebaseAuthNotConfiguredError extends Error {
     super('Firebase phone authentication is not configured.');
     this.name = 'FirebaseAuthNotConfiguredError';
   }
+}
+
+export class FirebaseAuthTimeoutError extends Error {
+  constructor() {
+    super('Firebase phone token verification timed out.');
+    this.name = 'FirebaseAuthTimeoutError';
+  }
+}
+
+/**
+ * A Google outage must not hold an HTTP request open indefinitely. The
+ * underlying promise keeps running, but the caller fails fast and the user
+ * can retry without waiting for the socket timeout.
+ */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new FirebaseAuthTimeoutError()), timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 export function isFirebaseAuthConfigured(): boolean {
@@ -59,7 +89,8 @@ async function getFirebaseAdminAuth() {
 export async function verifyFirebasePhoneToken(idToken: string): Promise<VerifiedFirebasePhone | null> {
   let decoded: DecodedIdToken;
   try {
-    decoded = await (await getFirebaseAdminAuth()).verifyIdToken(idToken, true);
+    const auth = await getFirebaseAdminAuth();
+    decoded = await withTimeout(auth.verifyIdToken(idToken, true), FIREBASE_VERIFY_TIMEOUT_MS);
   } catch (error) {
     const code = typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)

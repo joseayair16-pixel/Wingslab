@@ -37,13 +37,11 @@ describe('isNativeOrderAlarmRinging', () => {
 
   it('devuelve false de inmediato en navegador/PWA, sin esperar el margen de gracia', async () => {
     setCapacitor({ native: false, plugin: null });
-    const inicio = Date.now();
     const { isNativeOrderAlarmRinging } = await import('./native');
+    const timer = jest.spyOn(globalThis, 'setTimeout');
     const ringing = await isNativeOrderAlarmRinging();
-    // El margen de gracia por defecto es 1200 ms: si se aplicara en web, esta
-    // aserción fallaría.
     expect(ringing).toBe(false);
-    expect(Date.now() - inicio).toBeLessThan(100);
+    expect(timer).not.toHaveBeenCalled();
   });
 
   it('devuelve true cuando el plugin confirma que la alarma nativa está sonando', async () => {
@@ -58,9 +56,9 @@ describe('isNativeOrderAlarmRinging', () => {
     const plugin: FakePlugin = { isRinging: jest.fn().mockResolvedValue({ ringing: true }) };
     setCapacitor({ native: true, plugin });
     const { isNativeOrderAlarmRinging } = await import('./native');
-    const inicio = Date.now();
+    const timer = jest.spyOn(globalThis, 'setTimeout');
     await expect(isNativeOrderAlarmRinging()).resolves.toBe(true);
-    expect(Date.now() - inicio).toBeLessThan(100);
+    expect(timer).not.toHaveBeenCalled();
     expect(plugin.isRinging).toHaveBeenCalledTimes(1);
   });
 

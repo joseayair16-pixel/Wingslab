@@ -10,9 +10,46 @@ type Props = {
   selectedId: string | null;
   onSelect: (card: SavedCard | null) => void;
   onLoadingChange: (loading: boolean) => void;
+  onAvailabilityChange: (available: boolean) => void;
 };
 
-export default function SavedCardSelector({ apiBase, token, selectedId, onSelect, onLoadingChange }: Props) {
+function RemoveCardDialog({ card, removing, error, onCancel, onConfirm }: {
+  card: SavedCard;
+  removing: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, []);
+
+  return (
+    <dialog ref={dialogRef} aria-labelledby="remove-card-title" aria-describedby="remove-card-description"
+      onCancel={event => { event.preventDefault(); if (!removing) onCancel(); }}
+      className="w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-xl backdrop:bg-black/50 dark:border-white/10 dark:bg-zinc-900 dark:text-white">
+      <h2 id="remove-card-title" className="text-lg font-bold">¿Quitar tarjeta?</h2>
+      <p id="remove-card-description" className="mt-2 text-sm text-neutral-600 dark:text-zinc-300">
+        Se quitará {card.paymentMethod.name} terminada en {card.lastFourDigits} de tus tarjetas guardadas.
+      </p>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-600 dark:text-rose-300">{error}</p>}
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" autoFocus disabled={removing} onClick={onCancel}
+          className="min-h-11 rounded-xl border border-neutral-300 px-4 text-sm font-semibold disabled:opacity-50 dark:border-zinc-600">Cancelar</button>
+        <button type="button" disabled={removing} onClick={onConfirm}
+          className="min-h-11 rounded-xl bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50">
+          {removing ? 'Quitando…' : 'Sí, quitar'}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+export default function SavedCardSelector({ apiBase, token, selectedId, onSelect, onLoadingChange, onAvailabilityChange }: Props) {
   const [cards, setCards] = useState<SavedCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -23,9 +60,11 @@ export default function SavedCardSelector({ apiBase, token, selectedId, onSelect
   const selectedIdRef = useRef(selectedId);
   const onSelectRef = useRef(onSelect);
   const onLoadingChangeRef = useRef(onLoadingChange);
+  const onAvailabilityChangeRef = useRef(onAvailabilityChange);
   selectedIdRef.current = selectedId;
   onSelectRef.current = onSelect;
   onLoadingChangeRef.current = onLoadingChange;
+  onAvailabilityChangeRef.current = onAvailabilityChange;
 
   async function removeCard(card: SavedCard) {
     setRemoving(true);
@@ -51,6 +90,7 @@ export default function SavedCardSelector({ apiBase, token, selectedId, onSelect
   const load = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     onLoadingChangeRef.current(true);
+    onAvailabilityChangeRef.current(false);
     setError(false);
     try {
       const response = await fetch(`${apiBase}/me/payment-methods/cards`, {
@@ -62,9 +102,13 @@ export default function SavedCardSelector({ apiBase, token, selectedId, onSelect
       if (!response.ok || !result.success || !Array.isArray(result.data)) throw new Error('unavailable');
       const safeCards = result.data as SavedCard[];
       setCards(safeCards);
+      onAvailabilityChangeRef.current(true);
       if (selectedIdRef.current && !safeCards.some(card => card.id === selectedIdRef.current)) onSelectRef.current(null);
     } catch {
-      if (!signal.aborted) setError(true);
+      if (!signal.aborted) {
+        setError(true);
+        onSelectRef.current(null);
+      }
     } finally {
       if (!signal.aborted) {
         setLoading(false);
@@ -92,16 +136,11 @@ export default function SavedCardSelector({ apiBase, token, selectedId, onSelect
   }
 
   if (error) {
-    return <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/10">
-      <p role="alert" className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">No pudimos cargar tus tarjetas guardadas.</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <button type="button" onClick={() => setRevision(value => value + 1)} className="inline-flex min-h-10 items-center gap-2 text-xs font-bold text-amber-900 underline decoration-amber-400 underline-offset-2 dark:text-amber-100">
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Reintentar
-        </button>
-        <button type="button" onClick={() => onSelect(null)} className="min-h-10 text-xs font-semibold text-amber-900 underline underline-offset-2 dark:text-amber-100">
-          Usar una tarjeta nueva
-        </button>
-      </div>
+    return <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 text-xs leading-relaxed text-neutral-600 dark:border-white/10 dark:bg-zinc-800/50 dark:text-zinc-300">
+      <p role="status">Puedes continuar con una tarjeta nueva. Tus tarjetas guardadas no están disponibles por ahora.</p>
+      <button type="button" onClick={() => setRevision(value => value + 1)} className="mt-2 inline-flex min-h-10 items-center gap-2 font-semibold underline underline-offset-2">
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Reintentar tarjetas guardadas
+      </button>
     </div>;
   }
 
@@ -114,43 +153,41 @@ export default function SavedCardSelector({ apiBase, token, selectedId, onSelect
         const selected = selectedId === card.id;
         return (
           <div key={card.id}>
-          <label className={`relative flex min-h-[68px] cursor-pointer items-center gap-3 rounded-2xl border p-3.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--accent)]/40 ${
-            selected
-              ? 'border-[var(--accent)] bg-[var(--accent)]/[0.06] ring-1 ring-[var(--accent)]/20'
-              : 'border-neutral-200/80 bg-white hover:border-neutral-300 dark:border-white/10 dark:bg-zinc-900 dark:hover:border-white/20'
-          }`}>
-            <input type="radio" name="saved-payment-card" value={card.id} checked={selected}
-              onChange={() => onSelect(card)} className="sr-only left-0 top-0" aria-label={`${card.paymentMethod.name}, termina en ${card.lastFourDigits}`} />
-            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${selected ? 'bg-[var(--accent)] text-white' : 'bg-neutral-100 text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300'}`}>
-              <CreditCard className="h-5 w-5" strokeWidth={1.7} aria-hidden="true" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-bold text-neutral-900 dark:text-white">{card.paymentMethod.name} <span className="font-medium text-neutral-500 dark:text-zinc-400">•••• {card.lastFourDigits}</span></span>
-              <span className="mt-0.5 block text-[11px] text-neutral-500 dark:text-zinc-400">
-                {card.expirationMonth && card.expirationYear ? `Vence ${String(card.expirationMonth).padStart(2, '0')}/${String(card.expirationYear).slice(-2)}` : 'Tarjeta guardada en Mercado Pago'}
-              </span>
-            </span>
-            <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-neutral-300 dark:border-zinc-600'}`}>
-              {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-            </span>
-          </label>
-          {pendingRemoval === card.id ? (
-            <div className="mt-1 flex items-center justify-end gap-2 px-1">
-              <span className="mr-auto text-[11px] text-neutral-500 dark:text-zinc-400">¿Quitar esta tarjeta?</span>
-              <button type="button" disabled={removing} onClick={() => setPendingRemoval(null)} className="min-h-9 px-2 text-xs font-semibold text-neutral-600 underline dark:text-zinc-300">Cancelar</button>
-              <button type="button" disabled={removing} onClick={() => void removeCard(card)} className="min-h-9 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white disabled:opacity-50">{removing ? 'Quitando…' : 'Sí, quitar'}</button>
+            <div className="flex items-stretch gap-2">
+              <label className={`relative flex min-h-[68px] min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-2xl border p-3.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--accent)]/40 ${
+                selected
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/[0.06] ring-1 ring-[var(--accent)]/20'
+                  : 'border-neutral-200/80 bg-white hover:border-neutral-300 dark:border-white/10 dark:bg-zinc-900 dark:hover:border-white/20'
+              }`}>
+                <input type="radio" name="saved-payment-card" value={card.id} checked={selected}
+                  onChange={() => onSelect(card)} className="sr-only left-0 top-0" aria-label={`${card.paymentMethod.name}, termina en ${card.lastFourDigits}`} />
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${selected ? 'bg-[var(--accent)] text-white' : 'bg-neutral-100 text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300'}`}>
+                  <CreditCard className="h-5 w-5" strokeWidth={1.7} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold text-neutral-900 dark:text-white">{card.paymentMethod.name} <span className="font-medium text-neutral-500 dark:text-zinc-400">•••• {card.lastFourDigits}</span></span>
+                  <span className="mt-0.5 block text-[11px] text-neutral-500 dark:text-zinc-400">
+                    {card.expirationMonth && card.expirationYear ? `Vence ${String(card.expirationMonth).padStart(2, '0')}/${String(card.expirationYear).slice(-2)}` : 'Tarjeta guardada en Mercado Pago'}
+                  </span>
+                </span>
+                <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${selected ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-neutral-300 dark:border-zinc-600'}`}>
+                  {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                </span>
+              </label>
+                <button type="button" onClick={() => { setRemoveError(''); setPendingRemoval(card.id); }}
+                  aria-label={`Quitar ${card.paymentMethod.name} que termina en ${card.lastFourDigits}`}
+                  title="Quitar tarjeta"
+                  className="inline-flex h-11 w-11 shrink-0 self-center items-center justify-center rounded-xl border border-rose-500 bg-white text-rose-600 transition-colors hover:border-rose-700 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 dark:border-rose-500 dark:bg-zinc-900 dark:text-rose-400 dark:hover:border-rose-400 dark:hover:bg-rose-950/40 dark:focus-visible:ring-offset-zinc-900">
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </button>
             </div>
-          ) : (
-            <button type="button" onClick={() => { setRemoveError(''); setPendingRemoval(card.id); }}
-              aria-label={`Quitar ${card.paymentMethod.name} que termina en ${card.lastFourDigits}`}
-              className="ml-1 mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-900/40 dark:focus-visible:ring-offset-zinc-900">
-              <Trash2 className="h-4 w-4" aria-hidden="true" /> Quitar tarjeta
-            </button>
-          )}
+            {pendingRemoval === card.id ? (
+              <RemoveCardDialog card={card} removing={removing} error={removeError}
+                onCancel={() => setPendingRemoval(null)} onConfirm={() => void removeCard(card)} />
+            ) : null}
           </div>
         );
       })}
-      {removeError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{removeError}</p>}
       <button type="button" onClick={() => onSelect(null)} aria-pressed={!selectedId}
         className={`flex min-h-[64px] w-full items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-900 ${
           !selectedId ? 'border-[var(--accent)] bg-[var(--accent)]/[0.06] text-neutral-900 dark:text-white' : 'border-neutral-200/80 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5'

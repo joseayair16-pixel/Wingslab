@@ -3,7 +3,7 @@
 import { ChevronDown, House, Route as RouteIcon, Store } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ensureGoogleMapsScript } from '../lib/googleMaps';
-import { fetchIncomingRoute } from '../lib/incomingRoute';
+import { loadIncomingRoute } from '../lib/incomingRoute';
 
 type Props = {
   originLatitude?: number | null;
@@ -88,7 +88,7 @@ export function IncomingRouteDistance({ originLatitude, originLongitude, destina
   const mapId = useId();
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const origin = toPoint(originLatitude, originLongitude);
     const destination = toPoint(destinationLatitude, destinationLongitude);
     setPreview(null);
@@ -101,29 +101,30 @@ export function IncomingRouteDistance({ originLatitude, originLongitude, destina
     }
 
     setLoading(true);
-    const timeout = window.setTimeout(() => {
-      setLoading(false);
-      setError('La consulta de Google Maps tardó demasiado. Comprueba la conexión e intenta de nuevo.');
-    }, 18000);
     void (async () => {
       try {
-        const google = await ensureGoogleMapsScript();
-        if (cancelled) return;
-        if (!google) throw new Error('No se pudo cargar Google Maps. Comprueba la conexión o la configuración de Maps.');
-        setPreview({ google, origin, destination, route: null });
-        const route = await fetchIncomingRoute(google, origin, destination);
-        if (cancelled) return;
+        const { google, route } = await loadIncomingRoute(
+          ensureGoogleMapsScript, origin, destination, controller.signal,
+          (readyGoogle) => setPreview({ google: readyGoogle, origin, destination, route: null }),
+        );
+        if (controller.signal.aborted) return;
         setError('');
         setPreview({ google, origin, destination, route });
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : 'No se pudo calcular la ruta.');
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'No se pudo calcular la ruta.');
       } finally {
-        window.clearTimeout(timeout);
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
-    return () => { cancelled = true; window.clearTimeout(timeout); };
+    return () => controller.abort();
   }, [originLatitude, originLongitude, destinationLatitude, destinationLongitude, attempt]);
+
+  useEffect(() => {
+    if (!error || loading || !toPoint(originLatitude, originLongitude) || !toPoint(destinationLatitude, destinationLongitude)) return;
+    const retryWhenOnline = () => setAttempt(value => value + 1);
+    window.addEventListener('online', retryWhenOnline);
+    return () => window.removeEventListener('online', retryWhenOnline);
+  }, [error, loading, originLatitude, originLongitude, destinationLatitude, destinationLongitude]);
 
   const distance = preview?.route?.distanceMeters;
   return (
@@ -142,7 +143,12 @@ export function IncomingRouteDistance({ originLatitude, originLongitude, destina
           <button type="button" onClick={() => setAttempt(value => value + 1)} className="min-h-11 rounded-lg px-2 text-xs font-bold text-red-700 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700">Reintentar ruta</button>
         )}
       </div>
-      {error && <p className="text-xs text-neutral-600" role="status">{error}</p>}
+      {error && (
+        <details className="text-xs text-neutral-600">
+          <summary className="w-fit cursor-pointer rounded font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700">Detalles de la ruta</summary>
+          <p className="mt-1" role="status">{error}</p>
+        </details>
+      )}
       <div id={mapId} hidden={!expanded}>
         {mapVisibility !== 'unopened' && preview && <RouteMap preview={preview} />}
       </div>

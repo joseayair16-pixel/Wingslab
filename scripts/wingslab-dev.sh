@@ -5,6 +5,11 @@ cd "$(dirname "$0")/.."
 BASE="infrastructure/runtime"
 APP="${1:-}"
 ACTION="${2:-}"
+OPTION="${3:-}"
+if [[ $# -gt 3 ]] || [[ -n "$OPTION" && ( "$APP" != "backend" || "$ACTION" != "start" || ( "$OPTION" != "--synthetic-driver-lab" && "$OPTION" != "--local-driver-writers-controlled" && "$OPTION" != "--standard" ) ) ]]; then
+  echo "Opción no válida; las opciones de reparto solo se admiten para backend start."
+  exit 2
+fi
 if [[ -z "$APP" || -z "$ACTION" ]]; then
   echo "Usage: $0 {all|customer|restaurant|backend} {start|logs|prod|compile}"
   exit 2
@@ -24,6 +29,18 @@ if [[ "$APP" == "backend" && "$ACTION" == "compile" ]]; then
   echo "Backend dist recompiled; the container restarts automatically."
   exit 0
 fi
+if [[ "$APP" == "backend" && "$ACTION" == "start" && -z "$OPTION" ]]; then
+  # Do not silently close an explicitly enabled delivery mode, nor silently
+  # renew its operator authorization. Require an explicit choice instead.
+  current_command=$(docker --context desktop-linux inspect --format '{{json .Config.Cmd}}' wingslab-2b-backend-1 2>/dev/null || true)
+  case "$current_command" in
+    *--synthetic-driver-lab*|*--local-driver-writers-controlled*)
+      echo "El backend tiene un modo de reparto local activo; el reinicio normal lo cerraría."
+      echo "Para conservarlo, reinicia con su misma opción explícita. Para cerrarlo, usa backend start --standard."
+      exit 1
+      ;;
+  esac
+fi
 OVERLAY="$BASE/compose.${APP}-dev.yml"
 [[ -f "$OVERLAY" ]] || { echo "Unknown app: $APP"; exit 2; }
 COMMON_ARGS=(
@@ -36,6 +53,11 @@ COMMON_ARGS=(
   --profile approved-backend
   --profile "approved-${APP}"
 )
+if [[ "$OPTION" == "--synthetic-driver-lab" ]]; then
+  COMMON_ARGS+=(-f "$BASE/compose.backend-qr-dev.yml")
+elif [[ "$OPTION" == "--local-driver-writers-controlled" ]]; then
+  COMMON_ARGS+=(-f "$BASE/compose.backend-driver-local.yml")
+fi
 case "$ACTION" in
   start)
     # Host ports (3101-3103) are published only by `edge`, and `--no-deps`

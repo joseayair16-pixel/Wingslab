@@ -1,7 +1,10 @@
 import { Prisma, UserRole } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { logger } from '../utils/logger';
+import { MercadoPagoCustomerHttpError } from '../services/mercado-pago-customer';
 import bcryptjs from 'bcryptjs';
+import { changePassword } from '../services/change-password.service';
 import crypto from 'node:crypto';
 
 import { prisma } from '../config/database';
@@ -20,6 +23,7 @@ import {
   saveMercadoPagoCard, sandboxPayerEmail,
 } from '../services/mercado-pago-customer';
 import { saveCardRequestSchema } from '../services/saved-card-policy';
+import { forgetSavedCardRemoval, isSavedCardRemoved, listRemovedSavedCardIds, markSavedCardRemoved } from '../services/saved-card-removal.service';
 
 const updatePreferencesSchema = z.object({
   deliveryPreference: z
@@ -116,12 +120,13 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
         try {
           const profile = await prisma.customer.findUnique({
             where: { userId: getAuthenticatedUser(request).sub },
-            select: { mercadoPagoCustomerId: true },
+            select: { id: true, mercadoPagoCustomerId: true },
           });
           if (!profile) return reply.code(404).send({ success: false, error: { code: 'CUSTOMER_NOT_FOUND', message: 'No se encontró la cuenta.' } });
           if (!profile.mercadoPagoCustomerId) return reply.send({ success: true, data: [] });
           const cards = await listMercadoPagoCards(mpSandboxToken, profile.mercadoPagoCustomerId);
-          return reply.send({ success: true, data: cards.map(card => ({
+          const removed = await listRemovedSavedCardIds(prisma, profile.id);
+          return reply.send({ success: true, data: cards.filter(card => !removed.has(card.id)).map(card => ({
             id: card.id, lastFourDigits: card.last_four_digits,
             expirationMonth: card.expiration_month ?? null, expirationYear: card.expiration_year ?? null,
             paymentMethod: { id: card.payment_method.id, name: card.payment_method.name ?? card.payment_method.id, type: card.payment_method.payment_type_id },
@@ -136,6 +141,7 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
         reply.header('Cache-Control', 'no-store');
         const body = saveCardRequestSchema.safeParse(request.body);
         if (!body.success) return reply.code(400).send({ success: false, error: { code: 'CARD_CONSENT_REQUIRED', message: 'Confirma que quieres guardar la tarjeta para futuras compras.' } });
+        let stage = 'profile';
         try {
           const userId = getAuthenticatedUser(request).sub;
           const profile = await prisma.customer.findUnique({
@@ -145,18 +151,25 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
 
           // Serialize external customer creation per local profile; the provider
           // call is deliberately bounded by its timeout and no card token is stored.
+          stage = 'customer_link';
           const customerId = await prisma.$transaction(async tx => {
             await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${profile.id} FOR UPDATE`;
             const current = await tx.customer.findUnique({ where: { id: profile.id }, select: { mercadoPagoCustomerId: true } });
             if (current?.mercadoPagoCustomerId) return current.mercadoPagoCustomerId;
             const [firstName, ...lastNameParts] = profile.user.name.trim().split(/\s+/);
             const email = sandboxPayerEmail(profile.id);
-            const mpCustomer = await findMercadoPagoCustomer(mpSandboxToken, email) ??
-              await createMercadoPagoCustomer(mpSandboxToken, email, firstName, lastNameParts.join(' ') || profile.user.lastName?.trim() || undefined);
+            stage = 'customer_search';
+            let mpCustomer = await findMercadoPagoCustomer(mpSandboxToken, email);
+            if (!mpCustomer) {
+              stage = 'customer_create';
+              mpCustomer = await createMercadoPagoCustomer(mpSandboxToken, email, firstName, lastNameParts.join(' ') || profile.user.lastName?.trim() || undefined);
+            }
+            stage = 'customer_link';
             await tx.customer.update({ where: { id: profile.id }, data: { mercadoPagoCustomerId: mpCustomer.id } });
             return mpCustomer.id;
           }, { timeout: 15_000 });
 
+          stage = 'card_save';
           const card = await saveMercadoPagoCard(mpSandboxToken, customerId, body.data.cardToken);
           return reply.code(201).send({ success: true, data: {
             id: card.id, lastFourDigits: card.last_four_digits, expirationMonth: card.expiration_month ?? null,
@@ -164,6 +177,11 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
             paymentMethod: { id: card.payment_method.id, name: card.payment_method.name ?? card.payment_method.id, type: card.payment_method.payment_type_id },
           } });
         } catch (error) {
+          logger.warn('Saved card operation failed', {
+            stage,
+            category: error instanceof MercadoPagoCustomerHttpError ? 'provider_http' : error instanceof z.ZodError ? 'provider_response' : 'internal_or_network',
+            ...(error instanceof MercadoPagoCustomerHttpError ? { providerStatus: error.status } : {}),
+          });
           request.log.error('No se pudo guardar la tarjeta en Mercado Pago');
           return reply.code(502).send({ success: false, error: { code: 'CARD_SAVE_FAILED', message: 'Mercado Pago no pudo guardar la tarjeta. Puedes continuar sin guardarla.' } });
         }
@@ -173,16 +191,45 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
         reply.header('Cache-Control', 'no-store');
         const params = z.object({ id: z.string().min(1).max(128) }).safeParse(request.params);
         if (!params.success) return reply.code(404).send({ success: false, error: { code: 'CARD_NOT_FOUND', message: 'No se encontró esa tarjeta.' } });
+        let stage = 'profile';
         try {
           const profile = await prisma.customer.findUnique({
-            where: { userId: getAuthenticatedUser(request).sub }, select: { mercadoPagoCustomerId: true },
+            where: { userId: getAuthenticatedUser(request).sub }, select: { id: true, mercadoPagoCustomerId: true },
           });
           if (!profile?.mercadoPagoCustomerId) return reply.code(404).send({ success: false, error: { code: 'CARD_NOT_FOUND', message: 'No se encontró esa tarjeta.' } });
+          stage = 'card_list';
           const cards = await listMercadoPagoCards(mpSandboxToken, profile.mercadoPagoCustomerId);
-          if (!cards.some(card => card.id === params.data.id)) return reply.code(404).send({ success: false, error: { code: 'CARD_NOT_FOUND', message: 'No se encontró esa tarjeta.' } });
-          await deleteMercadoPagoCard(mpSandboxToken, profile.mercadoPagoCustomerId, params.data.id);
-          return reply.send({ success: true, data: { deleted: true } });
+          if (!cards.some(card => card.id === params.data.id)) {
+            const alreadyRemoved = await isSavedCardRemoved(prisma, profile.id, params.data.id);
+            if (!alreadyRemoved) return reply.code(404).send({ success: false, error: { code: 'CARD_NOT_FOUND', message: 'No se encontró esa tarjeta.' } });
+            return reply.send({ success: true, data: { deleted: true, providerDeleted: false } });
+          }
+          stage = 'card_delete';
+          try {
+            await deleteMercadoPagoCard(mpSandboxToken, profile.mercadoPagoCustomerId, params.data.id);
+            await forgetSavedCardRemoval(prisma, profile.id, params.data.id);
+            return reply.send({ success: true, data: { deleted: true, providerDeleted: true } });
+          } catch (error) {
+            // The provider can authorize reads and card creation while refusing
+            // deletions. The customer's decision still holds inside WingsLab:
+            // the card stops being listed and cannot be used to pay.
+            const denied = error instanceof MercadoPagoCustomerHttpError && (error.status === 401 || error.status === 403);
+            if (!denied) throw error;
+            await markSavedCardRemoved(prisma, profile.id, params.data.id, false);
+            logger.warn('Saved card removal kept locally after provider refusal', {
+              stage,
+              providerStatus: error.status,
+              ...(error.providerCode ? { providerCode: error.providerCode } : {}),
+            });
+            return reply.send({ success: true, data: { deleted: true, providerDeleted: false } });
+          }
         } catch (error) {
+          logger.warn('Saved card deletion failed', {
+            stage,
+            category: error instanceof MercadoPagoCustomerHttpError ? 'provider_http' : error instanceof z.ZodError ? 'provider_response' : 'internal_or_network',
+            ...(error instanceof MercadoPagoCustomerHttpError ? { providerStatus: error.status } : {}),
+            ...(error instanceof MercadoPagoCustomerHttpError && error.providerCode ? { providerCode: error.providerCode } : {}),
+          });
           request.log.error('No se pudo quitar la tarjeta guardada');
           return reply.code(502).send({ success: false, error: { code: 'CARD_DELETE_FAILED', message: 'No pudimos quitar la tarjeta. Inténtalo de nuevo.' } });
         }
@@ -263,6 +310,33 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       return reply.send({ success: true, data: { enabled: program.enabled, points, eligibleOrders: orders.length,
         nextRewardPoints: program.rewardPoints, rewardAmount: program.rewardAmount, redemptionEnabled: false,
         stamps, stampDetails: [], stampGoal: program.stampGoal, rewardType: program.rewardType, rewardKind: program.rewardKind, rewardProductImage: rewardProduct?.image || null, rewardDescription: program.rewardDescription, stampTerms: program.stampTerms, stampStartsAt: program.stampStartsAt } });
+    });
+
+    customerPanel.get('/customer/lealtad/pedidos/:orderId/sello', async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const params = z.object({ orderId: z.string().min(1).max(200) }).safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ success: false, error: { code: 'INVALID_PAYLOAD', message: 'Pedido inválido.' } });
+      const user = getAuthenticatedUser(request);
+      const customer = await prisma.customer.findUnique({ where: { userId: user.sub }, select: { id: true } });
+      if (!customer) return reply.code(404).send({ success: false, error: { code: 'CUSTOMER_NOT_FOUND', message: 'No se encontró la cuenta.' } });
+      const program = await getLoyaltyConfiguration();
+      if (!program.enabled) return reply.send({ success: true, data: null });
+      // The ledger is reconciled lazily; this receipt may be the customer's
+      // first loyalty request after delivery, before the loyalty page is opened.
+      if (program.redemptionReady) {
+        await prisma.$transaction(tx => loyaltyState(tx, customer.id), { timeout: 30000 });
+      }
+      const stamp = await prisma.loyaltyStamp.findFirst({
+        where: { orderId: params.data.orderId, source: 'ONLINE', card: { customerId: customer.id, restaurantId: RESTAURANT_ID } },
+        select: { id: true, card: { select: { id: true, goal: true, rewardDescription: true, terms: true } } },
+      });
+      if (!stamp) return reply.send({ success: true, data: null });
+      const stamps = await prisma.loyaltyStamp.findMany({
+        where: { cardId: stamp.card.id }, orderBy: [{ earnedAt: 'asc' }, { id: 'asc' }], select: { id: true },
+      });
+      const position = stamps.findIndex(item => item.id === stamp.id) + 1;
+      if (position < 1 || position > stamp.card.goal) return reply.send({ success: true, data: null });
+      return reply.send({ success: true, data: { stamps: position, goal: stamp.card.goal, reward: stamp.card.rewardDescription, terms: stamp.card.terms } });
     });
 
     customerPanel.post('/customer/lealtad/qr', {
@@ -686,15 +760,17 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       }
 
       const user = getAuthenticatedUser(request);
-      const account = await prisma.user.findUnique({
-        where: { id: user.sub },
-        select: {
-          id: true,
-          password: true,
-        },
-      });
+      let result: Awaited<ReturnType<typeof changePassword>>;
+      try {
+        result = await changePassword(user.sub, parsed.data.currentPassword, parsed.data.newPassword);
+      } catch {
+        return reply.status(503).send({
+          success: false,
+          error: { code: 'PASSWORD_UPDATE_ERROR', message: 'No se pudo actualizar la contraseña. Intente nuevamente.' },
+        });
+      }
 
-      if (!account) {
+      if (result === 'not-found') {
         return reply.status(404).send({
           success: false,
           error: {
@@ -704,11 +780,7 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
         });
       }
 
-      const passwordMatches = isPasswordHash(account.password)
-        ? await bcryptjs.compare(parsed.data.currentPassword, account.password)
-        : account.password === parsed.data.currentPassword;
-
-      if (!passwordMatches) {
+      if (result === 'invalid') {
         return reply.status(409).send({
           success: false,
           error: {
@@ -717,13 +789,6 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           },
         });
       }
-
-      await prisma.user.update({
-        where: { id: account.id },
-        data: {
-          password: await bcryptjs.hash(parsed.data.newPassword, 10),
-        },
-      });
 
       return reply.send({
         success: true,
@@ -1205,7 +1270,6 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           reference: true,
           amount: true,
           status: true,
-          paymentProofUrl: true,
           createdAt: true,
           dueDate: true,
           order: {
@@ -1254,7 +1318,6 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           reference: true,
           amount: true,
           status: true,
-          paymentProofUrl: true,
           createdAt: true,
           dueDate: true,
           notes: true,
@@ -1287,72 +1350,6 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       }
 
       return reply.send({ success: true, data: settlement });
-    });
-
-    customerPanel.post('/customer/deuda/pagar', async (request, reply) => {
-      const body = z
-        .object({
-          settlementId: z.string().min(1),
-          paymentProofUrl: z.string().url(),
-        })
-        .safeParse(request.body);
-
-      if (!body.success) {
-        return reply.status(400).send({
-          success: false,
-          error: {
-            code: 'INVALID_PARAMS',
-            message: body.error.issues[0]?.message || 'Parametros invalidos.',
-          },
-        });
-      }
-
-      const user = getAuthenticatedUser(request);
-      const customer = await prisma.customer.findUnique({
-        where: { userId: user.sub },
-        select: { id: true },
-      });
-      if (!customer) {
-        return reply.status(404).send({
-          success: false,
-          error: { code: 'CUSTOMER_NOT_FOUND', message: 'No se encontro el perfil del cliente.' },
-        });
-      }
-
-      const settlement = await prisma.customerBillingSettlement.findFirst({
-        where: { id: body.data.settlementId, customerId: customer.id },
-      });
-
-      if (!settlement) {
-        return reply.status(404).send({
-          success: false,
-          error: { code: 'SETTLEMENT_NOT_FOUND', message: 'No se encontro la deuda.' },
-        });
-      }
-
-      if (settlement.status === 'IN_REVIEW') {
-        return reply.status(409).send({
-          success: false,
-          error: { code: 'ALREADY_IN_REVIEW', message: 'Tu comprobante ya esta en revision.' },
-        });
-      }
-
-      if (settlement.status === 'PAID') {
-        return reply.status(409).send({
-          success: false,
-          error: { code: 'ALREADY_PAID', message: 'Esta deuda ya fue liquidada.' },
-        });
-      }
-
-      const updated = await prisma.customerBillingSettlement.update({
-        where: { id: settlement.id },
-        data: {
-          status: 'IN_REVIEW',
-          paymentProofUrl: body.data.paymentProofUrl,
-        },
-      });
-
-      return reply.send({ success: true, data: updated });
     });
   });
 }

@@ -3,12 +3,20 @@ import { UserRole } from '@prisma/client';
 import { buildApp } from '../app';
 import { prisma } from '../config/database';
 import * as marketing from '../services/restaurant-marketing.service';
+import * as loyaltyRuntime from '../services/loyalty-runtime.service';
+
+jest.mock('../services/account-session.service', () => ({
+  ...jest.requireActual('../services/account-session.service'),
+  // Estas suites prueban reglas de negocio; la verificación de sesión HTTP
+  // tiene su propia suite en middleware/account-session-auth.unit.test.ts.
+  verifyAccountSession: jest.fn().mockResolvedValue(true),
+}));
 
 describe('WingsLab customer support and stamp card', () => {
   let app: FastifyInstance;
   beforeAll(async () => { app = await buildApp({ enableRateLimit: false, enableSocketIO: false, enableJobs: false }); });
   beforeEach(() => {
-    jest.spyOn(prisma.user,'findUnique').mockResolvedValue({status:'ACTIVE'} as never);
+    jest.spyOn(prisma.user,'findUnique').mockImplementation(async (args: any) => ({status:'ACTIVE',role:args?.where?.id==='owner'?'RESTAURANT':'CUSTOMER'}) as never);
     jest.spyOn(prisma.restaurant,'findUnique').mockResolvedValue({id:'wingslab',userId:'owner',status:'ACTIVE'} as never);
     jest.spyOn(prisma.customer,'findUnique').mockResolvedValue({id:'customer'} as never);
     jest.spyOn(prisma.supportTicket,'create').mockResolvedValue({id:'report',status:'PENDING'} as never);
@@ -19,7 +27,7 @@ describe('WingsLab customer support and stamp card', () => {
   });
   afterEach(()=>jest.restoreAllMocks());
   afterAll(async()=>{await app.close();});
-  const auth=(role:UserRole)=>({authorization:`Bearer ${app.jwt.sign({sub:'owner',role,phone:'5500000010'})}`});
+  const auth=(role:UserRole)=>({authorization:`Bearer ${app.jwt.sign({sub:role===UserRole.CUSTOMER?'customer':'owner',role,phone:'5500000010'})}`});
   it('does not let a customer read or respond to the restaurant inbox', async()=>{
     for(const method of ['GET','PATCH'] as const){const r=await app.inject({method,url:'/restaurant-panel/soporte'+(method==='PATCH'?'/report':''),headers:auth(UserRole.CUSTOMER),...(method==='PATCH'?{payload:{status:'RESOLVED',response:'Listo'}}:{})});expect(r.statusCode).toBe(403);}
     expect(prisma.supportTicket.findMany).not.toHaveBeenCalled();expect(prisma.supportTicket.update).not.toHaveBeenCalled();
@@ -74,5 +82,35 @@ describe('WingsLab customer support and stamp card', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().data).toMatchObject({ rewardKind: 'PRODUCT', rewardProductImage: 'https://example.com/gift.png' });
     expect(product).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'gift', restaurantId: expect.any(String), deleted: false }), select: { image: true } }));
+  });
+  it('only returns a verified order stamp for the authenticated customer when loyalty is enabled', async () => {
+    jest.spyOn(marketing, 'getLoyaltyConfiguration').mockResolvedValue({ enabled: true } as never);
+    const find = jest.spyOn(prisma.loyaltyStamp, 'findFirst').mockResolvedValue({
+      id: 'stamp-2', card: { id: 'card', goal: 3, rewardDescription: 'Regalo', terms: '' },
+    } as never);
+    jest.spyOn(prisma.loyaltyStamp, 'findMany').mockResolvedValue([{ id: 'stamp-1' }, { id: 'stamp-2' }] as never);
+    const response = await app.inject({ url: '/customer/lealtad/pedidos/order-1/sello', headers: auth(UserRole.CUSTOMER) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({ stamps: 2, goal: 3, reward: 'Regalo', terms: '' });
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ orderId: 'order-1', source: 'ONLINE', card: expect.objectContaining({ customerId: 'customer', restaurantId: expect.any(String) }) }) }));
+  });
+  it('reconciles the loyalty ledger before looking up the order stamp', async () => {
+    jest.spyOn(marketing, 'getLoyaltyConfiguration').mockResolvedValue({ enabled: true, redemptionReady: true } as never);
+    const reconcile = jest.spyOn(loyaltyRuntime, 'loyaltyState').mockResolvedValue(null);
+    jest.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => fn(prisma) as never);
+    const find = jest.spyOn(prisma.loyaltyStamp, 'findFirst').mockResolvedValue(null);
+    const response = await app.inject({ url: '/customer/lealtad/pedidos/order-1/sello', headers: auth(UserRole.CUSTOMER) });
+    expect(response.statusCode).toBe(200);
+    expect(reconcile).toHaveBeenCalledWith(prisma, 'customer');
+    expect(reconcile.mock.invocationCallOrder[0]).toBeLessThan(find.mock.invocationCallOrder[0]);
+  });
+  it('does not show a stamp when the program is paused or the order has no verified stamp', async () => {
+    const config = jest.spyOn(marketing, 'getLoyaltyConfiguration').mockResolvedValue({ enabled: false } as never);
+    const find = jest.spyOn(prisma.loyaltyStamp, 'findFirst').mockResolvedValue(null);
+    const url = '/customer/lealtad/pedidos/order-1/sello';
+    expect((await app.inject({ url, headers: auth(UserRole.CUSTOMER) })).json().data).toBeNull();
+    expect(find).not.toHaveBeenCalled();
+    config.mockResolvedValue({ enabled: true } as never);
+    expect((await app.inject({ url, headers: auth(UserRole.CUSTOMER) })).json().data).toBeNull();
   });
 });

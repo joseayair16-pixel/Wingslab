@@ -118,17 +118,17 @@ describe('orderIntentKey — identidad del intento de compra', () => {
     expect(secondRetry.key).toBe(first.key);
   });
 
-  it('el contenido persistido no contiene PII ni datos de pago', () => {
+  it('el contenido persistido no contiene PII ni tokens de tarjeta', () => {
     const body = reorderBody({
       notes: 'llamar al llegar por favor',
-      paymentProofUrl: 'data:image/png;base64,SECRETO',
+      cardToken: 'CARD_TOKEN_SECRET',
     });
     resolveOrderIntentKey({ body, userId: 'u1', scope: reorderScope, storage });
     const raw = storage.data[`${PENDING_ORDER_STORAGE_KEY}.${orderIntentScope(reorderScope)}`];
     expect(raw).not.toContain('productId');
     expect(raw).not.toContain('Av 1');
     expect(raw).not.toContain('llamar al llegar');
-    expect(raw).not.toContain('SECRETO');
+    expect(raw).not.toContain('CARD_TOKEN_SECRET');
     expect(JSON.parse(raw)).toEqual({
       userId: 'u1',
       restaurantId: 'rest-1',
@@ -183,7 +183,7 @@ describe('orderIntentKey — identidad del intento de compra', () => {
     const variants = [
       reorderBody({ items: [{ productId: 'p1', quantity: 3 }] }),
       reorderBody({ items: [{ productId: 'p2', quantity: 2 }] }),
-      reorderBody({ paymentMethod: 'TRANSFER' }),
+      reorderBody({ paymentMethod: 'CREDIT_CARD' }),
       reorderBody({ fulfillmentType: 'PICKUP', deliveryAddress: undefined }),
       reorderBody({ notes: 'sin cebolla' }),
       reorderBody({ deliveryAddress: { street: 'Av 2', number: '10', city: 'CDMX' } }),
@@ -198,6 +198,33 @@ describe('orderIntentKey — identidad del intento de compra', () => {
       });
       expect(changed.key).not.toBe(base.key);
       expect(changed.source).toBe('nueva');
+    }
+  });
+
+  it('distingue selección de lealtad y conserva la clave en reintentos idénticos', () => {
+    const scope: OrderIntentScope = { kind: 'checkout', id: 'rest-1' };
+    const loyalty = { cardId: 'card-1', discountCents: 100, expectedTotalCents: 900 };
+    const plain = attemptAsComponentWould(reorderBody(), scope);
+    const body = reorderBody({ loyalty });
+    const selected = resolveOrderIntentKey({ body, userId: 'u1', scope, current: plain, storage });
+    expect(selected.source).toBe('nueva');
+    expect(selected.key).not.toBe(plain.key);
+
+    const retry = resolveOrderIntentKey({ body: reorderBody({ loyalty: { ...loyalty } }), userId: 'u1', scope, current: selected, storage });
+    expect(retry.source).toBe('memoria');
+    expect(retry.key).toBe(selected.key);
+    const reload = attemptAsComponentWould(body, scope);
+    expect(reload.source).toBe('sesion');
+    expect(reload.key).toBe(selected.key);
+
+    for (const changedLoyalty of [
+      { ...loyalty, cardId: 'card-2' },
+      { ...loyalty, discountCents: 0 },
+      { ...loyalty, expectedTotalCents: 1000 },
+    ]) {
+      const changed = resolveOrderIntentKey({ body: reorderBody({ loyalty: changedLoyalty }), userId: 'u1', scope, current: selected, storage });
+      expect(changed.source).toBe('nueva');
+      expect(changed.key).not.toBe(selected.key);
     }
   });
 

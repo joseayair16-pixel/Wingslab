@@ -1,13 +1,13 @@
+import { timingSafeEqual } from 'crypto';
 import {
   DriverAvailability,
   DriverStatus,
   OrderStatus,
-  type Prisma,
   PrismaClient,
   RestaurantStatus,
-  PaymentMethod,
   PaymentStatus,
 } from '@prisma/client';
+import { PaymentMethod } from '@sadel/shared';
 import { AppError, isAppError } from '../errors/app-error';
 import { generateDeliveryPin } from './delivery-pin';
 import {
@@ -21,6 +21,7 @@ import {
   getBusinessArticleCapitalized,
 } from '../utils/restaurant';
 import { restoreStockForOrder } from './stock.service';
+import { lockOwnDeliveryOrder } from './own-delivery-lock';
 import { getRedis } from '../config/redis';
 import { logger } from '../utils/logger';
 import { appEvents } from '../utils/events';
@@ -393,6 +394,7 @@ export async function updateOrderStatusByRestaurant({
   cancelledBy,
 }: RestaurantOrderActionParams) {
   const updatedOrder = await prisma.$transaction(async (tx) => {
+    await lockOwnDeliveryOrder(tx, orderId);
     const order = await tx.order.findFirst({
       where: { id: orderId, restaurant: { userId: restaurantUserId } },
       select: { ...restaurantScopedOrderSelect, clientOrderKey: true },
@@ -442,23 +444,6 @@ export async function updateOrderStatusByRestaurant({
           'El plazo para aceptar este pedido venció.'
         );
       }
-    }
-
-    // La aceptación inicial confirma la transferencia en esta misma transacción.
-    // Las transiciones posteriores requieren que el pago ya esté confirmado.
-    if (
-      order.paymentMethod === PaymentMethod.TRANSFER &&
-      order.paymentStatus !== PaymentStatus.COMPLETED &&
-      !isInitialAcceptance &&
-      nextStatus !== OrderStatus.CONFIRMED &&
-      nextStatus !== OrderStatus.REJECTED &&
-      nextStatus !== OrderStatus.CANCELLED
-    ) {
-      throw createDomainError(
-        409,
-        'PAYMENT_NOT_CONFIRMED',
-        'Debes confirmar el comprobante de transferencia (aceptar el pedido) antes de prepararlo o entregarlo.'
-      );
     }
 
     const now = new Date();
@@ -561,25 +546,13 @@ export async function updateOrderStatusByRestaurant({
               order.paymentMethod !== PaymentMethod.CASH
                 ? (() => {
                     const deliveryPin = order.deliveryPin || generateDeliveryPin();
-                    return {
-                      deliveryPin,
-                      ...(order.paymentMethod === PaymentMethod.TRANSFER
-                        ? { handoverPin: order.handoverPin || deliveryPin }
-                        : {}),
-                    };
+                    return { deliveryPin };
                   })()
                 : {}),
               ...(readyEstimatedDeliveryTime
                 ? { estimatedDeliveryTime: readyEstimatedDeliveryTime }
                 : {}),
             }
-          : {}),
-        ...(order.paymentMethod === PaymentMethod.TRANSFER
-           ? isInitialAcceptance
-            ? { paymentStatus: PaymentStatus.COMPLETED }
-            : nextStatus === OrderStatus.REJECTED
-              ? { paymentStatus: PaymentStatus.FAILED }
-              : {}
           : {}),
       },
     });
@@ -735,6 +708,7 @@ export async function respondToCancellationRequest(
     select: {
       id: true,
       status: true,
+      updatedAt: true,
       driverId: true,
       cancellationReason: true,
       clientOrderKey: true,
@@ -755,10 +729,11 @@ export async function respondToCancellationRequest(
 
   if (approve) {
     await prisma.$transaction(async (tx) => {
+      await lockOwnDeliveryOrder(tx, orderId);
       // Atomic claim: two concurrent approvals must not cancel twice or enqueue
       // two card refunds.
       const claimed = await tx.order.updateMany({
-        where: { id: order.id, cancellationRequestedAt: { not: null }, status: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING] } },
+        where: { id: order.id, updatedAt: order.updatedAt, cancellationRequestedAt: { not: null }, status: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING] } },
         data: {
           status: OrderStatus.CANCELLED,
           cancelledBy: 'CUSTOMER',
@@ -829,6 +804,7 @@ export async function cancelOrderByRestaurant(
   reason: string
 ) {
   return prisma.$transaction(async (tx) => {
+    await lockOwnDeliveryOrder(tx, orderId);
     const order = await tx.order.findFirst({
       where: {
         id: orderId,
@@ -855,6 +831,7 @@ export async function cancelOrderByRestaurant(
     const claimed = await tx.order.updateMany({
       where: {
         id: order.id,
+        updatedAt: order.updatedAt,
         status: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING] },
       },
       data: {
@@ -1536,7 +1513,7 @@ export async function updateOrderStatusByDriver({
 
     // Normal deliveries require the customer's PIN for non-cash orders.
     // The no-contact release actions (safe_place / no_show) skip the PIN: the
-    // transfer was already paid or the cash order is turned into a debt.
+    // card payment was already settled or an unpaid cash order becomes a debt.
     if (
       !isNoContactRelease &&
       currentOrder.paymentMethod !== PaymentMethod.CASH &&
@@ -1824,8 +1801,15 @@ export async function handoverOrderFromRestaurant({
   }
 
   return prisma.$transaction(async (tx) => {
-    const updatedOrder = await tx.order.update({
-      where: { id: order.id },
+    const claimed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        restaurant: { userId: restaurantUserId },
+        status: OrderStatus.READY,
+        paymentMethod: order.paymentMethod,
+        handoverPin: order.handoverPin,
+        noShowReleasedAt: null,
+      },
       data: {
         status: OrderStatus.PICKED_UP,
         pickedUpAt: new Date(),
@@ -1834,6 +1818,12 @@ export async function handoverOrderFromRestaurant({
           ? { paymentStatus: PaymentStatus.COMPLETED }
           : {}),
       },
+    });
+    if (claimed.count !== 1) {
+      throw createDomainError(409, 'ORDER_STATE_CHANGED', 'El pedido cambió de estado. Consulta su estado antes de reintentar.');
+    }
+    const updatedOrder = await tx.order.findUniqueOrThrow({
+      where: { id: order.id },
       select: restaurantOrderWorkflowSelect,
     });
 
@@ -1867,143 +1857,80 @@ export async function completePickupByRestaurant({
   orderId: string;
   pin?: string;
 }) {
-  // Validate PIN and update attempts OUTSIDE the transaction so throws persist the count
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    include: { restaurant: true },
-  });
-
-  if (!order) {
-    throw createDomainError(404, 'ORDER_NOT_FOUND', 'No se encontro el pedido.');
-  }
-
-  if (order.restaurant.userId !== restaurantUserId) {
-    throw createDomainError(403, 'FORBIDDEN', 'No tienes permiso para modificar este pedido.');
-  }
-
-  if (order.status !== OrderStatus.READY) {
-    throw createDomainError(
-      409,
-      'INVALID_ORDER_TRANSITION',
-      'El pedido no esta listo para recoger.'
-    );
-  }
-
-  if (order.fulfillmentType !== 'PICKUP') {
-    throw createDomainError(
-      400,
-      'INVALID_FULFILLMENT_TYPE',
-      'Solo pedidos para recoger en sucursal pueden marcarse como recogidos.'
-    );
-  }
-
-  if (order.paymentMethod === PaymentMethod.TRANSFER) {
-    if (!order.pickupPin) {
-      throw createDomainError(
-        400,
-        'NO_PICKUP_PIN',
-        'Este pedido no tiene un PIN de recoleccion asignado.'
-      );
-    }
-
-    // Auto-migrate old alphanumeric PINs (A3ZS) to numeric-only
-    if (/[A-Za-z]/.test(order.pickupPin)) {
-      const newPin = Math.floor(1000 + Math.random() * 9000).toString();
-      await prisma.order.update({
-        where: { id: order.id },
-        data: {
-          pickupPin: newPin,
-          handoverPinAttempts: 0,
-          handoverPinUpdatedAt: new Date(),
-        },
-      });
-
-      logger.warn('Pickup PIN auto-migrated from legacy format to numeric', {
-        orderId: order.id,
-        restaurantUserId,
-        oldPin: order.pickupPin,
-        newPin,
-      });
-
-      throw createDomainError(
-        403,
-        'PIN_RESET',
-        'PIN actualizado a formato numerico. Pidelo al cliente.'
-      );
-    }
-
-    if (!pin || pin.trim() === '' || pin !== order.pickupPin) {
-      const newAttempts = (order.handoverPinAttempts || 0) + 1;
-
-      if (newAttempts >= 3) {
-        const newPin = Math.floor(1000 + Math.random() * 9000).toString();
-        await prisma.order.update({
-          where: { id: order.id },
-          data: {
-            pickupPin: newPin,
-            handoverPinAttempts: 0,
-            handoverPinUpdatedAt: new Date(),
-          },
-        });
-
-        logger.warn('Pickup PIN exhausted, new PIN generated', {
-          orderId: order.id,
-          restaurantUserId,
-          oldPin: order.pickupPin,
-          newPin,
-        });
-
-        throw createDomainError(
-          403,
-          'PIN_RESET',
-          'PIN agotado. Se genero un nuevo PIN. Pidelo al cliente.'
-        );
-      }
-
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { handoverPinAttempts: newAttempts },
-      });
-
-      throw createDomainError(403, 'INVALID_PIN', `PIN incorrecto. Intento ${newAttempts}/3.`);
-    }
-
-    await prisma.order.update({
-      where: { id: order.id },
-      data: { handoverPinAttempts: 0 },
+  const result = await prisma.$transaction(async (tx) => {
+    // Lock before reading: a waiter must re-read the committed state and PIN.
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { restaurant: true },
     });
-  }
+    if (!order) {
+      throw createDomainError(404, 'ORDER_NOT_FOUND', 'No se encontro el pedido.');
+    }
 
-  return prisma.$transaction(async (tx) => {
+    // Prevent ownership from changing between authorization and commit.
+    await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${order.restaurantId} FOR SHARE`;
+    const restaurant = await tx.restaurant.findUnique({ where: { id: order.restaurantId }, select: { userId: true } });
+    if (!restaurant || restaurant.userId !== restaurantUserId) {
+      throw createDomainError(403, 'FORBIDDEN', 'No tienes permiso para modificar este pedido.');
+    }
+    if (order.status !== OrderStatus.READY) {
+      throw createDomainError(409, 'INVALID_ORDER_TRANSITION', 'El pedido no esta listo para recoger.');
+    }
+    if (order.fulfillmentType !== 'PICKUP') {
+      throw createDomainError(400, 'INVALID_FULFILLMENT_TYPE', 'Solo pedidos para recoger en sucursal pueden marcarse como recogidos.');
+    }
+
+    // A null PIN is valid for cash orders; blank legacy values never bypass verification.
+    const needsReset = (order.paymentMethod === PaymentMethod.CREDIT_CARD && !order.pickupPin?.trim())
+      || (order.pickupPin !== null && !order.pickupPin.trim())
+      || (order.pickupPin !== null && /[A-Za-z]/.test(order.pickupPin));
+    if (needsReset) {
+      await tx.order.update({ where: { id: order.id }, data: {
+        pickupPin: generateDeliveryPin(), handoverPinAttempts: 0, handoverPinUpdatedAt: new Date(),
+      } });
+      return { error: createDomainError(403, 'PIN_RESET', 'PIN actualizado. Pidelo al cliente.') };
+    }
+
+    if (order.pickupPin) {
+      const expected = Buffer.from(order.pickupPin);
+      const supplied = Buffer.from(pin || '');
+      const valid = expected.length === supplied.length && timingSafeEqual(expected, supplied);
+      if (!valid) {
+        const attempts = (order.handoverPinAttempts || 0) + 1;
+        if (attempts >= 3) {
+          await tx.order.update({ where: { id: order.id }, data: {
+            pickupPin: generateDeliveryPin(), handoverPinAttempts: 0, handoverPinUpdatedAt: new Date(),
+          } });
+          return { error: createDomainError(403, 'PIN_RESET', 'PIN agotado. Se genero un nuevo PIN. Pidelo al cliente.') };
+        }
+        await tx.order.update({ where: { id: order.id }, data: { handoverPinAttempts: attempts } });
+        return { error: createDomainError(403, 'INVALID_PIN', `PIN incorrecto. Intento ${attempts}/3.`) };
+      }
+    }
+
     const updatedOrder = await tx.order.update({
       where: { id: orderId },
       data: {
         status: OrderStatus.COMPLETED,
         completedAt: new Date(),
-        ...(order.paymentMethod === PaymentMethod.CASH
-          ? { paymentStatus: PaymentStatus.COMPLETED }
-          : {}),
+        handoverPinAttempts: 0,
+        ...(order.paymentMethod === PaymentMethod.CASH ? { paymentStatus: PaymentStatus.COMPLETED } : {}),
       },
       select: restaurantOrderWorkflowSelect,
     });
+    await tx.orderTracking.create({ data: {
+      orderId: order.id, status: OrderStatus.COMPLETED, notes: 'Pedido recogido por el cliente.',
+    } });
+    return { updatedOrder };
+  }, { isolationLevel: 'ReadCommitted' });
 
-    await tx.orderTracking.create({
-      data: {
-        orderId: order.id,
-        status: OrderStatus.COMPLETED,
-        notes: 'Pedido recogido por el cliente.',
-      },
-    });
-
-    logger.info('Restaurant marked pickup order as completed', {
-      orderId: order.id,
-      restaurantUserId,
-      fromStatus: order.status,
-      toStatus: OrderStatus.COMPLETED,
-    });
-
-    return updatedOrder;
+  if (result.error) throw result.error;
+  logger.info('Restaurant marked pickup order as completed', {
+    orderId, restaurantUserId, fromStatus: OrderStatus.READY, toStatus: OrderStatus.COMPLETED,
   });
+  return result.updatedOrder;
+
 }
 
 export async function getAvailableDriversForRestaurant(
@@ -2746,7 +2673,6 @@ export async function sweepUnassignedOrdersForRegion(prisma: PrismaClient, regio
   });
 
   const assignedOrders = [];
-  let pendingCount = 0;
 
   for (const order of unassignedOrders) {
     try {
@@ -2766,14 +2692,10 @@ export async function sweepUnassignedOrdersForRegion(prisma: PrismaClient, regio
           driver: assignResult.driver,
         });
       } else if (assignResult.alreadyAssigned) {
-        // Otro proceso concurrente ya asignó el pedido a un repartidor.
-        // No contarlo como pendiente ni marcarlo como "sin repartidor".
+        // Otro proceso concurrente ya completó la asignación.
         logger.info(`Order ${order.id} already assigned by another process; sweep skips it.`);
-      } else {
-        pendingCount += 1;
       }
     } catch (err) {
-      pendingCount += 1;
       logger.error(`Sweep failed for order ${order.id}`, err);
     }
   }

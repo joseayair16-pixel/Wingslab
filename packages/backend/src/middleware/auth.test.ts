@@ -47,6 +47,16 @@ describe('authenticate', () => {
     );
   });
 
+  it('rechaza la sesión limitada de repartidor en rutas de autenticación general', async () => {
+    const reply = makeReply();
+    const request = authedRequest({
+      user: { sub: 'driver-limited', role: 'DRIVER', scope: 'wingslab-driver-account' },
+    });
+    await authenticate(request, reply);
+    expect(reply.status).toHaveBeenCalledWith(401);
+    expect(mockFindUnique).not.toHaveBeenCalled();
+  });
+
   it('401 cuando el usuario ya no existe', async () => {
     mockFindUnique.mockResolvedValue(null as never);
     const reply = makeReply();

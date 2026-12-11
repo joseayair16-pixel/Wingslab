@@ -17,6 +17,14 @@ export type OrderIntentItem = {
   weightG?: number | null;
 };
 
+export type OrderIntentLoyalty = {
+  cardId: string;
+  discountCents: number;
+  expectedTotalCents: number;
+  optionIds?: readonly string[];
+  specialInstructions?: string;
+};
+
 export type OrderIntent = {
   restaurantId: string;
   items: OrderIntentItem[];
@@ -26,6 +34,7 @@ export type OrderIntent = {
   paymentMethod: string;
   notes?: string | null;
   promoCode?: string | null;
+  loyalty?: OrderIntentLoyalty | null;
 };
 
 /**
@@ -93,7 +102,7 @@ export function buildOrderIntentSignature(intent: OrderIntent): string {
     .map(normalizeItem)
     .sort()
     .join(';;');
-  return [
+  const signature = [
     intent.restaurantId || '',
     items,
     intent.fulfillmentType || 'DELIVERY',
@@ -102,13 +111,17 @@ export function buildOrderIntentSignature(intent: OrderIntent): string {
     (intent.notes || '').trim(),
     (intent.promoCode || '').trim(),
   ].join('||');
+  // Conserva las firmas anteriores para pedidos sin recompensa pendiente.
+  return intent.loyalty
+    ? `${signature}||${JSON.stringify([intent.loyalty.cardId, intent.loyalty.discountCents, intent.loyalty.expectedTotalCents, ...(intent.loyalty.optionIds?.length || intent.loyalty.specialInstructions?.trim() ? [(intent.loyalty.optionIds || []).slice().sort(), (intent.loyalty.specialInstructions || '').trim()] : [])])}`
+    : signature;
 }
 
 /**
  * Extrae la identidad del intento desde el body que se envía al backend, para
  * que la firma nunca pueda divergir de la solicitud real. Solo toma campos
- * estables: excluye ubicación actual, comprobante de pago y otros datos
- * volátiles que no cambian lo que el restaurante cobra o prepara.
+ * estables: excluye ubicación actual y datos sensibles o volátiles que no
+ * cambian lo que el restaurante cobra o prepara.
  */
 export function orderIntentFromRequestBody(body: {
   restaurantId?: string;
@@ -117,6 +130,7 @@ export function orderIntentFromRequestBody(body: {
   paymentMethod?: string;
   notes?: string;
   promoCode?: string;
+  loyalty?: OrderIntentLoyalty | null;
   deliveryAddress?: unknown;
 } | null | undefined): OrderIntent {
   return {
@@ -133,5 +147,6 @@ export function orderIntentFromRequestBody(body: {
     paymentMethod: body?.paymentMethod || '',
     notes: body?.notes || '',
     promoCode: body?.promoCode || '',
+    loyalty: body?.loyalty ?? null,
   };
 }

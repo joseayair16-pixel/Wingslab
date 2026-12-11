@@ -285,7 +285,7 @@ export function parseImportModifiers(cell: string): { groups: ImportedOptionGrou
   const groups: ImportedOptionGroup[] = [];
   const errors: string[] = [];
   for (const part of cell.split(';')) {
-    const match = part.trim().match(/^([^\[\]:;|]+?)\s*\[(\d+)\s*-\s*(\d+)\]\s*:\s*(.+)$/);
+    const match = part.trim().match(/^([^\x5B\]:;|]+?)\s*\[(\d+)\s*-\s*(\d+)\]\s*:\s*(.+)$/);
     if (!match) { errors.push('Formato de grupo inválido. Usa Grupo [mín-máx]: Opción ($0)'); continue; }
     const name = match[1].trim();
     const minSelection = Number(match[2]);

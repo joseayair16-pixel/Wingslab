@@ -16,6 +16,12 @@
     "type-check": "tsc --noEmit",
     "test": "npm run test:unit -w @sadel/backend",
     "verify:web": "npm run lint --workspace @sadel/web-customer && npm run lint --workspace @sadel/web-restaurant && npm run type-check --workspace @sadel/web-customer && npm run type-check --workspace @sadel/web-restaurant && npm run build --workspace @sadel/web-customer && npm run build --workspace @sadel/web-restaurant",
+    "railway:build": "node scripts/wingslab-railway-build.cjs",
+    "railway:start": "npm run start:railway --workspace @sadel/backend",
+    "railway:migrate": "node scripts/wingslab-railway-migrate.cjs",
+    "railway:postgres-bootstrap": "node scripts/wingslab-railway-bootstrap-postgres.cjs",
+    "railway:redis-bootstrap": "node scripts/wingslab-railway-bootstrap-redis.cjs",
+    "railway:seed": "npm run seed:railway --workspace @sadel/backend",
     "verify:flow": "npm run test:flow --workspace @sadel/backend",
     "verify:backend": "npm run test:http --workspace @sadel/backend && npm run test:failures --workspace @sadel/backend",
     "db:migrate": "cd packages/backend && npm run db:migrate",
@@ -38,7 +44,7 @@
     "teeny-request": { "uuid": "11.1.1" }
   },
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=20.9.0",
     "npm": ">=9.0.0"
   }
 }

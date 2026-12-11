@@ -1,9 +1,9 @@
 import {
   DriverAvailability,
   OrderStatus,
-  PaymentMethod,
   UserRole,
 } from '@prisma/client';
+import type { SupportedPaymentMethod } from '@sadel/shared';
 import { FastifyInstance } from 'fastify';
 
 import { buildApp } from '../app';
@@ -71,7 +71,7 @@ type FlowState = {
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;
-  paymentMethod: PaymentMethod;
+  paymentMethod: SupportedPaymentMethod;
   paymentStatus: string;
   estimatedDeliveryTime: string;
   createdAt: string;
@@ -125,7 +125,7 @@ function createInitialState(): FlowState {
     taxAmount: 21,
     deliveryFee: 35,
     totalAmount: 266,
-    paymentMethod: PaymentMethod.CASH,
+    paymentMethod: 'CASH',
     paymentStatus: 'PENDING',
     estimatedDeliveryTime: new Date(now.getTime() + 45 * 60 * 1000).toISOString(),
     createdAt: now.toISOString(),

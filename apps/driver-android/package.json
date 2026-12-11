@@ -1,8 +1,8 @@
 {
-  "name": "@sadel/driver-android",
+  "name": "@wingslab/driver-android",
   "version": "1.0.0",
   "private": true,
-  "description": "App nativa Android del panel del repartidor SaDeL (Capacitor + FCM).",
+  "description": "App nativa Android del panel del repartidor WingsLab (Capacitor + FCM).",
   "scripts": {
     "sync": "node ../../scripts/blocked-operation.cjs",
     "open:android": "node ../../scripts/blocked-operation.cjs",

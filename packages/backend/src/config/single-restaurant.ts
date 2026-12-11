@@ -61,7 +61,22 @@ export async function assertBusinessIdentity(db: any): Promise<void> {
   }
 }
 
-export async function businessPrincipalAllowed(db: any, auth: { sub: string; role: string }): Promise<boolean> {
+export async function businessPrincipalAllowed(
+  db: any, auth: { sub: string; role: string; scope?: unknown }, allowDriverDelivery = false,
+): Promise<boolean> {
+  if (auth.scope === 'wingslab-driver-account' || auth.role === 'DRIVER') {
+    if (!allowDriverDelivery || auth.role !== 'DRIVER' || auth.scope !== 'wingslab-driver-account' ||
+        typeof auth.sub !== 'string' || !auth.sub) return false;
+    const driver = await db.driver.findFirst({
+      where: {
+        userId: auth.sub, restaurantId: RESTAURANT_ID, status: 'ACTIVE',
+        user: { role: 'DRIVER', status: 'ACTIVE' },
+        restaurant: { status: 'ACTIVE', hasOwnDelivery: true, user: { role: 'RESTAURANT', status: 'ACTIVE' } },
+      },
+      select: { id: true },
+    });
+    return !!driver;
+  }
   if (auth.role === 'CUSTOMER') return true;
   if (auth.role === 'RESTAURANT') {
     const row = await db.restaurant.findUnique({ where: { id: RESTAURANT_ID }, select: { userId: true } });

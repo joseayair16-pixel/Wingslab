@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const { assertOrigin, browserOrigins } = require('../packages/shared/src/wingslab-policy.cjs');
+const { assertOrigin, assertDeploymentOrigin, browserOrigins } = require('../packages/shared/src/wingslab-policy.cjs');
 
 function assertNoLegacyEnvFiles() {
   const directories = [root, path.join(root, 'packages/backend'),
@@ -37,21 +37,36 @@ function assertLocalAuthorization(env = process.env) {
 
 function frontendConfig(role) {
   assertNoLegacyEnvFiles();
-  if (process.env.WINGSLAB_CONFIGURED !== 'yes') throw new Error('[WingsLab] Use the explicit WingsLab launcher.');
-  const api = assertOrigin(process.env.NEXT_PUBLIC_API_URL, 'backend');
-  const internalApi = assertOrigin(process.env.WINGSLAB_INTERNAL_API_URL, 'internalApi', 'container');
-  const socket = assertOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend');
-  const customer = assertOrigin(process.env.NEXT_PUBLIC_CUSTOMER_URL, 'customer');
-  const site = assertOrigin(process.env.NEXT_PUBLIC_SITE_URL, role);
+  const remote = process.env.WINGSLAB_DEPLOYMENT_TARGET === 'amplify';
+  if (process.env.WINGSLAB_CONFIGURED !== 'yes') throw new Error('[WingsLab] Use the explicit WingsLab launcher or the approved Amplify build script.');
+  const origin = remote ? assertDeploymentOrigin : assertOrigin;
+  const api = origin(process.env.NEXT_PUBLIC_API_URL, 'backend');
+  const internalApi = remote
+    ? api
+    : assertOrigin(process.env.WINGSLAB_INTERNAL_API_URL, 'internalApi', 'container');
+  const socket = remote
+    ? assertDeploymentOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend', true)
+    : assertOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend');
+  const customer = origin(process.env.NEXT_PUBLIC_CUSTOMER_URL, 'customer');
+  const site = origin(process.env.NEXT_PUBLIC_SITE_URL, role);
   return {
     // Build autocontenido: el runtime copia solo lo que Next tracedó en vez
     // del node_modules completo (1,1 GB en el contexto de build).
-    output: 'standalone',
+    ...(remote ? {} : { output: 'standalone' }),
     env: {
       NEXT_PUBLIC_API_URL: api, NEXT_PUBLIC_SOCKET_URL: socket,
-      NEXT_PUBLIC_CUSTOMER_URL: customer, NEXT_PUBLIC_SITE_URL: site,
-      NEXT_PUBLIC_WINGSLAB_ROLE: role,
-      NEXT_PUBLIC_MP_PUBLIC_KEY: process.env.NEXT_PUBLIC_MP_PUBLIC_KEY || '',
+       NEXT_PUBLIC_CUSTOMER_URL: customer, NEXT_PUBLIC_SITE_URL: site,
+       NEXT_PUBLIC_WINGSLAB_ROLE: role,
+       NEXT_PUBLIC_WINGSLAB_ENVIRONMENT: remote
+         ? (process.env.WINGSLAB_ENVIRONMENT === 'staging' ? 'staging' : 'production')
+         : 'local',
+       NEXT_PUBLIC_WINGSLAB_EXTERNAL_SERVICES_ENABLED: remote &&
+         process.env.WINGSLAB_ENVIRONMENT === 'staging' &&
+         process.env.WINGSLAB_EXTERNAL_SERVICES_ENABLED === 'true' &&
+         process.env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM === 'staging'
+         ? 'true'
+         : 'false',
+       NEXT_PUBLIC_MP_PUBLIC_KEY: process.env.NEXT_PUBLIC_MP_PUBLIC_KEY || '',
       NEXT_PUBLIC_WINGSLAB_MP_SANDBOX: process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX === 'true' ? 'true' : 'false',
     },
     async rewrites() { return [{ source: '/api/:path*', destination: `${internalApi}/:path*` }]; },
@@ -59,7 +74,7 @@ function frontendConfig(role) {
       return [
         { source: '/:path*', headers: [{
           key: 'Content-Security-Policy',
-          value: `default-src 'self'; connect-src 'self' ${api} ${socket.replace('http:', 'ws:')} https://res.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com${role === 'customer' ? ' https://www.gstatic.com https://api.mercadopago.com https://api-static.mercadopago.com https://api.mercadolibre.com https://sdk.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com data:' : ''}; img-src 'self' data: blob: ${api} https://res.cloudinary.com https://www.gstatic.com https://www.google.com https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com${role === 'customer' ? ' https://http2.mlstatic.com https://secure-fields.mercadopago.com https://www.mercadolibre.com https://www.mercadolivre.com' : ''}; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com https://maps.gstatic.com${role === 'customer' ? ' https://sdk.mercadopago.com' : ''}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob:; worker-src 'self' blob:; frame-src https://www.google.com https://www.recaptcha.net https://maps.google.com${role === 'customer' ? ' https://mercadopago.com https://www.mercadopago.com https://*.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com' : ''}; object-src 'none'; base-uri 'self'; form-action 'self'`,
+          value: `default-src 'self'; connect-src 'self' ${api} ${socket.replace('http:', 'ws:')} https://res.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://apis.google.com https://www.googleapis.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com${role === 'customer' ? ' https://www.gstatic.com https://api.mercadopago.com https://api-static.mercadopago.com https://api.mercadolibre.com https://sdk.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com data:' : ''}; img-src 'self' data: blob: ${api} https://res.cloudinary.com https://www.gstatic.com https://www.google.com https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com${role === 'customer' ? ' https://http2.mlstatic.com https://secure-fields.mercadopago.com https://www.mercadolibre.com https://www.mercadolivre.com' : ''}; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://apis.google.com https://maps.googleapis.com https://maps.gstatic.com${role === 'customer' ? ' https://sdk.mercadopago.com' : ''}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob:; worker-src 'self' blob:; frame-src https://www.google.com https://www.recaptcha.net https://maps.google.com https://*.firebaseapp.com https://*.web.app${role === 'customer' ? ' https://mercadopago.com https://www.mercadopago.com https://*.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com' : ''}; object-src 'none'; base-uri 'self'; form-action 'self'`,
          }].map(header => role === 'customer' && process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX === 'true'
            ? { ...header, value: header.value.replace('https://sdk.mercadopago.com; style-src', 'https://sdk.mercadopago.com https://www.mercadopago.com/v2/security.js; style-src').replace('https://*.mercadopago.com https://secure-fields', 'https://*.mercadopago.com https://www.mercadopago.com.mx https://secure-fields') }
            : header) },
@@ -95,7 +110,7 @@ function readLocalConfiguration(file = ALLOWED_CONFIG_PATHS[0]) {
   }
 }
 
-function processEnvironment(config, role, action) {
+function processEnvironment(config, role, action, options = {}) {
   if (config.version !== 1 || !['host', 'container'].includes(config.profile)) throw new Error('[WingsLab] Invalid configuration version/profile.');
   if (action === 'build' ? config.authorization?.build !== true :
     (config.authorization?.runtime !== true || config.authorization?.networkVerified !== true)) {
@@ -103,6 +118,11 @@ function processEnvironment(config, role, action) {
   }
   if (!['backend', 'restaurant', 'customer'].includes(role)) throw new Error('[WingsLab] Unknown process.');
   if (config.role && config.role !== role) throw new Error('[WingsLab] Configuration is authorized for a different role.');
+  const lab = options.driverDeliveryLab;
+  if (lab !== undefined && (!['reviewed-synthetic-lab', 'local-writers-controlled'].includes(lab) || role !== 'backend' ||
+      config.profile !== 'container' || action !== 'start')) {
+    throw new Error('[WingsLab] Invalid synthetic driver-delivery lab authorization.');
+  }
   // Closed allowlist. Never spread process.env or arbitrary config properties.
   const env = {
     PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
@@ -118,6 +138,26 @@ function processEnvironment(config, role, action) {
     NEXT_PUBLIC_SITE_URL: assertOrigin(config.origins?.[role], role), NEXT_PUBLIC_WINGSLAB_ROLE: role,
   };
   if (role === 'backend') {
+    // Explicit synthetic-lab opt-in. It is the only path that emits the QR
+    // flags, and the backend still requires its independent interlock, the
+    // local container identity and the per-request migration ledger.
+    if (lab !== undefined) {
+      Object.assign(env, {
+        WINGSLAB_DRIVER_DELIVERY_LAB: '1',
+        WINGSLAB_DRIVER_DELIVERY_API_ENABLED: '1',
+        WINGSLAB_QR_CLAIM_BEARER_PROTECTION: '1',
+        WINGSLAB_QR_CLAIM_MIGRATION_ENABLED: '1',
+      });
+    }
+    // Explicit operator declaration, not an isolation or writer check.
+    if (lab === 'local-writers-controlled') {
+      Object.assign(env, {
+        WINGSLAB_DRIVER_DELIVERY_REASSIGN_LAB: '1',
+        WINGSLAB_DRIVER_DELIVERY_RELEASE_LAB: '1',
+        WINGSLAB_RELEASE_LEGACY_WRITERS_CONTROLLED: '1',
+        WINGSLAB_RELEASE_LOCAL_PRODUCTION_MODE: '1',
+      });
+    }
     Object.assign(env, {
       WINGSLAB_INSTANCE_ID: config.instanceId || '', WINGSLAB_DATABASE_URL: config.backend?.databaseUrl || '',
       WINGSLAB_REDIS_URL: config.backend?.redisUrl || '', WINGSLAB_JWT_SECRET: config.backend?.jwtSecret || '',
@@ -176,26 +216,33 @@ function processEnvironment(config, role, action) {
     if (mercadoPago.sandbox === true) {
       const token = typeof mercadoPago.accessToken === 'string' ? mercadoPago.accessToken.trim() : '';
       const webhookSecret = typeof mercadoPago.webhookSecret === 'string' ? mercadoPago.webhookSecret.trim() : '';
-      if (!token || !webhookSecret) throw new Error('[WingsLab] Mercado Pago sandbox requires an access token and webhook secret.');
-      Object.assign(env, {
-        WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: token,
-        WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET: webhookSecret,
-        WINGSLAB_MP_SANDBOX_PLATFORM_ID: typeof mercadoPago.platformId === 'string' ? mercadoPago.platformId.trim() : '',
-        WINGSLAB_CHECKOUT_SANDBOX_ROUTES: 'true',
-        WINGSLAB_CHECKOUT_RESERVATION_SWEEP: 'true',
-        // The explicit sandbox-only config block is the sole authorization
-        // source for card charges; never inherit this from the host environment.
-        WINGSLAB_CHECKOUT_SANDBOX_CHARGES: 'true',
-      });
+      // APP_USR credentials are accepted here only as candidates: backend
+      // startup independently verifies the account is a Mercado Pago test user.
+      if (/^(TEST-|APP_USR-)/.test(token) && webhookSecret) {
+        Object.assign(env, {
+          WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: token,
+          WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET: webhookSecret,
+          WINGSLAB_MP_SANDBOX_PLATFORM_ID: typeof mercadoPago.platformId === 'string' ? mercadoPago.platformId.trim() : '',
+          WINGSLAB_CHECKOUT_SANDBOX_ROUTES: 'true',
+          WINGSLAB_CHECKOUT_RESERVATION_SWEEP: 'true',
+          // The explicit test-credential config block is the sole authorization
+          // source for card charges; never inherit this from the host environment.
+          WINGSLAB_CHECKOUT_SANDBOX_CHARGES: 'true',
+        });
+      }
     }
   }
   if (role === 'customer') {
     const mercadoPago = config.mercadoPago || {};
     if (mercadoPago.sandbox === true) {
       const publicKey = typeof mercadoPago.publicKey === 'string' ? mercadoPago.publicKey.trim() : '';
-      if (!publicKey) throw new Error('[WingsLab] Mercado Pago sandbox requires a public key.');
-      env.NEXT_PUBLIC_MP_PUBLIC_KEY = publicKey;
-      env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX = 'true';
+      if (/^(TEST-|APP_USR-)/.test(publicKey)) {
+        env.NEXT_PUBLIC_MP_PUBLIC_KEY = publicKey;
+        env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX = 'true';
+      } else {
+        env.NEXT_PUBLIC_MP_PUBLIC_KEY = '';
+        env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX = 'false';
+      }
     }
     const firebase = config.firebase || {};
     for (const [field, name] of [

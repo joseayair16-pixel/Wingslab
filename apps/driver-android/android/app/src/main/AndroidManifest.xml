@@ -32,7 +32,7 @@
         <!-- Receptor de FCM propio: distingue los mensajes de alarma (data-only)
              y delega el resto en el plugin de Capacitor. -->
         <service
-            android:name=".SaDelMessagingService"
+            android:name=".WingsLabMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

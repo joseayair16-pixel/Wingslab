@@ -33,7 +33,7 @@ export async function initializeDatabase(config: BackendConfiguration): Promise<
       SELECT instance_id, current_database() AS database, current_user AS username
       FROM wingslab_identity.runtime WHERE singleton = true`;
     if (identity.length !== 1 || identity[0].instance_id !== config.instanceId ||
-        identity[0].database !== 'wingslab_local' || identity[0].username !== 'wingslab_local') throw new Error();
+        identity[0].database !== config.databaseName || identity[0].username !== config.databaseUser) throw new Error();
     await assertBusinessIdentity(candidate);
     client = candidate.$extends({ query: { $allModels: { async $allOperations({ model, operation, args, query }) {
       return query(businessQueryArgs(model, operation, args));

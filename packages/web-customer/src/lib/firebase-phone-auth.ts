@@ -128,11 +128,26 @@ export function firebasePhoneAuthErrorMessage(error: unknown): string {
       return 'Se alcanzó el límite de SMS del proyecto. Intenta más tarde.';
     case 'auth/captcha-check-failed':
     case 'auth/missing-app-credential':
+    case 'auth/invalid-app-credential':
       return 'No se pudo validar el navegador. Recarga la página e inténtalo de nuevo.';
+    case 'auth/unauthorized-domain':
+    case 'auth/app-not-authorized':
+      return 'Este dominio no está autorizado para enviar SMS. Avisa al equipo de WingsLab.';
+    case 'auth/billing-not-enabled':
+      return 'El envío de SMS no está habilitado en el proyecto. Avisa al equipo de WingsLab.';
+    case 'auth/operation-not-allowed':
+      return 'La verificación por SMS no está habilitada. Avisa al equipo de WingsLab.';
+    case 'auth/network-request-failed':
+      return 'No hay conexión con el servicio de SMS. Revisa tu internet e inténtalo de nuevo.';
     case 'auth/invalid-verification-code':
+    case 'auth/missing-verification-code':
+    case 'auth/invalid-verification-id':
       return 'El código SMS es incorrecto.';
     case 'auth/code-expired':
+    case 'auth/session-expired':
       return 'El código venció. Solicita uno nuevo.';
+    case 'auth/user-disabled':
+      return 'Esta cuenta está deshabilitada.';
     default:
       return error instanceof Error ? error.message : 'No se pudo completar la verificación por SMS.';
   }

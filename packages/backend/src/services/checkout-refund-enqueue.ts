@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { PaymentMethod, PaymentStatus, PrismaClient, type Prisma } from '@prisma/client';
+import { PaymentStatus, PrismaClient, type Prisma } from '@prisma/client';
+import { PaymentMethod } from '@sadel/shared';
 import { AppError } from '../errors/app-error';
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
 /** Enqueue exactly one durable full refund for a paid card order. */
 export async function enqueueRestaurantCardRefund(client: DbClient, order: {
-  id: string; clientOrderKey: string | null; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus;
+  id: string; clientOrderKey: string | null; paymentMethod: string; paymentStatus: PaymentStatus;
 }): Promise<string | null> {
   if (order.paymentMethod !== PaymentMethod.CREDIT_CARD || order.paymentStatus !== PaymentStatus.COMPLETED) return null;
   const intentId = /^mp:([0-9a-f-]{36})$/i.exec(order.clientOrderKey ?? '')?.[1];

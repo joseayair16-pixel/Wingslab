@@ -12,8 +12,16 @@ type NotificationMeta = {
   orderId?: string;
 };
 
-export type SocketTokenPayload = { sub: string; role: string };
+export type SocketTokenPayload = { sub: string; role: string; scope?: unknown; [claim: string]: unknown };
 export type SocketTokenVerifier = (token?: unknown) => SocketTokenPayload | null;
+
+// Only an explicit invalid result revokes access; thrown errors mean the
+// session store could not be consulted, not that the user logged out.
+export type SocketSessionCheck = (auth: SocketTokenPayload) => Promise<'valid' | 'invalid'>;
+export type SocketSessionOptions = {
+  checkSession: SocketSessionCheck;
+  intervalMs: number;
+};
 
 type AuthenticatedSocket = Socket & {
   data: { userId?: string; role?: string };
@@ -26,28 +34,129 @@ function getRoom(socket: AuthenticatedSocket): string | null {
   return `${socket.data.role}:${socket.data.userId}`;
 }
 
-export const setupSocketIO = (io: SocketIOServer, verifyToken?: SocketTokenVerifier) => {
+export const setupSocketIO = (
+  io: SocketIOServer,
+  verifyToken?: SocketTokenVerifier,
+  sessionOptions?: SocketSessionOptions,
+) => {
+  if (sessionOptions && (!Number.isInteger(sessionOptions.intervalMs) ||
+      sessionOptions.intervalMs < 1000 || sessionOptions.intervalMs > 2147483647)) {
+    throw new Error('Invalid socket session revalidation interval');
+  }
+  // Credentials remain private to this process, never in socket.data (which
+  // adapters can serialize and expose across servers).
+  const credentials = new WeakMap<AuthenticatedSocket, { token: unknown; auth: SocketTokenPayload }>();
+  // Share only overlapping checks for the same account session; decisions are
+  // never cached after the database promise settles.
+  const sessionChecksInFlight = new Map<string, Promise<'valid' | 'invalid'>>();
+  const checkSession = (auth: SocketTokenPayload): Promise<'valid' | 'invalid'> => {
+    if (!sessionOptions) return Promise.resolve('invalid');
+    const key = `${String(auth.sid ?? '')}\0${auth.sub}\0${auth.role}`;
+    const pending = sessionChecksInFlight.get(key);
+    if (pending) return pending;
+    const check = sessionOptions.checkSession(auth);
+    sessionChecksInFlight.set(key, check);
+    void check.finally(() => {
+      if (sessionChecksInFlight.get(key) === check) sessionChecksInFlight.delete(key);
+    }).catch(() => undefined);
+    return check;
+  };
   // Autenticacion obligatoria en el handshake: sin JWT valido no hay conexion.
   io.use(async (socket: AuthenticatedSocket, next) => {
-    if (!verifyToken) {
-      // Entornos de prueba sin JWT configurado.
-      return next();
+    let auth: SocketTokenPayload | null = null;
+    try {
+      auth = verifyToken?.(socket.handshake.auth?.token) ?? null;
+    } catch {
+      // Un verificador que falla tampoco debe permitir una conexión anónima.
     }
-    const auth = verifyToken(socket.handshake.auth?.token);
-    if (!auth) {
+    if (!auth || typeof auth.sub !== 'string' || !auth.sub ||
+        (auth.role !== 'CUSTOMER' && auth.role !== 'RESTAURANT') ||
+        auth.scope === 'wingslab-driver-account') {
       logger.warn(`Socket connection rejected (missing/invalid token): ${socket.id}`);
       return next(new Error('UNAUTHORIZED'));
     }
     try {
-      if (!await businessPrincipalAllowed(prisma, auth)) return next(new Error('UNAUTHORIZED'));
-    } catch { return next(new Error('UNAUTHORIZED')); }
+      if (sessionOptions) {
+        if (await checkSession(auth) !== 'valid') return next(new Error('UNAUTHORIZED'));
+      } else {
+        const user = await prisma.user.findUnique({
+          where: { id: auth.sub },
+          select: { status: true, role: true },
+        });
+        if (!user || user.role !== auth.role ||
+            (user.status !== 'ACTIVE' && user.status !== 'SUSPENDED')) {
+          return next(new Error('UNAUTHORIZED'));
+        }
+        if (!await businessPrincipalAllowed(prisma, auth)) return next(new Error('UNAUTHORIZED'));
+      }
+    } catch {
+      return next(new Error('AUTH_VALIDATION_ERROR'));
+    }
     socket.data.userId = auth.sub;
     socket.data.role = auth.role;
+    if (sessionOptions) credentials.set(socket, { token: socket.handshake.auth?.token, auth });
     next();
   });
 
   io.on('connection', (socket: AuthenticatedSocket) => {
     logger.info(`User connected: ${socket.id}`);
+
+    const credential = credentials.get(socket);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    const disconnect = (reason: 'expired' | 'revoked') => {
+      if (stopped) return;
+      socket.emit('auth:session', { reason });
+      socket.disconnect(true);
+    };
+    const scheduleExpiry = () => {
+      const exp = credential?.auth.exp;
+      if (typeof exp !== 'number' || !Number.isFinite(exp)) return;
+      const remaining = exp * 1000 - Date.now();
+      if (remaining <= 0) {
+        disconnect('expired');
+      } else {
+        expiryTimer = setTimeout(scheduleExpiry, Math.min(remaining, 2147483647));
+        expiryTimer.unref();
+      }
+    };
+    const schedule = () => {
+      if (!stopped && sessionOptions) {
+        timer = setTimeout(() => { void revalidate(); }, sessionOptions.intervalMs);
+        timer.unref();
+      }
+    };
+    const revalidate = async () => {
+      if (!credential || !sessionOptions || stopped) return;
+      // Verify the original signed token again so its expiration is enforced.
+      let current: SocketTokenPayload | null = null;
+      try {
+        current = verifyToken?.(credential.token) ?? null;
+      } catch {
+        // The verifier is expected to be a local, deterministic JWT verifier.
+      }
+      if (!current || current.sub !== credential.auth.sub || current.role !== credential.auth.role ||
+          current.scope === 'wingslab-driver-account') {
+        disconnect(typeof credential.auth.exp === 'number' && Date.now() >= credential.auth.exp * 1000
+          ? 'expired' : 'revoked');
+        return;
+      }
+      try {
+        if (await checkSession(current) === 'invalid') {
+          disconnect('revoked');
+          return;
+        }
+      } catch {
+        // A transient store failure must not masquerade as a revoked session.
+        logger.warn(`Socket session revalidation unavailable: ${socket.id}`);
+      }
+      schedule();
+    };
+    if (credential) {
+      scheduleExpiry();
+      schedule();
+    }
 
     // La sala siempre se deriva del token verificado; lo que envie el cliente se ignora.
     socket.on('join-room', () => {
@@ -103,6 +212,10 @@ export const setupSocketIO = (io: SocketIOServer, verifyToken?: SocketTokenVerif
 
     // Handle disconnection
     socket.on('disconnect', (reason: string) => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (expiryTimer) clearTimeout(expiryTimer);
+      credentials.delete(socket);
       logger.info(`User disconnected: ${socket.id} (${reason})`);
     });
 

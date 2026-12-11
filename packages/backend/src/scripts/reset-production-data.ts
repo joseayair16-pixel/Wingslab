@@ -35,7 +35,6 @@ const DATA_TABLES = [
   'AuditLog',
   'Promotion',
   'Billboard',
-  'FeaturedPurchase',
   'Restaurant',
 ];
 

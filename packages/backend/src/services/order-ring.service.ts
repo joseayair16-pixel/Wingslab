@@ -25,9 +25,8 @@ import { logger } from '../utils/logger';
 const RING_KEY_PREFIX = 'sadel:ring:';
 const DRIVER_ACCEPT_WINDOW_MS = 2 * 60 * 1000;
 
-/** Ventana de decisión del restaurante/tienda según método de pago y tipo. */
-export function decisionWindowMs(paymentMethod: string, businessType?: string | null): number {
-  if (paymentMethod === 'TRANSFER') return 10 * 60 * 1000;
+/** Ventana de decisión del restaurante/tienda según el tipo de negocio. */
+export function decisionWindowMs(_paymentMethod: string, businessType?: string | null): number {
   if (businessType && businessType !== 'RESTAURANT') return 8 * 60 * 1000;
   return 2 * 60 * 1000;
 }

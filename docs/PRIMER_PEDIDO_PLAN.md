@@ -63,7 +63,7 @@ Rutas autorizables:
 4. POST /customer/addresses: una dirección sintética propia de la cuenta nueva.
 5. POST /customer/addresses/verify: verificación de esa dirección en checkout real.
 6. POST /pedidos: exactamente un pedido DELIVERY/CASH de una unidad del producto
-   wl_prod_alitas_6, sin cupón, transferencia, uploads o pago electrónico.
+    wl_prod_alitas_6, sin cupón ni subidas de archivos; sin cobro real.
    Nota de correlación WINGSLAB-E2E-01, UUID real generado por API y clave de
    idempotencia del flujo cliente conservada. Un reintento idéntico controlado
    para verificar isDuplicate si se autoriza expresamente dentro de esta prueba.

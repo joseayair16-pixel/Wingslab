@@ -1,28 +1,25 @@
 import { Prisma, UserRole } from '@prisma/client';
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import bcryptjs from 'bcryptjs';
+import { changePassword } from '../services/change-password.service';
 
 import { prisma } from '../config/database';
 import { authenticate, authorize, getAuthenticatedUser } from '../middleware/auth';
-import { isAppError } from '../errors/app-error';
-import { encrypt, decrypt } from '../utils/crypto';
-import { urlToKey, deleteImages, uploadImage } from '../services/storage.service';
-import { invalidateCachePattern } from '../services/cache.service';
+import { urlToKey, deleteImages } from '../services/storage.service';
 import { buildRestaurantInsights } from '../services/restaurant-insights';
 import { calendarReportRange } from '../services/report-calendar';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { audienceCount, cancelCampaign, createCampaign, duplicateCampaign, getLoyaltyConfiguration, listCampaigns, prepareCampaign, saveLoyaltyConfiguration, updateCampaign } from '../services/restaurant-marketing.service';
 import { previewInPerson, quoteInPerson, recentVisits, registerInPerson, registerInPersonStamp, voidInPerson } from '../services/loyalty-inperson.service';
 
-const restaurantProfileSchema = z.object({
+export const restaurantProfileSchema = z.object({
   name: z.string().min(3, 'El nombre es obligatorio.').optional(),
   description: z.string().min(10, 'La descripcion es obligatoria.').optional(),
   seoTitle: z.string().trim().max(65, 'El título SEO no debe superar 65 caracteres.').nullable().optional(),
   seoDescription: z.string().trim().max(160, 'La descripción SEO no debe superar 160 caracteres.').nullable().optional(),
   address: z.string().min(5, 'La direccion es obligatoria.').optional(),
-  latitude: z.number().optional(),
-  longitude: z.number().optional(),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
   region: z.string().min(1, 'La region es obligatoria.').optional(),
   logo: z.string().url('El logo debe ser una URL valida.').nullable().optional(),
   coverImage: z.string().url('La portada debe ser una URL valida.').nullable().optional(),
@@ -46,9 +43,6 @@ const restaurantProfileSchema = z.object({
   maxDeliveryTime: z.number().int().positive().optional(),
   contactPhone: z.string().min(8, 'El telefono de contacto es obligatorio.').optional(),
   email: z.string().email('El correo es invalido.').optional(),
-  transferBankName: z.string().min(2, 'El banco es obligatorio.').nullable().optional(),
-  transferAccountNumber: z.string().min(4, 'La cuenta o tarjeta es obligatoria.').nullable().optional(),
-  transferBeneficiaryName: z.string().min(3, 'El beneficiario es obligatorio.').nullable().optional(),
   storeCategories: z.array(z.string()).optional(),
   enableTicketPrinting: z.boolean().optional(),
   instagram: z.string().nullable().optional(),
@@ -57,6 +51,14 @@ const restaurantProfileSchema = z.object({
   promoFreeDeliveryThreshold: z.number().nonnegative().nullable().optional(),
   promoMinOrderAmount: z.number().nonnegative().nullable().optional(),
   promoMinOrderPercent: z.number().min(0).max(100).nullable().optional(),
+}).superRefine((value, context) => {
+  if ((value.latitude === undefined) !== (value.longitude === undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [value.latitude === undefined ? 'latitude' : 'longitude'],
+      message: 'La latitud y longitud deben actualizarse juntas.',
+    });
+  }
 });
 
 const MAX_SHIFTS_PER_DAY = 2;
@@ -265,11 +267,6 @@ const changePasswordSchema = z
     path: ['newPassword'],
   });
 
-function isPasswordHash(password: string): boolean {
-  return /^\$2[aby]\$\d{2}\$/.test(password);
-}
-
-
 async function getOwnedRestaurant(userId: string) {
   const restaurant = await prisma.restaurant.findUnique({
     where: { userId },
@@ -278,10 +275,8 @@ async function getOwnedRestaurant(userId: string) {
 }
 
 export async function requireRestaurantOperable(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-  // Un restaurante suspendido (por deuda o por admin) puede consultar su cuenta
-  // (lecturas) y realizar las mutaciones de cuenta/pago (cambiar contraseña y
-  // subir comprobante de liquidacion), pero NO operar el negocio. Este guard
-  // bloquea todas las mutaciones (POST/PATCH/PUT/DELETE) salvo esas dos.
+  // Un restaurante suspendido puede consultar su cuenta y cambiar contraseña,
+  // pero no operar el negocio. Este guard bloquea las demás mutaciones.
   const method = request.method;
   if (method !== 'POST' && method !== 'PATCH' && method !== 'PUT' && method !== 'DELETE') {
     return;
@@ -289,7 +284,6 @@ export async function requireRestaurantOperable(request: FastifyRequest, reply: 
 
   const routerPath = request.routeOptions?.url ?? request.url;
   if (routerPath.endsWith('/password')) return;
-  if (routerPath.endsWith('/comprobante')) return;
 
   const user = getAuthenticatedUser(request);
   const ownedRestaurant = await prisma.restaurant.findUnique({
@@ -320,7 +314,7 @@ export async function requireRestaurantOperable(request: FastifyRequest, reply: 
   }
 }
 
-function parseBody<T>(result: z.SafeParseReturnType<unknown, T>) {
+function parseBody<T>(result: z.ZodSafeParseResult<T>) {
   if (result.success) {
     return { data: result.data };
   }
@@ -550,7 +544,7 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
     restaurant.post('/restaurant-panel/lealtad/registrar', {
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
     }, async (request, reply) => {
-      const parsed = z.object({ code: z.string().trim().min(6).max(32), items: z.array(inPersonItem).min(1).max(50), applyReward: z.boolean().default(false), paymentMethod: z.enum(['CASH','CARD','TRANSFER','OTHER']), note: z.string().trim().max(300).optional() }).safeParse(request.body);
+      const parsed = z.object({ code: z.string().trim().min(6).max(32), items: z.array(inPersonItem).min(1).max(50), applyReward: z.boolean().default(false), paymentMethod: z.enum(['CASH','CARD']), note: z.string().trim().max(300).optional() }).safeParse(request.body);
       if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_VISIT', message: 'Revisa los productos, el pago y el código.' } });
       const staff = getAuthenticatedUser(request);
       try { return reply.status(201).send({ success: true, data: await registerInPerson(prisma, { ...parsed.data, staffUserId: staff.sub }) }); }
@@ -652,12 +646,6 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       }
 
 
-      if (ownedRestaurant) {
-        ownedRestaurant.transferAccountNumber = ownedRestaurant.transferAccountNumber 
-          ? decrypt(ownedRestaurant.transferAccountNumber) 
-          : ownedRestaurant.transferAccountNumber;
-      }
-
       return reply.send({
         success: true,
         data: ownedRestaurant,
@@ -698,10 +686,6 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
             message: 'Un restaurante o tienda solo puede elegir hasta 2 categorías.',
           },
         });
-      }
-
-      if (restData.transferAccountNumber) {
-        restData.transferAccountNumber = encrypt(restData.transferAccountNumber);
       }
 
       const nextPickupOnly = restData.pickupOnly ?? ownedRestaurant.pickupOnly ?? false;
@@ -769,12 +753,6 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
         oldImageKeys.push(urlToKey(ownedRestaurant.coverImage));
       }
       await deleteImages(oldImageKeys);
-
-      if (updatedRestaurant) {
-        updatedRestaurant.transferAccountNumber = updatedRestaurant.transferAccountNumber
-          ? decrypt(updatedRestaurant.transferAccountNumber)
-          : updatedRestaurant.transferAccountNumber;
-      }
 
       return reply.send({
         success: true,
@@ -1877,15 +1855,17 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       }
 
       const user = getAuthenticatedUser(request);
-      const account = await prisma.user.findUnique({
-        where: { id: user.sub },
-        select: {
-          id: true,
-          password: true,
-        },
-      });
+      let result: Awaited<ReturnType<typeof changePassword>>;
+      try {
+        result = await changePassword(user.sub, parsed.data.currentPassword, parsed.data.newPassword);
+      } catch {
+        return reply.status(503).send({
+          success: false,
+          error: { code: 'PASSWORD_UPDATE_ERROR', message: 'No se pudo actualizar la contraseña. Intente nuevamente.' },
+        });
+      }
 
-      if (!account) {
+      if (result === 'not-found') {
         return reply.status(404).send({
           success: false,
           error: {
@@ -1895,11 +1875,7 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
         });
       }
 
-      const passwordMatches = isPasswordHash(account.password)
-        ? await bcryptjs.compare(parsed.data.currentPassword, account.password)
-        : account.password === parsed.data.currentPassword;
-
-      if (!passwordMatches) {
+      if (result === 'invalid') {
         return reply.status(409).send({
           success: false,
           error: {
@@ -1908,13 +1884,6 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
           },
         });
       }
-
-      await prisma.user.update({
-        where: { id: account.id },
-        data: {
-          password: await bcryptjs.hash(parsed.data.newPassword, 10),
-        },
-      });
 
       return reply.send({
         success: true,

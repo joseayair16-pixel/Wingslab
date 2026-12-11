@@ -50,7 +50,7 @@ export function waitForGoogleMaps(timeoutMs: number = MAPS_TIMEOUT_MS): Promise<
         resolve(google);
         return;
       }
-      if (Date.now() - start > timeoutMs) {
+      if (Date.now() - start >= timeoutMs) {
         resolve(null);
         return;
       }
@@ -85,7 +85,7 @@ export function ensureGoogleMapsScript(apiKey?: string): Promise<GoogleMaps | nu
   const existingScript = document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]');
   if (existingScript) {
     mapsScriptPromise = waitForGoogleMaps().then((google) => {
-      if (!google) mapsScriptPromise = null;
+      mapsScriptPromise = null;
       return google;
     });
     return mapsScriptPromise;
@@ -105,43 +105,69 @@ export function ensureGoogleMapsScript(apiKey?: string): Promise<GoogleMaps | nu
       }
     }
     if (!key) return null;
+    // El layout puede haber insertado el script mientras se obtenía la config.
+    if (getGoogleMaps()) return getGoogleMaps();
+    if (document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]')) {
+      return waitForGoogleMaps();
+    }
     return new Promise<GoogleMaps | null>((resolve) => {
       let settled = false;
       let timer: number | undefined;
+      const previousCallback = (window as any).__onSadelMapsLoaded;
+      const previousAuthFailure = (window as any).gm_authfailure;
+      const script = document.createElement('script');
       const finish = (value: GoogleMaps | null) => {
         if (settled) return;
         settled = true;
         if (timer !== undefined) window.clearTimeout(timer);
         if (!value) {
           script.remove();
-          mapsScriptPromise = null;
         }
         script.onerror = null;
+        if ((window as any).__onSadelMapsLoaded === onLoaded) {
+          (window as any).__onSadelMapsLoaded = previousCallback;
+        }
+        if ((window as any).gm_authfailure === onAuthFailure) {
+          (window as any).gm_authfailure = previousAuthFailure;
+        }
         resolve(value);
       };
 
-      const previousCallback = (window as any).__onSadelMapsLoaded;
-      (window as any).__onSadelMapsLoaded = () => {
-        if (typeof previousCallback === 'function') previousCallback();
-        finish(getGoogleMaps());
+      const onLoaded = () => {
+        try {
+          if (typeof previousCallback === 'function') previousCallback();
+        } finally {
+          // Google's callback can run before the Map constructor is exposed.
+          // Keep the auth/error handlers active while the library finishes loading.
+          const google = getGoogleMaps();
+          if (google) finish(google);
+          else void waitForGoogleMaps(10_000).then(finish);
+        }
       };
-      const previousAuthFailure = (window as any).gm_authfailure;
-      (window as any).gm_authfailure = () => {
-        if (typeof previousAuthFailure === 'function') previousAuthFailure();
-        finish(null);
+      const onAuthFailure = () => {
+        try {
+          if (typeof previousAuthFailure === 'function') previousAuthFailure();
+        } finally {
+          finish(null);
+        }
       };
+      (window as any).__onSadelMapsLoaded = onLoaded;
+      (window as any).gm_authfailure = onAuthFailure;
 
-      const script = document.createElement('script');
       script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=__onSadelMapsLoaded&loading=async`;
       script.async = true;
       script.defer = true;
       script.dataset.sadelMaps = '1';
       script.onerror = () => finish(null);
       timer = window.setTimeout(() => finish(null), 12_000);
-      document.head.appendChild(script);
+      try {
+        document.head.appendChild(script);
+      } catch {
+        finish(null);
+      }
     });
   })().then((google) => {
-    if (!google) mapsScriptPromise = null;
+    mapsScriptPromise = null;
     return google;
   });
 

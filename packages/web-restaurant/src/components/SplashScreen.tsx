@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import redWordmark from '../assets/wingslab-wordmark-red.png';
-import whiteWordmark from '../assets/wingslab-wordmark-white.png';
+import { RestaurantLoadingContent } from './RestaurantLoadingContent';
 
 type Phase = 'visible' | 'fading' | 'gone';
 
@@ -55,17 +54,11 @@ export default function SplashScreen() {
   return (
     <div
       aria-hidden="true"
-      className={`wl-restaurant-splash fixed inset-0 z-[10000] flex flex-col items-center justify-center transition-opacity duration-300 ${
+      className={`wl-restaurant-loading-screen fixed inset-0 z-[10000] transition-opacity duration-300 ${
         phase === 'fading' ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
-      <span className="wl-loader-brand wl-splash-brand animate-sadel-breathe">
-        <img className="wl-loader-logo-light" src={redWordmark.src} alt="" />
-        <img className="wl-loader-logo-dark" src={whiteWordmark.src} alt="" />
-      </span>
-      <div className="wl-restaurant-splash-track mt-5 h-1 w-20 overflow-hidden rounded-full">
-        <div className="h-full w-1/3 rounded-full bg-[#f20d12] animate-sadel-progress" />
-      </div>
+      <RestaurantLoadingContent />
     </div>
   );
 }

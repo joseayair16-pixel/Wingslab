@@ -4,6 +4,7 @@ import { prisma } from '../config/database';
 import { emitNotification } from '../services/socket.service';
 import { enqueueCancellationRefunds } from '../services/order-cancellation-refunds';
 import { restoreStockForOrder } from '../services/stock.service';
+import { lockOwnDeliveryOrder } from '../services/own-delivery-lock';
 import { logger } from '../utils/logger';
 
 const OWN_DELIVERY_CANCEL_HOURS = 24;
@@ -13,8 +14,8 @@ const POLL_INTERVAL_MIN = 30;
  * Estado terminal para repartos propios (deliveredByRestaurant) que nunca se
  * completaron. Un pedido en reparto propio pasa a IN_TRANSIT al generar el QR
  * y queda así para siempre si nadie lo entrega (el token expira a las 3h pero
- * el pedido no). Este job cancela esos pedidos tras 24h de inactividad y crea
- * el ticket de reembolso idempotente si el cliente pagó por transferencia.
+ * el pedido no). Este job cancela esos pedidos tras 24h de inactividad y encola
+ * reembolsos idempotentes de tarjeta cuando corresponda.
  */
 export function startOwnDeliveryTimeoutJob(fastify: FastifyInstance) {
   cron.schedule(`*/${POLL_INTERVAL_MIN} * * * *`, async () => {
@@ -44,8 +45,17 @@ export function startOwnDeliveryTimeoutJob(fastify: FastifyInstance) {
       for (const order of stale) {
         try {
           const cancelled = await prisma.$transaction(async tx => {
-          const claim = await tx.order.updateMany({
+          await lockOwnDeliveryOrder(tx, order.id);
+          // Refund inputs must be read after the shared lock, not from the
+          // candidate list that may have been populated before another writer.
+          const current = await tx.order.findFirst({
             where: { id: order.id, status: 'IN_TRANSIT', deliveredByRestaurant: true, inTransitAt: { not: null, lt: cutoff } },
+            select: { id: true, clientOrderKey: true, paymentMethod: true, paymentStatus: true },
+          });
+          if (!current) return false;
+          const claim = await tx.order.updateMany({
+            where: { id: order.id, status: 'IN_TRANSIT', deliveredByRestaurant: true, inTransitAt: { not: null, lt: cutoff },
+              paymentMethod: current.paymentMethod, paymentStatus: current.paymentStatus, clientOrderKey: current.clientOrderKey },
             data: {
               status: 'CANCELLED' as any,
               cancelledBy: 'system',
@@ -62,7 +72,7 @@ export function startOwnDeliveryTimeoutJob(fastify: FastifyInstance) {
             },
           });
 
-          await enqueueCancellationRefunds(tx, order, 'Pedido no entregado por reparto propio.');
+          await enqueueCancellationRefunds(tx, current, 'Pedido no entregado por reparto propio.');
 
           // Liberar el stock reservado al cancelar (productos trackeados por unidad).
           await restoreStockForOrder(tx, order.id);

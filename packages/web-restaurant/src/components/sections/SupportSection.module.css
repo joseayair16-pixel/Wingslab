@@ -1,0 +1,20 @@
+.root { min-width: 0; color: var(--wl-admin-text); }
+.header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 18px 24px; padding: 8px 2px 0; }
+.heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.heading > div { min-width: 0; }
+.icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: rgba(187, 10, 14, .09); color: #bb0a0e; }
+.heading h1 { margin: 0; font-size: 25px; font-weight: 850; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
+.heading p { margin: 3px 0 0; color: var(--wl-admin-secondary); font-size: 12px; line-height: 1.4; }
+:global(html.dark) .icon { background: rgba(255, 146, 149, .12); color: #ff9295; }
+.root :global(.wl-feedback-action) { color: #a70e16; }
+:global(html.dark) .root :global(.wl-feedback-action) { color: #ff999c; }
+:global(html.dark) .root :global(.wl-feedback-empty > span) { background: #422326; color: #ffadaf; }
+:global(html.dark) .root :global(.wl-feedback-alert) { background: #1c3525; color: #b0e9bf; }
+:global(html.dark) .root :global(.wl-feedback-alert.is-error) { background: #3a2022; color: #ffc2c4; }
+.root :is(button, input, select, textarea):focus-visible { outline: 3px solid #e88387; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .header { align-items: stretch; gap: 14px; }
+  .heading { width: 100%; }
+  .heading h1 { font-size: 21px; }
+  .header > button { align-self: flex-start; }
+}

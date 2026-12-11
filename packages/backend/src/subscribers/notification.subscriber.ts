@@ -6,7 +6,7 @@ import { FastifyInstance } from 'fastify';
 import { logger } from '../utils/logger';
 
 export const setupNotificationSubscribers = (fastify: FastifyInstance) => {
-  appEvents.on('order.status_changed', async (data) => {
+  const onOrderStatusChanged = async (data: Parameters<typeof appEvents.emit>[1]) => {
     const { orderId, status, initiator } = data;
     logger.info(`Event order.status_changed received for order ${orderId}`);
 
@@ -85,9 +85,9 @@ export const setupNotificationSubscribers = (fastify: FastifyInstance) => {
     } catch (error) {
       logger.error(`Error in order.status_changed subscriber:`, error);
     }
-  });
+  };
 
-  appEvents.on('order.driver_auto_assigned_on_free_slot', async (data) => {
+  const onDriverAutoAssigned = async (data: Parameters<typeof appEvents.emit>[1]) => {
     const { orderId, restaurantUserId } = data;
     logger.info(`Event order.driver_auto_assigned_on_free_slot received for order ${orderId}`);
 
@@ -158,7 +158,15 @@ export const setupNotificationSubscribers = (fastify: FastifyInstance) => {
     } catch (error) {
       logger.error(`Error in order.driver_auto_assigned_on_free_slot subscriber:`, error);
     }
-  });
+  };
 
+  appEvents.on('order.status_changed', onOrderStatusChanged);
+  appEvents.on('order.driver_auto_assigned_on_free_slot', onDriverAutoAssigned);
+  const dispose = () => {
+    appEvents.off('order.status_changed', onOrderStatusChanged);
+    appEvents.off('order.driver_auto_assigned_on_free_slot', onDriverAutoAssigned);
+  };
+  fastify.addHook('onClose', async () => dispose());
   logger.info('Notification subscribers setup complete');
+  return dispose;
 };

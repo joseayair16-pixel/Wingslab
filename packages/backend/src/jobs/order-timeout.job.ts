@@ -48,8 +48,7 @@ const isStore = (businessType?: string | null) => businessType && businessType !
 
 const reminderSentLevel = new Map<string, number>();
 
-const getDecisionWindow = (paymentMethod: string, businessType?: string | null): number => {
-  if (paymentMethod === 'TRANSFER') return 10 * 60 * 1000;
+const getDecisionWindow = (_paymentMethod: string, businessType?: string | null): number => {
   if (isStore(businessType)) return 8 * 60 * 1000;
   return 2 * 60 * 1000;
 };

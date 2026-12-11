@@ -76,3 +76,18 @@ test('una acreditación recuperada se entrega al settlement y no se rechaza', as
   expect(onVerified).toHaveBeenCalledWith('intent-1', expect.objectContaining({ id: 'ORD01' }));
   expect(tx.product.updateMany).not.toHaveBeenCalled();
 });
+
+test('reintenta finalizar una acreditación que ya quedó VERIFIED tras un fallo transitorio', async () => {
+  const { db } = fixture();
+  jest.mocked(fetchMercadoPagoOrder).mockResolvedValue(providerOrder('processed', 'accredited') as never);
+  const onVerified = jest.fn().mockResolvedValue(true);
+
+  await expect(reconcileSubmittedCheckoutPayments(db, 'token', {
+    onVerified, onError: jest.fn(),
+  })).resolves.toBe(1);
+
+  expect(db.checkoutPaymentIntent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { state: { in: ['SUBMITTING', 'VERIFIED'] } },
+  }));
+  expect(onVerified).toHaveBeenCalledWith('intent-1', expect.objectContaining({ status: 'processed' }));
+});

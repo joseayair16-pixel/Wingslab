@@ -138,7 +138,7 @@ describe('route-optimizer', () => {
     it('calcula métricas correctas', () => {
       const deliveries = [
         { token: 'a', delivered: false, scannedAt: 100, data: { paymentMethod: 'CASH', totalAmount: 50 } },
-        { token: 'b', delivered: false, scannedAt: 200, data: { paymentMethod: 'TRANSFER', totalAmount: 80 } },
+        { token: 'b', delivered: false, scannedAt: 200, data: { paymentMethod: 'CREDIT_CARD', totalAmount: 80 } },
         { token: 'c', delivered: true, scannedAt: 300, data: { paymentMethod: 'CASH', totalAmount: 30 } },
       ];
       const stats = computeShiftStats(deliveries as any);

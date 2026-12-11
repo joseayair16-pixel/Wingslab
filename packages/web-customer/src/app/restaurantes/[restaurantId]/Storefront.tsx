@@ -1,17 +1,20 @@
 'use client';
-import { WINGSLAB_BUSINESS } from '@sadel/shared';
+import { PAYMENT_METHODS, WINGSLAB_BUSINESS, type SupportedPaymentMethod } from '@sadel/shared';
 import { getWingslabSocketUrl } from '@sadel/shared';
-import { AlertTriangle, ArrowLeft, Banknote, Bell, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Gift, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Package, Plus, RefreshCw, Search, ShoppingBag, ShoppingCart, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Flame, Drumstick, Sandwich, CupSoda, Utensils, MoreHorizontal, ReceiptText } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Banknote, Bell, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Plus, RefreshCw, Search, ShoppingBag, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Flame, Drumstick, Utensils } from 'lucide-react';
 import officialWordmark from '../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
-import { Hamburger } from 'lucide-react';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
+import { menuProductQuantity } from '../../../lib/menuQuantity';
+import { clearLegacyCheckoutProfile, readCheckoutProfile, writeCheckoutProfile } from '../../../lib/checkout-profile-storage';
+import { giftExtrasCents, isGiftSelectionCurrent, loyaltySelectionNeedsReview } from '../../../lib/loyaltyGift';
 import { CustomerNavigation } from '../../../components/CustomerNavigation';
 import { CartIcon } from '../../../components/CartIcon';
 
-import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, use, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { AuthUser, clearStoredSession, readStoredSession, requestJson, submitReview, getOrderStatusLabel, isRestaurant, ApiRequestError, isSessionInvalidError, handleSocketUnauthorized, setGlobalSessionExpiredHandler, forceSessionExpired, formatCurrency as formatSharedCurrency } from '@sadel/shared';
+import { AuthUser, clearStoredSession, readStoredSession, requestJson, submitReview, getOrderStatusLabel, isRestaurant, ApiRequestError, isSessionInvalidError, setGlobalSessionExpiredHandler, forceSessionExpired, logoutStoredSession } from '@sadel/shared';
+import { installSocketRecovery } from '../../../../../shared/src/socket-recovery';
 import { MenuPromotions } from '../../../components/MenuPromotions';
 import { io } from 'socket.io-client';
 import { AuthModal } from '../../../components/AuthModal';
@@ -21,14 +24,20 @@ import { completeOrderIntent, resolveOrderIntentKey } from '../../../lib/orderIn
 import { buildOrderAcceptedNotice } from '../../../lib/orderStatusNotices';
 import { ensureGoogleMapsScript, isGoogleMapsUnavailable } from '../../../lib/googleMaps';
 import RatingModal from '../../../components/RatingModal';
+import { OrderLoyaltyCelebration } from '../../../components/OrderLoyaltyCelebration';
 import { useForegroundPolling } from '../../../hooks/useForegroundPolling';
 import CartDrawer from '../../../components/CartDrawer';
+import CartOwnerConflictModal, { type CartOwnerConflict } from '../../../components/CartOwnerConflictModal';
+import CartRecoveryModal, { type CartRecoveryPrompt } from '../../../components/CartRecoveryModal';
+import { cartOwnerForUser } from '../../../lib/cart-owner';
+import { finishCartRecovery, inspectCartRecovery, type RecoverySession } from '../../../lib/cart-recovery';
+import { LoyaltyOfferLine, LoyaltyOfferModal } from '../../../components/LoyaltyOffer';
 import ImageZoomLightbox from '../../../components/ImageZoomLightbox';
 import { setCardCheckoutDraft } from '../../../lib/card-checkout-draft';
 import SavedCardSelector from '../../../components/SavedCardSelector';
 import type { SavedCard } from '../../../lib/savedCards';
 import { createPlacesSource, fetchSelectedPlaceFields } from '../../../lib/places';
-import type { ProductOptionGroup, PublicRestaurantDetail } from '../../../lib/public-menu-types';
+import type { PublicRestaurantDetail } from '../../../lib/public-menu-types';
 import type { MenuPromotion } from '../../../lib/menu-promotions';
 
 function weightInputGrams(input: string, unit: 'g' | 'kg'): number | null {
@@ -43,9 +52,6 @@ function isValidWeightInput(input: string, unit: 'g' | 'kg', min: number, max: n
   return grams !== null && grams >= min && grams <= max;
 }
 
-// Para pedidos nuevos solo se ofrecen CASH y CREDIT_CARD; TRANSFER se mantiene
-// en el tipo únicamente para poder renderizar pedidos históricos.
-type PaymentMethod = 'CASH' | 'CREDIT_CARD' | 'TRANSFER';
 type OrderStatus =
   | 'PENDING'
   | 'CONFIRMED'
@@ -75,7 +81,7 @@ type CheckoutForm = {
   reference: string;
   latitude: string;
   longitude: string;
-  paymentMethod: PaymentMethod;
+  paymentMethod: SupportedPaymentMethod | null;
   notes: string;
   storeNotes: string;
   promoCode: string;
@@ -134,7 +140,7 @@ type CustomerOrderDetail = {
   deliveryFee: number;
   promoCode?: string | null;
   promoDiscountAmount?: number | null;
-  paymentMethod: PaymentMethod;
+  paymentMethod: SupportedPaymentMethod;
   paymentStatus: string;
   estimatedDeliveryTime: string;
   etaExtendedMinutes?: number;
@@ -231,7 +237,6 @@ type TransientNotice = {
 
 const defaultApiBase = '/api';
 const storageKey = 'sadel.customer';
-const profileAddressStorageKey = `${storageKey}.profile-address`;
 
 const persistentNoticeStorageKey = `${storageKey}.persistent-notice`;
 
@@ -246,7 +251,7 @@ const defaultCheckoutForm: CheckoutForm = {
   reference: '',
   latitude: '19.4326',
   longitude: '-99.1332',
-  paymentMethod: 'CASH',
+  paymentMethod: null,
   notes: '',
   storeNotes: '',
   promoCode: '',
@@ -366,6 +371,479 @@ function CarouselOrGrid({
   );
 }
 
+type CustomerProduct = PublicRestaurantDetail['categories'][number]['products'][number];
+
+const StockBadge = memo(function StockBadge({ avail }: { avail: { available: boolean; lowStock: boolean } }) {
+  if (!avail.available) {
+    return (
+      <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-neutral-900/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+        Agotado
+      </div>
+    );
+  }
+  if (avail.lowStock) {
+    return (
+      <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-amber-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+        Pocas unidades
+      </div>
+    );
+  }
+  return null;
+}, (previous, next) => (
+  previous.avail.available === next.avail.available &&
+  previous.avail.lowStock === next.avail.lowStock
+));
+
+// Keep the component type stable across storefront/cart renders so React can
+// preserve image elements instead of remounting the entire product grid.
+function ProductImage({
+  product,
+  carouselIndex,
+  imgClassName = '',
+  onClick,
+  eager = false,
+}: {
+  product: CustomerProduct;
+  carouselIndex?: number | undefined;
+  imgClassName?: string;
+  onClick?: React.MouseEventHandler;
+  eager?: boolean;
+}) {
+  const images = product.images?.length ? product.images : [];
+  const src = images.length > 1 && typeof carouselIndex === 'number' ? images[carouselIndex % images.length] : product.image;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) return <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Fotografía no disponible</span></div>;
+
+  return (
+    <div className="h-full w-full overflow-hidden" style={{ transform: `scale(${(product.imageZoom ?? 100) / 100})`, transformOrigin: 'center center' }}>
+      <img
+        src={src}
+        alt={product.name}
+        onError={() => setFailed(true)}
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
+        draggable={false}
+        onClick={onClick}
+        className={`h-full w-full object-contain transition duration-300 ${imgClassName}`}
+        style={{ objectPosition: product.imagePosition || undefined }}
+      />
+    </div>
+  );
+}
+
+function getProductAvailability(p: { trackStock?: boolean; stock?: number; lowStockThreshold?: number; isAvailable?: boolean }) {
+  const available = p.isAvailable !== false;
+  return { available, lowStock: false, maxQty: available ? Number.POSITIVE_INFINITY : 0, tracked: false };
+}
+
+type MenuActions = {
+  addToCart: (product: CustomerProduct) => void;
+  openProductPreview: (product: CustomerProduct) => void;
+  decreaseQuantityForProduct: (productId: string) => void;
+  updateCartItem: (id: string, patch: Partial<Pick<CartItem, 'quantity' | 'specialInstructions'>>) => void;
+};
+
+// Drawer state and other cart items do not rebuild the category tree.
+const MenuCategories = memo(function MenuCategories({ categories, businessType, menuTab, categorySectionRefs, mounted, restaurantId, carouselIndexMap, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
+  categories: PublicRestaurantDetail['categories'];
+  businessType: PublicRestaurantDetail['businessType'];
+  menuTab: string;
+  categorySectionRefs: React.MutableRefObject<Record<string, HTMLElement | null>>;
+  mounted: boolean;
+  restaurantId: string;
+  carouselIndexMap: Record<string, number>;
+  setCarouselIndexMap: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  return <>{categories.filter(category => menuTab === 'promos' ? category.id === '__promotions__' : category.id !== '__promotions__').map((category) => {
+                const isPromotions = category.id === '__promotions__';
+                const isPromoCarousel = false;
+                const isStore = !isRestaurant(businessType);
+                const isLargeCategory = isStore && !isPromotions && category.products.length > 4;
+                return (
+                <section
+                  key={category.id}
+                  id={category.id}
+                  ref={(node) => {
+                    categorySectionRefs.current[category.id] = node;
+                  }}
+                  className="wl-category scroll-mt-[184px] mb-10 px-0 py-0 md:scroll-mt-[184px]"
+                >
+                  <div className="wl-section-heading"><h2>{category.name}</h2><span className="wl-category-product-count">{category.products.length} {category.products.length === 1 ? 'producto' : 'productos'}</span></div>
+
+                  <div className={isPromoCarousel || isLargeCategory ? "relative" : "overflow-hidden"}>
+                    <CarouselOrGrid
+                      isCarousel={false}
+                      gridClassName="wl-products-grid"
+                    >
+                    {category.products.map((product) => (
+                      <MenuProductCard key={product.id} product={product} isPromoCarousel={isPromoCarousel} isLargeCategory={isLargeCategory} isStore={isStore} mounted={mounted} restaurantId={restaurantId} carouselIndex={carouselIndexMap[product.id]} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />
+                    ))}
+                    </CarouselOrGrid>
+
+                  </div>
+                </section>
+                );
+              })}</>;
+});
+
+const MenuProductCard = memo(function MenuProductCard({ product, isPromoCarousel, isLargeCategory, isStore, mounted, restaurantId, carouselIndex, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
+  product: CustomerProduct;
+  isPromoCarousel: boolean;
+  isLargeCategory: boolean;
+  isStore: boolean;
+  mounted: boolean;
+  restaurantId: string;
+  carouselIndex: number | undefined;
+  setCarouselIndexMap: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  const quantity = useCartStore(state => menuProductQuantity(state, mounted, restaurantId, product.id));
+  const avail = getProductAvailability(product);
+  const carouselIndexMap = { [product.id]: carouselIndex };
+  return (
+isPromoCarousel ? (
+                          <article id={product.id} key={product.id} data-wl-product className="group w-32 shrink-0 snap-start overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_8px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] active:scale-[0.98] dark:border-zinc-800 dark:bg-neutral-900">
+
+                            <div className="relative h-20 w-full overflow-hidden">
+                              {product.image ? (
+                                <div className="h-full w-full transition-transform duration-300 group-hover:scale-105">
+                                  <ProductImage product={product} />
+                                </div>
+                              ) : (
+                                <div className="flex h-20 w-full items-center justify-center bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900">
+                                  <svg className="h-6 w-6 text-neutral-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-3" />
+                                  </svg>
+                                </div>
+                              )}
+                              {product.discountPrice && (
+                                <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm backdrop-blur-sm">
+                                  <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
+                                </div>
+                              )}
+                              {getMultiBuyInfo(product).isMultiBuy && (
+                                <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
+                                  <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
+                                </div>
+                              )}
+                              <StockBadge avail={avail} />
+                            </div>
+                            <div className="px-1.5 pb-1.5 pt-1">
+                              <h3 className="truncate text-[11px] font-bold leading-tight text-neutral-900 dark:text-white">{product.name}</h3>
+                              {product.sellBy === 'WEIGHT' ? (
+                                <p className="mt-0.5 text-[11px] font-bold text-neutral-900 dark:text-white">{formatCurrency(product.unitPrice || product.price)}/kg</p>
+                              ) : getMultiBuyInfo(product).isMultiBuy ? (
+                                <div className="mt-0.5">
+                                  <p className="text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
+                                  <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
+                                </div>
+                              ) : product.discountPrice ? (
+                                <div className="mt-0.5 flex items-baseline gap-1">
+                                  <span className="text-xs font-bold text-rose-600">{formatCurrency(product.discountPrice)}</span>
+                                  <span className="text-[9px] text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
+                                </div>
+                              ) : (
+                                <p className="mt-0.5 text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(product.price)}</p>
+                              )}
+                              {product.discountPrice && (
+                                <span className="mt-0.5 inline-block rounded-full bg-emerald-50 px-1 py-0.5 text-[8px] font-bold text-emerald-600 dark:bg-emerald-500/10">
+                                  -{formatCurrency(product.price - product.discountPrice)}
+                                </span>
+                              )}
+                              <div className="mt-1.5">
+                                {quantity > 0 ? (
+                                  <div className="flex w-fit items-center gap-0.5 rounded-lg border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
+                                    <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
+                                      {quantity === 1 ? (
+                                        <Trash2 className="h-2.5 w-2.5 text-red-500" />
+                                      ) : (
+                                        <Minus className="h-2 w-2" strokeWidth={2.5} />
+                                      )}
+                                    </button>
+                                    <span className="flex h-5 w-5 items-center justify-center text-[10px] font-bold text-neutral-900 dark:text-white">{quantity}</span>
+                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
+                                      <Plus className="h-2 w-2" strokeWidth={2.5} />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-lg bg-neutral-900 py-1.5 text-[10px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
+                                    Agregar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </article>
+                        ) : isLargeCategory ? (
+                          <article id={product.id} key={product.id} data-wl-product className="w-[42vw] shrink-0 snap-start sm:w-52 overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_12px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
+                            <div className="flex h-full flex-col">
+                              <div
+                                className="relative aspect-square overflow-hidden bg-neutral-50 cursor-pointer dark:bg-neutral-900"
+                                onClick={() => openProductPreview(product)}
+                              >
+                                {product.image ? (
+                                  <div className="h-full w-full transition-transform duration-300 hover:scale-105">
+                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
+                                  </div>
+                                ) : (
+                                  <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
+                                )}
+                                {product.discountPrice && (
+                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
+                                  </div>
+                                )}
+                                {getMultiBuyInfo(product).isMultiBuy && (
+                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
+                                  </div>
+                                )}
+                                <StockBadge avail={avail} />
+                              </div>
+                              <div className="flex flex-1 flex-col p-3">
+<h3 className="text-sm font-bold leading-snug text-neutral-900 line-clamp-2 dark:text-white">{product.name}</h3>
+                                {product.sellBy === 'WEIGHT' ? (
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
+                                    {formatCurrency(product.unitPrice || product.price)}
+                                    <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
+                                  </p>
+                                ) : getMultiBuyInfo(product).isMultiBuy ? (
+                                  <div className="mt-1">
+                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
+                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
+                                  </div>
+                                ) : product.discountPrice ? (
+                                  <div className="mt-1 flex items-baseline gap-2">
+                                    <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
+                                    <span className="text-[11px] font-semibold text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</p>
+                                )}
+                                {product.description && (
+                                  <div className="mt-1.5">
+                                    <button type="button" className="wl-product-description-trigger text-[11px] text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-snug">{product.description}</span></button>
+                                  </div>
+                                )}
+                                <div className="mt-auto pt-3">
+                                  {quantity > 0 ? (
+                                    <div className="flex w-fit items-center gap-0.5 rounded-full border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
+                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
+                                        {quantity === 1 ? (
+                                          <Trash2 className="h-3 w-3 text-red-500" />
+                                        ) : (
+                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
+                                        )}
+                                      </button>
+                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
+                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
+                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-xl bg-neutral-900 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
+                                      Agregar
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </article>
+                        ) : isStore ? (
+                          <article id={product.id} key={product.id} data-wl-product className="overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_12px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
+                            <div className="flex h-full flex-col">
+                              <div
+                                className="relative aspect-square overflow-hidden bg-neutral-50 cursor-pointer dark:bg-neutral-900"
+                                onClick={() => openProductPreview(product)}
+                              >
+                                {product.image ? (
+                                  <div className="h-full w-full transition-transform duration-300 hover:scale-105">
+                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
+                                  </div>
+                                ) : (
+                                  <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
+                                )}
+                                {product.discountPrice && (
+                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
+                                  </div>
+                                )}
+                                {getMultiBuyInfo(product).isMultiBuy && (
+                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
+                                  </div>
+                                )}
+                                <StockBadge avail={avail} />
+                              </div>
+                              <div className="flex flex-1 flex-col p-3">
+                                <h3 className="text-sm font-bold leading-snug text-neutral-900 line-clamp-2 dark:text-white">{product.name}</h3>
+                                {product.sellBy === 'WEIGHT' ? (
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
+                                    {formatCurrency(product.unitPrice || product.price)}
+                                    <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
+                                  </p>
+                                ) : getMultiBuyInfo(product).isMultiBuy ? (
+                                  <div className="mt-1">
+                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
+                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
+                                  </div>
+                                ) : product.discountPrice ? (
+                                  <div className="mt-1 flex items-baseline gap-2">
+                                    <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
+                                    <span className="text-[11px] font-semibold text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</p>
+                                )}
+                                {product.description && (
+                                  <div className="mt-1.5">
+                                    <button type="button" className="wl-product-description-trigger text-[11px] text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-snug">{product.description}</span></button>
+                                  </div>
+                                )}
+                                <div className="mt-auto pt-3">
+                                  {quantity > 0 ? (
+                                    <div className="flex w-fit items-center gap-0.5 rounded-full border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
+                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
+                                        {quantity === 1 ? (
+                                          <Trash2 className="h-3 w-3 text-red-500" />
+                                        ) : (
+                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
+                                        )}
+                                      </button>
+                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
+                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
+                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-xl bg-neutral-900 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
+                                      Agregar
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </article>
+                        ) : (
+                          <article id={product.id} key={product.id} data-wl-product className="overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-200 shadow-[0_1px_3px_rgba(0,0,0,0.04)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
+                            <div className="flex gap-3 p-3">
+                              <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl sm:h-28 sm:w-28">
+                                {product.image ? (
+                                  <>
+                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
+                                    {(product.images?.length ?? 0) > 1 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setCarouselIndexMap((prev) => {
+                                              const images = product.images || [];
+                                              const current = prev[product.id] || 0;
+                                              return { ...prev, [product.id]: (current - 1 + images.length) % images.length };
+                                            });
+                                          }}
+                                          className="absolute left-1 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-[10px] text-neutral-700 shadow-sm transition hover:bg-white"
+                                        >
+                                          ‹
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setCarouselIndexMap((prev) => {
+                                              const images = product.images || [];
+                                              const current = prev[product.id] || 0;
+                                              return { ...prev, [product.id]: (current + 1) % images.length };
+                                            });
+                                          }}
+                                          className="absolute right-1 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-[10px] text-neutral-700 shadow-sm transition hover:bg-white"
+                                        >
+                                          ›
+                                        </button>
+                                        <div className="absolute bottom-1 left-1/2 z-10 flex -translate-x-1/2 gap-1">
+                                          {(product.images || []).map((_, idx) => (
+                                            <span
+                                              key={idx}
+                                              className={`h-1 rounded-full transition-all ${idx === (carouselIndexMap[product.id] || 0) ? 'w-3 bg-white' : 'w-1 bg-white/60'}`}
+                                            />
+                                          ))}
+                                        </div>
+                                      </>
+                                    )}
+                                  </>
+                                ) : (
+                                  <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
+                                )}
+                                {product.discountPrice && (
+                                  <div className="absolute left-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
+                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
+                                  </div>
+                                )}
+                                {getMultiBuyInfo(product).isMultiBuy && (
+                                  <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
+                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
+                                  </div>
+                                )}
+                                <StockBadge avail={avail} />
+                              </div>
+                              <div className="wl-product-content flex min-w-0 flex-1 flex-col">
+                                <div className="wl-product-copy flex flex-col gap-0.5">
+                                  <h3 className="wl-product-list-title text-lg font-black leading-tight text-neutral-950 dark:text-white">{product.name}</h3>
+                                  {product.description && (
+                                    <button type="button" className="wl-product-description-trigger text-xs text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-relaxed">{product.description}</span></button>
+                                  )}
+                                </div>
+                                <div className="wl-product-purchase">
+                                  <div className="wl-product-price">
+                                    {product.sellBy === 'WEIGHT' ? (
+                                      <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
+                                        {formatCurrency(product.unitPrice || product.price)}
+                                        <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
+                                      </p>
+                                    ) : getMultiBuyInfo(product).isMultiBuy ? (
+                                      <div className="mt-0.5">
+                                        <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</span>
+                                        <p className="truncate text-[10px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
+                                      </div>
+                                    ) : product.discountPrice ? (
+                                      <div className="flex items-baseline gap-1.5">
+                                        <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
+                                        <span className="text-xs text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</span>
+                                    )}
+                                  </div>
+                                <div className="wl-product-actions">
+                                  {quantity > 0 ? (
+                                    <div className="wl-product-stepper" role="group" aria-label={`Cantidad de ${product.name}`}>
+                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
+                                        {quantity === 1 ? (
+                                          <Trash2 className="h-3 w-3 text-red-500" />
+                                        ) : (
+                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
+                                        )}
+                                      </button>
+                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
+                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
+                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="wl-product-add rounded-xl bg-neutral-900 px-5 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600" aria-label={`Agregar ${product.name} al carrito`}>
+                                      <CartIcon aria-hidden="true" strokeWidth={2} />
+                                      <span>Agregar</span>
+                                    </button>
+                                  )}
+                                </div>
+                                </div>
+                              </div>
+                            </div>
+                          </article>
+                        )
+  );
+});
+
 export default function RestaurantPage({
   searchParams,
   initialRestaurant,
@@ -433,7 +911,6 @@ export default function RestaurantPage({
   }, [rawRestaurant, sessionUser?.dateOfBirth]);
 
   const [productSearchQuery, setProductSearchQuery] = useState('');
-  const [showRestaurantInfo, setShowRestaurantInfo] = useState(false);
   const [menuTab, setMenuTab] = useState<'home' | 'promos'>('home');
   const featuredProducts = restaurant?.categories.find(category => category.id === '__promotions__')?.products ?? [];
 
@@ -476,7 +953,6 @@ export default function RestaurantPage({
   activeOrderDetailsMapRef.current = activeOrderDetailsMap;
   const [unreadMessagesMap, setUnreadMessagesMap] = useState<Record<string, number>>({});
   const [carouselIndex, setCarouselIndex] = useState(0);
-  const [isScrolledPastHeader, setIsScrolledPastHeader] = useState(false);
   const [headerIsPinned, setHeaderIsPinned] = useState(false);
 
   // Chat State
@@ -493,12 +969,29 @@ export default function RestaurantPage({
   const [driverLocation, setDriverLocation] = useState<{ orderId: string; lat: number; lng: number; updatedAt?: string | null } | null>(null);
   const trackingOrderIdRef = useRef<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [cartOwnerConflict, setCartOwnerConflict] = useState<CartOwnerConflict | null>(null);
+  const [cartRecoveryPrompt, setCartRecoveryPrompt] = useState<CartRecoveryPrompt>(null);
+  const [cartRecoveryBusy, setCartRecoveryBusy] = useState(false);
+  const [cartRecoveryRetry, setCartRecoveryRetry] = useState(0);
+  const [cartReadyKey, setCartReadyKey] = useState<string | null>(null);
+  const [cartExternalSessionChanged, setCartExternalSessionChanged] = useState(false);
+  const cartExternalSessionChangedRef = useRef(false);
+  const cartRecoveryBusyRef = useRef(false);
+  const cartRecoveryOwnersRef = useRef<string[]>([]);
   const handleLogout = useCallback(() => {
-    void revokeCustomerPush().catch(() => {});
-    clearStoredSession(storageKey);
-    setToken('');
-    setSessionUser(null);
-  }, []);
+    void (async () => {
+      const expectedToken = readStoredSession(storageKey).token;
+      if (!expectedToken) return;
+      try {
+        if (await logoutStoredSession(apiBase, storageKey, expectedToken) !== 'closed' || readStoredSession(storageKey).token) return;
+        void revokeCustomerPush().catch(() => {});
+        setToken('');
+        setSessionUser(null);
+      } catch {
+        window.alert('No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.');
+      }
+    })();
+  }, [apiBase]);
 
   const handleLoginSuccess = useCallback((newToken: string, newUser: AuthUser) => {
     setToken(newToken);
@@ -529,7 +1022,6 @@ export default function RestaurantPage({
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolledPastHeader(window.scrollY > 280);
       setHeaderIsPinned(window.scrollY > 0);
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
@@ -637,14 +1129,43 @@ export default function RestaurantPage({
 
   const cartRestaurantId = useCartStore(state => state.restaurantId);
   const cartItems = useCartStore(state => state.items);
+  const cartStorageError = useCartStore(state => state.error);
   const addItem = useCartStore(state => state.addItem);
   const decreaseQuantity = useCartStore(state => state.decreaseQuantity);
   const updateCartItemAction = useCartStore(state => state.updateItem);
-  const clearCartAction = useCartStore(state => state.clearCart);
+  const clearCartIfExpected = useCartStore(state => state.clearCartIfExpected);
   const refreshCartItemImages = useCartStore(state => state.refreshItemImages);
   const refreshCartItemPrices = useCartStore(state => state.refreshItemPrices);
+  const switchCartOwner = useCartStore(state => state.switchOwner);
+  const inspectLegacyOwners = useCartStore(state => state.inspectLegacyOwners);
+  const migrateLegacyOwner = useCartStore(state => state.migrateLegacyOwner);
+  const skipLegacyOwners = useCartStore(state => state.skipLegacyOwners);
+  const cartFlowKey = JSON.stringify([token, sessionUser?.id ?? null]);
+  const cartFlowReady = isAuthReady && !cartExternalSessionChanged && cartReadyKey === cartFlowKey;
+  const recoveryStore = useMemo(() => ({
+    inspectLegacyOwners, migrateLegacyOwner, skipLegacyOwners, switchOwner: switchCartOwner,
+    ownerKey: () => useCartStore.getState().ownerKey,
+  }), [inspectLegacyOwners, migrateLegacyOwner, skipLegacyOwners, switchCartOwner]);
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== `${storageKey}.token` && event.key !== `${storageKey}.user`) return;
+      // Token and user are separate keys; never interpret an intermediate
+      // cross-tab update as an authenticated identity.
+      cartExternalSessionChangedRef.current = true;
+      setCartExternalSessionChanged(true);
+      setCartOwnerConflict(null);
+      setCartRecoveryPrompt({ mode: 'error', message: 'La sesión cambió en otra pestaña. Recarga esta página para comprobar tu carrito.' });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  useEffect(() => {
+    if (!cartStorageError) return;
+    setToastType('error');
+    setToastMsg(cartStorageError);
+  }, [cartStorageError]);
   useEffect(() => {
     return () => {
       if (preConfirmTimerRef.current !== null) {
@@ -655,7 +1176,10 @@ export default function RestaurantPage({
       }
     };
   }, []);
-  const cart: CartItem[] = mounted && cartRestaurantId === urlParams.restaurantId ? cartItems : [];
+  const cart: CartItem[] = useMemo(
+    () => mounted && cartFlowReady && cartRestaurantId === urlParams.restaurantId ? cartItems : [],
+    [mounted, cartFlowReady, cartRestaurantId, urlParams.restaurantId, cartItems],
+  );
 
   // El carrito guarda un snapshot de `image` al agregar el producto. Si la
   // imagen se subió con posterioridad (o el producto no la tenía al agregarse),
@@ -678,22 +1202,14 @@ export default function RestaurantPage({
   }, [restaurant, cartItems]);
 
   useEffect(() => {
-    if (cartImageSync.length) refreshCartItemImages(cartImageSync);
-  }, [cartImageSync, refreshCartItemImages]);
+    if (cartFlowReady && cartImageSync.length) refreshCartItemImages(cartImageSync);
+  }, [cartFlowReady, cartImageSync, refreshCartItemImages]);
   const [checkoutForm, setCheckoutForm] = useState<CheckoutForm>(defaultCheckoutForm);
   const [selectedSavedCard, setSelectedSavedCard] = useState<SavedCard | null>(null);
   const [savedCardsLoading, setSavedCardsLoading] = useState(false);
+  const [savedCardsAvailable, setSavedCardsAvailable] = useState(false);
   const handleSavedCardSelect = useCallback((card: SavedCard | null) => setSelectedSavedCard(card), []);
 
-  // Si el restaurante solo acepta un método de pago, ajusta el seleccionado por
-  // defecto para que el checkout siempre arranque con una opción válida.
-  useEffect(() => {
-    if (!rawRestaurant) return;
-    const accepted = getAcceptedPaymentMethods(rawRestaurant);
-    if (accepted.length === 1 && checkoutForm.paymentMethod !== accepted[0]) {
-      setCheckoutForm((current) => ({ ...current, paymentMethod: accepted[0] as PaymentMethod }));
-    }
-  }, [rawRestaurant, checkoutForm.paymentMethod]);
   const [promoCodeState, setPromoCodeState] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle');
   const [promoCodeInfo, setPromoCodeInfo] = useState<{ code: string; type: 'PERCENT' | 'AMOUNT' | 'FREE_DELIVERY' | 'FREE_PRODUCT'; value: number; discount: number; description?: string | null; gift?: { id: string; name: string } | null } | null>(null);
   const [isCouponOpen, setIsCouponOpen] = useState(false);
@@ -732,6 +1248,7 @@ export default function RestaurantPage({
   const [closedProductPrompt, setClosedProductPrompt] = useState<PublicRestaurantDetail['categories'][number]['products'][number] | null>(null);
   const [scheduledDeliveryAt, setScheduledDeliveryAt] = useState<string | null>(null);
   const cardCheckoutRequestRef = useRef(0);
+  const [openingCardPayment, startCardPaymentTransition] = useTransition();
   const [showInstructions, setShowInstructions] = useState(() =>
     Boolean(checkoutForm.storeNotes || checkoutForm.notes)
   );
@@ -808,6 +1325,7 @@ export default function RestaurantPage({
   const categoryScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isRatingModalOpen, setIsRatingModalOpen] = useState(false);
+  const [celebrateLoyaltyOrder, setCelebrateLoyaltyOrder] = useState<string | null>(null);
   const [orderToRate, setOrderToRate] = useState<string | null>(null);
   const [ratingIsPickup, setRatingIsPickup] = useState(false);
   const [restaurantRating, setRestaurantRating] = useState(0);
@@ -922,6 +1440,8 @@ export default function RestaurantPage({
 
   // Product options / customization modal state
   const [customizingProduct, setCustomizingProduct] = useState<PublicRestaurantDetail['categories'][number]['products'][number] | null>(null);
+  const [customizingGift, setCustomizingGift] = useState<{ cardId: string; productId: string; userId: string; source: string; quoteVersion: number } | null>(null);
+  const [giftSelection, setGiftSelection] = useState<{ cardId: string; productId: string; userId: string; options: { id: string; groupId: string; groupName: string; name: string; price: number }[]; instructions: string } | null>(null);
   const [carouselIndexMap, setCarouselIndexMap] = useState<Record<string, number>>({});
   const [selectedOptionsForProduct, setSelectedOptionsForProduct] = useState<Record<string, any[]>>({});
   const [customizingQuantity, setCustomizingQuantity] = useState(1);
@@ -935,12 +1455,37 @@ export default function RestaurantPage({
   const [previewLightboxOpen, setPreviewLightboxOpen] = useState(false);
   const [customizingLightboxOpen, setCustomizingLightboxOpen] = useState(false);
 
-  const openProductPreview = (product: PublicRestaurantDetail['categories'][number]['products'][number]) => {
+  // Reset synchronously during rendering so a new account never paints the old form.
+  const checkoutOwner = token && sessionUser?.id ? sessionUser.id : null;
+  const [formOwner, setFormOwner] = useState<string | null>(null);
+  const checkoutGeneration = useRef(0);
+  if (formOwner !== checkoutOwner) {
+    checkoutGeneration.current += 1;
+    setFormOwner(checkoutOwner);
+    setCheckoutForm(defaultCheckoutForm);
+    setAddresses([]);
+    setSelectedAddressId(null);
+    setAddressSearchQuery('');
+    setPromoCodeState('idle');
+    setPromoCodeInfo(null);
+    setIsCheckoutOpen(false);
+    markerGeocodeSeqRef.current += 1;
+  }
+
+  useEffect(() => {
+    clearLegacyCheckoutProfile(window.localStorage);
+    if (checkoutOwner) {
+      const saved = readCheckoutProfile(window.localStorage, checkoutOwner);
+      setCheckoutForm(current => ({ ...current, ...saved }));
+    }
+  }, [checkoutOwner]);
+
+  const openProductPreview = useCallback((product: CustomerProduct) => {
     const imgs = product.images?.length ? product.images : product.image ? [product.image] : [];
     setPreviewProduct({ ...product, images: imgs });
     setPreviewIndex(0);
     setPreviewLightboxOpen(false);
-  };
+  }, []);
 
   useEffect(() => {
     const dialog = previewDialogRef.current;
@@ -972,8 +1517,11 @@ export default function RestaurantPage({
     if (typeof window === 'undefined' || !('ontouchstart' in window)) return;
 
     let startY = -1;
+    let startX = -1;
+    let amount = 0;
     let tracking = false;
     let reloading = false;
+    let axis: 'pending' | 'vertical' | 'horizontal' = 'pending';
 
     const atTop = () => {
       const docEl = document.documentElement;
@@ -983,52 +1531,87 @@ export default function RestaurantPage({
 
     const onTouchStart = (e: TouchEvent) => {
       if (reloading) return;
+      if (e.touches.length !== 1 || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       if (!atTop()) return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('.overflow-x-auto, .overflow-y-auto, .overflow-auto, [data-no-pull]')) return;
+      if (target && target.closest('button, a, [role="button"], [data-no-pull], input, textarea, select, [contenteditable="true"], iframe, .gm-style')) return;
+      if (document.activeElement instanceof HTMLElement && document.activeElement.matches('input, textarea, select, [contenteditable="true"]')) return;
+      for (let node = target; node && node !== document.body; node = node.parentElement) {
+        const style = window.getComputedStyle(node);
+        const hasOverflow = node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1;
+        if (hasOverflow && /(auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflowX}`)) return;
+      }
       startY = e.touches[0]?.clientY ?? -1;
+      startX = e.touches[0]?.clientX ?? -1;
+      amount = 0;
+      axis = 'pending';
       tracking = true;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (!tracking || reloading) return;
+      if (e.touches.length !== 1) {
+        tracking = false;
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
       if (!atTop()) {
         tracking = false;
+        amount = 0;
         setPullDistance(0);
         return;
       }
       const currentY = e.touches[0]?.clientY ?? -1;
-      if (startY < 0 || currentY < 0) return;
+      const currentX = e.touches[0]?.clientX ?? -1;
+      if (startY < 0 || currentY < 0 || startX < 0 || currentX < 0) return;
       const distance = currentY - startY;
-      if (distance <= 0) return;
+      const horizontalDistance = Math.abs(currentX - startX);
+      if (axis === 'pending' && Math.max(Math.abs(distance), horizontalDistance) > 8) {
+        axis = horizontalDistance > Math.abs(distance) ? 'horizontal' : 'vertical';
+      }
+      if (axis === 'horizontal') {
+        tracking = false;
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
+      if (distance <= 0) {
+        amount = 0;
+        setPullDistance(0);
+        return;
+      }
       e.preventDefault();
-      setPullDistance(Math.min(distance * 0.5, 80));
+      amount = Math.min(distance * 0.5, 80);
+      setPullDistance(amount);
     };
 
     const onTouchEnd = () => {
       if (!tracking || reloading) return;
       tracking = false;
-      setPullDistance((current) => {
-        if (current > 40) {
-          reloading = true;
-          handlePullToRefresh();
-          return current;
-        }
-        return 0;
-      });
+      const shouldRefresh = axis === 'vertical' && amount >= 44;
       startY = -1;
+      startX = -1;
+      amount = 0;
+      if (shouldRefresh) {
+        reloading = true;
+        handlePullToRefresh();
+      } else {
+        setPullDistance(0);
+      }
     };
 
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    const onTouchCancel = () => { tracking = false; startY = -1; startX = -1; amount = 0; setPullDistance(0); };
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
-      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
     };
   }, [handlePullToRefresh]);
 
@@ -1044,6 +1627,10 @@ export default function RestaurantPage({
     const onTokenRefreshed = (event: Event) => {
       const nextToken = (event as CustomEvent<string>).detail;
       if (nextToken) setToken(nextToken);
+      // Otra pestaña pudo iniciar sesión con una cuenta distinta: el carrito
+      // debe seguir al usuario guardado, no al estado React anterior.
+      const storedUser = readStoredSession(storageKey).user;
+      if (storedUser) setSessionUser(storedUser);
     };
     window.addEventListener('sadel:token-refreshed', onTokenRefreshed);
 
@@ -1072,21 +1659,7 @@ export default function RestaurantPage({
       }
 
       if (typeof window !== 'undefined' && window.localStorage) {
-        const savedProfileAddress = window.localStorage.getItem(profileAddressStorageKey);
         const savedPersistentNotice = window.localStorage.getItem(persistentNoticeStorageKey);
-
-        if (savedProfileAddress) {
-          try {
-            const parsed = JSON.parse(savedProfileAddress) as Partial<CheckoutForm>;
-            const { notes: _notes, storeNotes: _storeNotes, promoCode: _promoCode, ...safeParsed } = parsed;
-            setCheckoutForm((current) => ({
-              ...current,
-              ...safeParsed,
-            }));
-          } catch {
-            window.localStorage.removeItem(profileAddressStorageKey);
-          }
-        }
 
         if (savedPersistentNotice) {
           try {
@@ -1104,11 +1677,20 @@ export default function RestaurantPage({
 
       if (savedSession.token && savedSession.user) {
         const apiBaseUrl = savedSession.apiBase || '/api';
+        const initialSessionId = window.localStorage.getItem(`${storageKey}.sessionId`);
+        const isInitialSession = () => {
+          const current = readStoredSession(storageKey);
+          return current.user?.id === savedSession.user?.id && Boolean(current.token) &&
+            (initialSessionId
+              ? window.localStorage.getItem(`${storageKey}.sessionId`) === initialSessionId
+              : current.token === savedSession.token);
+        };
         requestJson<{ success: true; data: { status: string } }>({
           apiBase: apiBaseUrl,
           path: '/auth/perfil',
           token: savedSession.token,
         }).then((res) => {
+          if (!isInitialSession()) return;
           if (res.success && res.data.status !== 'ACTIVE') {
             showTransientNotice({
               key: 'account-suspended-v2',
@@ -1120,6 +1702,7 @@ export default function RestaurantPage({
             });
           }
         }).catch((err) => {
+          if (!isInitialSession()) return;
           // Solo ante sesión irrecuperable; un 403 de permisos/negocio o un
           // fallo transitorio conserva la sesión.
           if (isSessionInvalidError(err)) {
@@ -1159,6 +1742,102 @@ export default function RestaurantPage({
     setCheckoutForm((current) => applyDeliveryPreset(current, deliveryPreset));
   }, [deliveryPreset]);
 
+  // No activar el carrito ni cambiar de dueño hasta revisar v2: cambiar de
+  // dueño marca ambos espacios y haría imposible recuperar la copia anterior.
+  useEffect(() => {
+    if (!isAuthReady || cartExternalSessionChanged) return;
+    let cancelled = false;
+    const session: RecoverySession = { token, userId: token ? sessionUser?.id ?? null : null };
+    const current = () => {
+      if (cancelled || cartExternalSessionChangedRef.current) return false;
+      const saved = readStoredSession(storageKey);
+      return (saved.token || '') === session.token && (!session.token || saved.user?.id === session.userId);
+    };
+    setCartReadyKey(null);
+    setCartOwnerConflict(null);
+    setCartRecoveryPrompt(null);
+    cartRecoveryOwnersRef.current = [];
+    void (async () => {
+      try {
+        const inspection = await inspectCartRecovery(recoveryStore, session, current);
+        if (!current() || inspection.status === 'cancelled') return;
+        if (inspection.status === 'error') {
+          setCartRecoveryPrompt({ mode: 'error', message: inspection.message });
+          return;
+        }
+        if (inspection.unsafe || inspection.owners.length) {
+          cartRecoveryOwnersRef.current = inspection.owners;
+          setCartRecoveryPrompt({ mode: inspection.unsafe ? 'unsafe' : 'recover' });
+          return;
+        }
+        const result = await finishCartRecovery(recoveryStore, session, [], false, current);
+        if (!current() || result.status === 'cancelled') return;
+      if (result.status === 'conflict') {
+        setCartOwnerConflict({ current: result.current, target: result.target, owner: result.owner });
+      } else if (result.status === 'error') {
+          setCartRecoveryPrompt({ mode: 'error', message: result.message });
+      } else {
+          setCartReadyKey(cartFlowKey);
+      }
+      } catch (error) {
+        if (current()) setCartRecoveryPrompt({ mode: 'error', message: error instanceof Error ? error.message : 'No se pudo comprobar el carrito.' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isAuthReady, token, sessionUser?.id, recoveryStore, cartFlowKey, cartRecoveryRetry, cartExternalSessionChanged]);
+
+  const completeCartRecovery = useCallback(async (recover: boolean) => {
+    if (cartRecoveryBusyRef.current) return;
+    const session: RecoverySession = { token, userId: token ? sessionUser?.id ?? null : null };
+    const current = () => {
+      if (cartExternalSessionChangedRef.current) return false;
+      const saved = readStoredSession(storageKey);
+      return (saved.token || '') === session.token && (!session.token || saved.user?.id === session.userId);
+    };
+    cartRecoveryBusyRef.current = true;
+    setCartRecoveryBusy(true);
+    try {
+      const result = await finishCartRecovery(recoveryStore, session, cartRecoveryOwnersRef.current, recover, current);
+      if (!current() || result.status === 'cancelled') return;
+      if (result.status === 'error') {
+        setCartRecoveryPrompt({ mode: 'error', message: result.message });
+      } else if (result.status === 'conflict') {
+        setCartRecoveryPrompt(null);
+        setCartOwnerConflict({ current: result.current, target: result.target, owner: result.owner });
+      } else {
+        setCartRecoveryPrompt(null);
+        setCartReadyKey(cartFlowKey);
+      }
+    } catch (error) {
+      if (current()) setCartRecoveryPrompt({ mode: 'error', message: error instanceof Error ? error.message : 'No se pudo recuperar el carrito.' });
+    } finally {
+      cartRecoveryBusyRef.current = false;
+      setCartRecoveryBusy(false);
+    }
+  }, [token, sessionUser?.id, recoveryStore, cartFlowKey]);
+
+  const resolveCartOwnerConflict = useCallback(async (choice: 'current' | 'target') => {
+    if (!cartOwnerConflict || cartExternalSessionChangedRef.current) return;
+    const session = readStoredSession(storageKey);
+    const currentOwner = cartOwnerForUser(session.token ? session.user?.id : null);
+    if (currentOwner !== cartOwnerConflict.owner) {
+      setCartOwnerConflict(null);
+      return;
+    }
+    const result = await switchCartOwner(cartOwnerConflict.owner, choice, cartOwnerConflict);
+    const after = readStoredSession(storageKey);
+    if (cartExternalSessionChangedRef.current || after.token !== session.token || after.user?.id !== session.user?.id) return;
+    if (result.status === 'error') {
+      setToastType('error');
+      setToastMsg(result.message);
+      return;
+    }
+    setCartOwnerConflict(result.status === 'conflict'
+      ? { current: result.current, target: result.target, owner: result.owner }
+      : null);
+    if (result.status !== 'conflict') setCartReadyKey(cartFlowKey);
+  }, [cartOwnerConflict, switchCartOwner, cartFlowKey]);
+
   useEffect(() => {
     return () => {
       if (transientNoticeTimeoutRef.current) {
@@ -1184,7 +1863,21 @@ export default function RestaurantPage({
         });
 
         if (!cancelled) {
-          setRawRestaurant(payload.data);
+          const absoluteMediaUrl = (value: string | null | undefined) =>
+            value?.startsWith('/public/menu/products/')
+              ? `${apiBase}${value}`
+              : value;
+          setRawRestaurant({
+            ...payload.data,
+            categories: payload.data.categories.map(category => ({
+              ...category,
+              products: category.products.map(product => ({
+                ...product,
+                image: absoluteMediaUrl(product.image),
+                images: product.images?.map(image => absoluteMediaUrl(image) || image),
+              })),
+            })),
+          });
         }
       } catch (requestError) {
         if (!cancelled) {
@@ -1248,6 +1941,26 @@ export default function RestaurantPage({
         });
         if (cancelled || revision !== loadRevision) return;
 
+        // Las cancelaciones dejan de ser pedidos activos. Revisar también el
+        // historial reciente permite recuperar avisos perdidos al reconectar.
+        const unacknowledgedCancellation = ordersPayload.data.items.find((order) => {
+          if (normalizeOrderStatusValue(order.status) !== 'CANCELLED' || order.cancelledBy !== 'RESTAURANT') return false;
+          try { return localStorage.getItem(`sadel_cancel_ack_${order.id}`) !== 'true'; } catch { return true; }
+        });
+        if (unacknowledgedCancellation) {
+          try {
+            const detail = await requestJson<{ success: true; data: CustomerOrderDetail }>({
+              apiBase, path: `/me/pedidos/${unacknowledgedCancellation.id}`, token,
+            });
+            if (cancelled || revision !== loadRevision) return;
+            let acknowledged = false;
+            try { acknowledged = localStorage.getItem(`sadel_cancel_ack_${unacknowledgedCancellation.id}`) === 'true'; } catch { /* noop */ }
+            if (!acknowledged && detail.data?.cancelledBy === 'RESTAURANT' && normalizeOrderStatusValue(detail.data.status) === 'CANCELLED') {
+              setCancelledOrderNotice(current => current ?? detail.data);
+            }
+          } catch { /* Se reintentará en la siguiente sincronización. */ }
+        }
+
         const recentCreatedOrder = recentCreatedOrderRef.current;
         if (recentCreatedOrder) {
           const recentOrder = ordersPayload.data.items.find((order) => order.id === recentCreatedOrder.id);
@@ -1270,19 +1983,7 @@ export default function RestaurantPage({
           if (normalizedRecentStatus === 'CANCELLED') {
             // Si la canceló el restaurante con motivo, se muestra el modal PERSISTENTE
             // con el motivo (no el aviso genérico).
-            if (recentOrder?.cancelledBy === 'RESTAURANT') {
-              requestJson<{ success: true; data: CustomerOrderDetail }>({
-                apiBase,
-                path: `/me/pedidos/${recentOrder.id}`,
-                token,
-              })
-                .then((detailRes) => {
-                  if (detailRes.success && detailRes.data && detailRes.data.cancelledBy === 'RESTAURANT') {
-                    setCancelledOrderNotice(detailRes.data);
-                  }
-                })
-                .catch(() => {});
-            } else {
+            if (recentOrder?.cancelledBy !== 'RESTAURANT') {
               showTransientNotice({
                 key: `restaurant-recent-order-cancelled:${recentCreatedOrder.id}`,
                 title: 'Pedido cancelado',
@@ -1385,10 +2086,7 @@ export default function RestaurantPage({
     // la PWA en segundo plano, red inestable). El polling garantiza que el estado
     // real del pedido siempre se refleje, sin importar si el socket funcionó.
     if (token && sessionUser?.role === 'CUSTOMER') {
-      const socketDown = !socketRef.current || socketRef.current.disconnected;
-      if (socketDown || activeOrderListItems.length > 0) {
-        loadActiveOrdersRef.current();
-      }
+      loadActiveOrdersRef.current();
     }
   }, 20_000);
 
@@ -1405,11 +2103,13 @@ export default function RestaurantPage({
       reconnection: true,
       auth: { token: getSocketToken() },
     });
+    socketRef.current = socket;
 
     const handleReconnectAttempt = () => {
       socket.auth = { token: getSocketToken() };
     };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
+    const stopRecovery = installSocketRecovery({ apiBase, storageKey, socket, isActive: () => socketRef.current === socket, onLoggedOut: () => forceSessionExpired() });
 
     socket.on('connect', () => {
       socket.emit('join-room', sessionUser.id, 'CUSTOMER');
@@ -1420,17 +2120,7 @@ export default function RestaurantPage({
       // Token rechazado: intentar renovar y reconectar antes de sentenciar la
       // sesión. Solo un refresh definitivamente inválido cierra sesión; un
       // fallo transitorio deja el polling de respaldo sin formar bucles.
-      if (String((err as Error)?.message || '').includes('UNAUTHORIZED')) {
-        socket.disconnect();
-        void handleSocketUnauthorized({
-          apiBase,
-          storageKey,
-          socket,
-          isActive: () => socketRef.current === socket,
-          onLoggedOut: () => forceSessionExpired(),
-        });
-        return;
-      }
+      if (String((err as Error)?.message || '').includes('UNAUTHORIZED')) return;
       // Fallo de conexión: el polling de respaldo recarga pedidos mientras
       // socket.io reintenta por su cuenta.
       if (process.env.NODE_ENV !== 'production') {
@@ -1441,6 +2131,7 @@ export default function RestaurantPage({
     const liveEvents = [
       'order:accepted',
       'order:rejected',
+      'order:cancelled',
       'order:preparing',
       'order:ready',
       'order:driver-assigned',
@@ -1693,7 +2384,7 @@ export default function RestaurantPage({
         }
 
         if (
-          ['order:rejected', 'order:cancellation-approved', 'order:cancellation-rejected'].includes(eventName)
+          ['order:rejected', 'order:cancelled', 'order:cancellation-approved', 'order:cancellation-rejected'].includes(eventName)
         ) {
           try {
             if (window.localStorage.getItem('customerAlertSoundEnabled') !== 'false') {
@@ -1744,6 +2435,7 @@ export default function RestaurantPage({
     });
 
     return () => {
+      stopRecovery();
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       for (const eventName of liveEvents) {
         socket.off(eventName);
@@ -1751,7 +2443,7 @@ export default function RestaurantPage({
       socket.off('account:suspended');
       socket.emit('leave-room', sessionUser.id, 'CUSTOMER');
       socket.disconnect();
-      socketRef.current = null;
+      if (socketRef.current === socket) socketRef.current = null;
     };
   }, [apiBase, sessionUser?.id, token]);
 
@@ -1917,6 +2609,8 @@ export default function RestaurantPage({
 
   useEffect(() => {
     if (!isCheckoutOpen || !token) return;
+    let cancelled = false;
+    const generation = checkoutGeneration.current;
 
     async function loadAddresses() {
       try {
@@ -1927,7 +2621,7 @@ export default function RestaurantPage({
           fallbackMessage: 'No se pudo cargar las direcciones.',
         });
 
-        if (payload.success) {
+        if (!cancelled && generation === checkoutGeneration.current && payload.success) {
           setAddresses(payload.data);
           const defaultAddr = payload.data.find((a: any) => a.isDefault) || payload.data[0];
           if (defaultAddr) {
@@ -1964,7 +2658,8 @@ export default function RestaurantPage({
     }
 
     loadAddresses();
-  }, [isCheckoutOpen, token, apiBase]);
+    return () => { cancelled = true; };
+  }, [isCheckoutOpen, token, apiBase, checkoutOwner]);
 
   useEffect(() => {
     const shouldLockScroll = isCartOpen || isCheckoutOpen;
@@ -1982,7 +2677,7 @@ export default function RestaurantPage({
   }, [isCartOpen, isCheckoutOpen]);
 
   useEffect(() => {
-    if (!rawRestaurant || cartItems.length === 0) return;
+    if (!cartFlowReady || !rawRestaurant || cartItems.length === 0) return;
     const freshByProduct: Record<string, { price: number; discountPrice?: number | null; maxStock?: number | null }> = {};
     for (const category of rawRestaurant.categories) {
       for (const product of category.products) {
@@ -2000,7 +2695,7 @@ export default function RestaurantPage({
     }
     if (updates.length) refreshCartItemPrices(updates);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isCheckoutOpen, rawRestaurant, refreshCartItemPrices, cartItems.length]);
+  }, [cartFlowReady, isCheckoutOpen, rawRestaurant, refreshCartItemPrices, cartItems.length]);
 
   useEffect(() => {
     if (!activeOrder) {
@@ -2032,7 +2727,9 @@ export default function RestaurantPage({
     if (normalizedStatus === 'CANCELLED') {
       // Restaurante con motivo → modal PERSISTENTE; cualquier otro origen → aviso genérico.
       if (activeOrder.cancelledBy === 'RESTAURANT') {
-        setCancelledOrderNotice(activeOrder);
+        let acknowledged = false;
+        try { acknowledged = localStorage.getItem(`sadel_cancel_ack_${activeOrder.id}`) === 'true'; } catch { /* noop */ }
+        if (!acknowledged) setCancelledOrderNotice(current => current ?? activeOrder);
         return;
       }
       showTransientNotice({
@@ -2221,13 +2918,18 @@ export default function RestaurantPage({
 
   // Aviso amable de distancia: si el usuario está fuera del radio de entrega,
   // se explica UNA sola vez por negocio y sesión (modal) qué puede hacer:
-  // recoger en tienda, pagar con transferencia o agendar (tiendas).
+  // recoger en tienda o agendar (tiendas).
   const [showDistanceNotice, setShowDistanceNotice] = useState(false);
   useEffect(() => {
-    if (!restaurant || typeof distanceKm !== 'number') return;
-    if (restaurant.pickupOnly) return;
+    if (!restaurant || typeof distanceKm !== 'number' || restaurant.pickupOnly) {
+      setShowDistanceNotice(false);
+      return;
+    }
     const radiusKm = restaurant.deliveryRadius || 3;
-    if (distanceKm <= radiusKm) return;
+    if (distanceKm <= radiusKm) {
+      setShowDistanceNotice(false);
+      return;
+    }
     let seen: string | null = null;
     try {
       seen = sessionStorage.getItem(`distanceNotice:${restaurant.id}`);
@@ -2249,28 +2951,60 @@ export default function RestaurantPage({
     effectiveSubtotal >= restaurant.promoMinOrderAmount
       ? Math.round(effectiveSubtotal * restaurant.promoMinOrderPercent / 100 * 100) / 100
       : 0;
-  const [loyaltyQuote, setLoyaltyQuote] = useState<{ source: string; eligible: boolean; cardId?: string; discountCents?: number; gift?: { id: string; name: string } | null; rewardDescription?: string; reason?: string } | null>(null);
-  const [useLoyalty, setUseLoyalty] = useState(true);
+  const [loyaltyQuote, setLoyaltyQuote] = useState<{ source: string; version: number; eligible: boolean; eligibility?: 'earned' | 'completing'; cardId?: string; discountCents?: number; gift?: { id: string; name: string } | null; rewardDescription?: string; reason?: string } | null>(null);
+  const loyaltyQuoteVersion = useRef(0);
+  const [selectedLoyaltyCard, setSelectedLoyaltyCard] = useState<string | null>(null);
+  const [loyaltyReviewRequired, setLoyaltyReviewRequired] = useState(false);
+  const selectedLoyaltyRef = useRef<string | null>(null);
+  selectedLoyaltyRef.current = selectedLoyaltyCard;
+  const [loyaltySelectionNotice, setLoyaltySelectionNotice] = useState('');
+  const [loyaltyOfferOpen, setLoyaltyOfferOpen] = useState(false);
+  const loyaltyOfferShown = useRef(false);
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [loyaltyQuoteFailed, setLoyaltyQuoteFailed] = useState(false);
-  const loyaltyKey = JSON.stringify({ subtotalCents: Math.round(effectiveSubtotal * 100), productIds: cart.map(item => item.productId), otherPromotion: couponDiscount > 0 || minOrderDiscount > 0 || discountAmount > 0 || (fulfillmentType !== 'PICKUP' && restaurant?.promoFreeDeliveryThreshold != null && effectiveSubtotal >= restaurant.promoFreeDeliveryThreshold) });
+  const loyaltyKey = JSON.stringify({ subtotalCents: Math.round(effectiveSubtotal * 100), productIds: Array.from(new Set(cart.map(item => item.productId))), otherPromotion: couponDiscount > 0 || minOrderDiscount > 0 || discountAmount > 0 || (fulfillmentType !== 'PICKUP' && restaurant?.promoFreeDeliveryThreshold != null && effectiveSubtotal >= restaurant.promoFreeDeliveryThreshold) });
+  const loyaltySource = JSON.stringify([sessionUser?.id ?? null, token, loyaltyKey]);
   useEffect(() => {
-    if (!token || !isCheckoutOpen || !cart.length) { setLoyaltyQuote(null); setLoyaltyLoading(false); setLoyaltyQuoteFailed(false); return; }
+    if (!token || !sessionUser?.id || !cart.length) { setLoyaltyQuote(null); setLoyaltyLoading(false); setLoyaltyQuoteFailed(false); return; }
     let active = true;
     setLoyaltyLoading(true);
     setLoyaltyQuoteFailed(false);
     const timer = window.setTimeout(() => {
-      void requestJson<{ data: { eligible: boolean; cardId?: string; discountCents?: number; gift?: { id: string; name: string } | null; rewardDescription?: string; reason?: string } }>({ apiBase, token, path: '/customer/lealtad/cotizar', options: { method: 'POST', body: loyaltyKey }, retry: { attempts: 0 } })
-        .then(result => { if (active) setLoyaltyQuote({ ...result.data, source: loyaltyKey }); })
-        .catch(() => { if (active) { setLoyaltyQuote({ source: loyaltyKey, eligible: false }); setLoyaltyQuoteFailed(true); } })
+      void requestJson<{ data: { eligible: boolean; eligibility?: 'earned' | 'completing'; cardId?: string; discountCents?: number; gift?: { id: string; name: string } | null; rewardDescription?: string; reason?: string } }>({ apiBase, token, path: '/customer/lealtad/cotizar', options: { method: 'POST', body: loyaltyKey }, retry: { attempts: 0 } })
+        .then(result => { if (active) {
+          setLoyaltyQuote({ ...result.data, source: loyaltySource, version: ++loyaltyQuoteVersion.current });
+          if (selectedLoyaltyRef.current && (!result.data.eligible || result.data.cardId !== selectedLoyaltyRef.current)) {
+            setLoyaltySelectionNotice(result.data.reason || 'La recompensa seleccionada cambió. Revisa las opciones disponibles antes de continuar.');
+          }
+        } })
+        .catch(() => { if (active) { setLoyaltyQuote({ source: loyaltySource, version: ++loyaltyQuoteVersion.current, eligible: false }); setLoyaltyQuoteFailed(true); } })
         .finally(() => { if (active) setLoyaltyLoading(false); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [apiBase, token, isCheckoutOpen, loyaltyKey]);
-  const loyaltyAvailable = !loyaltyLoading && loyaltyQuote?.source === loyaltyKey && loyaltyQuote.eligible;
-  const loyaltyApplied = useLoyalty && loyaltyAvailable;
+  }, [apiBase, token, sessionUser?.id, loyaltyKey, loyaltySource, cart.length]);
+  useEffect(() => { setSelectedLoyaltyCard(null); setGiftSelection(null); setLoyaltyReviewRequired(false); setLoyaltySelectionNotice(''); setLoyaltyOfferOpen(false); loyaltyOfferShown.current = false; }, [sessionUser?.id]);
+  useEffect(() => { if (!cart.length) { setSelectedLoyaltyCard(null); setGiftSelection(null); setLoyaltyReviewRequired(false); setLoyaltySelectionNotice(''); setLoyaltyOfferOpen(false); loyaltyOfferShown.current = false; } }, [cart.length]);
+  const loyaltyAvailable = Boolean(sessionUser?.id) && !loyaltyLoading && loyaltyQuote?.source === loyaltySource && loyaltyQuote.eligible;
+  const giftProduct = rawRestaurant?.categories.flatMap(category => category.products).find(product => product.id === loyaltyQuote?.gift?.id);
+  const giftSelectionCurrent = isGiftSelectionCurrent(giftSelection, { cardId: loyaltyQuote?.cardId, productId: loyaltyQuote?.gift?.id, userId: sessionUser?.id }, giftProduct);
+  const loyaltySelectionValid = Boolean(selectedLoyaltyCard && loyaltyAvailable && selectedLoyaltyCard === loyaltyQuote?.cardId && (loyaltyQuote?.gift ? giftSelectionCurrent : !giftSelection));
+  useEffect(() => {
+    if (selectedLoyaltyCard && (!giftSelection || giftSelection.userId === sessionUser?.id) && !loyaltyLoading && loyaltyQuote?.source === loyaltySource && !loyaltySelectionValid) setLoyaltyReviewRequired(true);
+  }, [selectedLoyaltyCard, giftSelection, sessionUser?.id, loyaltyLoading, loyaltyQuote, loyaltySource, loyaltySelectionValid]);
+  const loyaltyApplied = loyaltySelectionValid && !loyaltyReviewRequired;
+  const loyaltyNeedsReview = loyaltySelectionNeedsReview(selectedLoyaltyCard, loyaltyApplied);
+  useEffect(() => {
+    if (!loyaltyAvailable || !loyaltyQuote?.eligibility || !loyaltyQuote.cardId || loyaltyOfferShown.current || isCheckoutOpen || customizingProduct || showAuthModal || isRatingModalOpen || cancelledOrderNotice || isDetailModalOpen || isChatOpen || isHoursModalOpen || isPushReminderModalOpen || closedProductPrompt || deliveryErrorModal || locationNotice || showDistanceNotice || previewLightboxOpen) return;
+    loyaltyOfferShown.current = true;
+    setLoyaltyOfferOpen(true);
+  }, [loyaltyAvailable, loyaltyQuote, isCheckoutOpen, customizingProduct, showAuthModal, isRatingModalOpen, cancelledOrderNotice, isDetailModalOpen, isChatOpen, isHoursModalOpen, isPushReminderModalOpen, closedProductPrompt, deliveryErrorModal, locationNotice, showDistanceNotice, previewLightboxOpen]);
+  useEffect(() => { if (!loyaltyAvailable && loyaltyOfferOpen) { loyaltyOfferShown.current = false; setLoyaltyOfferOpen(false); } }, [loyaltyAvailable, loyaltyOfferOpen]);
   const loyaltyDiscount = loyaltyApplied ? (loyaltyQuote?.discountCents || 0) / 100 : 0;
-  const orderTotal = Math.max(0, effectiveSubtotal - couponDiscount - minOrderDiscount - loyaltyDiscount + serviceFee + (fulfillmentType === 'PICKUP' ? 0 : deliveryFee));
+  const loyaltyExtras = loyaltyApplied && loyaltyQuote?.gift ? giftExtrasCents(giftSelection?.options || []) / 100 : 0;
+  const orderTotal = Math.max(0, effectiveSubtotal - couponDiscount - minOrderDiscount - loyaltyDiscount + loyaltyExtras + serviceFee + (fulfillmentType === 'PICKUP' ? 0 : deliveryFee));
+  const checkoutRewardSnapshot = JSON.stringify([token, sessionUser?.id, isCheckoutOpen, cart, checkoutForm, fulfillmentType, loyaltySource, loyaltyQuote, selectedLoyaltyCard, giftSelection, giftSelectionCurrent, loyaltyReviewRequired, orderTotal]);
+  const checkoutRewardSnapshotRef = useRef(checkoutRewardSnapshot);
+  checkoutRewardSnapshotRef.current = checkoutRewardSnapshot;
   const checkoutValidationMessage = useMemo(() => {
     return getCheckoutValidationMessage(checkoutForm, cart, restaurant, token, fulfillmentType, promoCodeState === 'valid', loyaltyApplied && !loyaltyQuote?.gift);
   }, [cart, checkoutForm, restaurant, token, fulfillmentType, promoCodeState, loyaltyApplied, loyaltyQuote]);
@@ -2281,68 +3015,8 @@ function triggerHaptic(pattern: number | number[] = 10) {
   }
 }
 
-function getProductAvailability(p: { trackStock?: boolean; stock?: number; lowStockThreshold?: number; isAvailable?: boolean }) {
-  const available = p.isAvailable !== false;
-  return { available, lowStock: false, maxQty: available ? Number.POSITIVE_INFINITY : 0, tracked: false };
-}
-
-function StockBadge({ avail }: { avail: ReturnType<typeof getProductAvailability> }) {
-  if (!avail.available) {
-    return (
-      <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-neutral-900/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-        Agotado
-      </div>
-    );
-  }
-  if (avail.lowStock) {
-    return (
-      <div className="absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-amber-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-        Pocas unidades
-      </div>
-    );
-  }
-  return null;
-}
-
-type CustomerProduct = PublicRestaurantDetail['categories'][number]['products'][number];
-
-function ProductImage({
-  product,
-  carouselIndex,
-  imgClassName = '',
-  onClick,
-  eager = false,
-}: {
-  product: CustomerProduct;
-  carouselIndex?: number | undefined;
-  imgClassName?: string;
-  onClick?: React.MouseEventHandler;
-  eager?: boolean;
-}) {
-  const images = product.images?.length ? product.images : [];
-  const src = images.length > 1 && typeof carouselIndex === 'number' ? images[carouselIndex % images.length] : product.image;
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  if (!src || failed) return <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Fotografía no disponible</span></div>;
-
-  return (
-    <div className="h-full w-full overflow-hidden" style={{ transform: `scale(${(product.imageZoom ?? 100) / 100})`, transformOrigin: 'center center' }}>
-      <img
-        src={src}
-        alt={product.name}
-        onError={() => setFailed(true)}
-        loading={eager ? 'eager' : 'lazy'}
-        decoding="async"
-        draggable={false}
-        onClick={onClick}
-        className={`h-full w-full object-contain transition duration-300 ${imgClassName}`}
-        style={{ objectPosition: product.imagePosition || undefined }}
-      />
-    </div>
-  );
-}
-
-  function addToCart(product: PublicRestaurantDetail['categories'][number]['products'][number], allowWhenClosed = false) {
+  const addToCart = useCallback((product: CustomerProduct, allowWhenClosed = false) => {
+    if (!cartFlowReady) return;
     const hasOptions = product.optionGroups && product.optionGroups.length > 0;
     const isWeightProduct = product.sellBy === 'WEIGHT';
     const availability = getProductAvailability(product);
@@ -2358,6 +3032,7 @@ function ProductImage({
     }
 
     if (hasOptions || isWeightProduct) {
+      setCustomizingGift(null);
       setCustomizingProduct(product);
       setCustomizingQuantity(1);
       setCustomizingWeight(isWeightProduct ? (product.minWeightG || 100) : 0);
@@ -2392,20 +3067,22 @@ function ProductImage({
       maxStock: availability.tracked ? (product.stock ?? 0) : null,
     } as any, urlParams.restaurantId as string, restaurant?.serviceFee || 0, restaurant?.effectiveDeliveryFee || 0);
     triggerHaptic(15); // Small vibration
-  }
+  }, [restaurant, addItem, urlParams.restaurantId, cartFlowReady]);
 
-  function decreaseQuantityForProduct(productId: string) {
+  const decreaseQuantityForProduct = useCallback((productId: string) => {
+    if (!cartFlowReady) return;
     decreaseQuantity(productId);
     triggerHaptic(10);
-  }
+  }, [decreaseQuantity, cartFlowReady]);
 
   function addCustomizedItemToCart() {
+    if (!cartFlowReady) return;
     if (!customizingProduct) return;
     if (customizingProduct.sellBy === 'WEIGHT' && (!isValidWeightInput(weightInput, weightUnit, customizingProduct.minWeightG || 100, customizingProduct.maxWeightG || 5000))) return;
 
     for (const group of customizingProduct.optionGroups || []) {
       const selected = selectedOptionsForProduct[group.id] || [];
-      if (selected.length < group.minSelection) {
+      if (selected.length < group.minSelection || selected.length > group.maxSelection) {
         setError(`Por favor selecciona al menos ${group.minSelection} opción(es) para ${group.name}.`);
         return;
       }
@@ -2421,6 +3098,23 @@ function ProductImage({
         price: o.price,
       }));
     });
+
+    if (customizingGift) {
+      const candidate = { cardId: customizingGift.cardId, productId: customizingGift.productId, userId: customizingGift.userId, options: flatSelectedOptions, instructions: customizingInstructions.trim() };
+      if (!loyaltyAvailable || loyaltySource !== customizingGift.source || loyaltyQuote?.version !== customizingGift.quoteVersion || sessionUser?.id !== customizingGift.userId || loyaltyQuote?.cardId !== customizingGift.cardId || loyaltyQuote.gift?.id !== customizingGift.productId || customizingProduct.id !== customizingGift.productId || !isGiftSelectionCurrent(candidate, { cardId: loyaltyQuote.cardId, productId: loyaltyQuote.gift.id, userId: sessionUser.id }, giftProduct)) {
+        setLoyaltySelectionNotice('La recompensa cambió. Vuelve a seleccionarla.');
+        if (selectedLoyaltyCard) setLoyaltyReviewRequired(true);
+        setCustomizingProduct(null);
+        setCustomizingGift(null);
+        return;
+      }
+      setGiftSelection(candidate);
+      setSelectedLoyaltyCard(customizingGift.cardId);
+      setLoyaltyReviewRequired(false);
+      setCustomizingProduct(null);
+      setCustomizingGift(null);
+      return;
+    }
 
     const optionFingerprint = flatSelectedOptions.map(o => o.id).sort().join(',');
     const cartItemId = `${customizingProduct.id}-${optionFingerprint || 'no-options'}-${Date.now()}`;
@@ -2458,6 +3152,50 @@ function ProductImage({
     setWeightLimitWarning(false);
     setWeightLimitPendingValue(0);
     triggerHaptic(15);
+  }
+
+  function removeLoyalty() {
+    setSelectedLoyaltyCard(null);
+    setGiftSelection(null);
+    setLoyaltyReviewRequired(false);
+    setLoyaltySelectionNotice('');
+    if (customizingGift) {
+      setCustomizingGift(null);
+      setCustomizingProduct(null);
+    }
+  }
+
+  function applyLoyalty() {
+    if (!loyaltyAvailable || !loyaltyQuote?.cardId || !sessionUser?.id) return;
+    setLoyaltySelectionNotice('');
+    setLoyaltyOfferOpen(false);
+    if (!loyaltyQuote.gift) {
+      setGiftSelection(null);
+      setSelectedLoyaltyCard(loyaltyQuote.cardId);
+      setLoyaltyReviewRequired(false);
+      return;
+    }
+    const product = rawRestaurant?.categories.flatMap(category => category.products).find(item => item.id === loyaltyQuote.gift?.id);
+    if (!product || product.isAvailable === false || product.isAdultOnly || (product.sellBy && product.sellBy !== 'UNIT')) {
+      setLoyaltySelectionNotice('No se puede personalizar este regalo. Inténtalo más tarde.');
+      return;
+    }
+    const previous = giftSelection?.cardId === loyaltyQuote.cardId && giftSelection.productId === product.id && giftSelection.userId === sessionUser.id ? giftSelection : null;
+    if (!product.optionGroups?.length) {
+      setGiftSelection({ cardId: loyaltyQuote.cardId, productId: product.id, userId: sessionUser.id, options: [], instructions: previous?.instructions || '' });
+      setSelectedLoyaltyCard(loyaltyQuote.cardId);
+      setLoyaltyReviewRequired(false);
+      return;
+    }
+    const selections: Record<string, any[]> = {};
+    for (const group of product.optionGroups || []) {
+      selections[group.id] = (group.options || []).filter(option => option.isAvailable && previous?.options.some(selected => selected.groupId === group.id && selected.id === option.id));
+    }
+    setSelectedOptionsForProduct(selections);
+    setCustomizingInstructions(previous?.instructions || '');
+    setCustomizingQuantity(1);
+    setCustomizingGift({ cardId: loyaltyQuote.cardId, productId: product.id, userId: sessionUser.id, source: loyaltySource, quoteVersion: loyaltyQuote.version });
+    setCustomizingProduct(product);
   }
 
   const handleToggleCheckboxOption = (group: any, option: any) => {
@@ -2659,6 +3397,7 @@ function ProductImage({
   }
 
   async function saveAndSelectAddress() {
+    const generation = checkoutGeneration.current;
     if (!token || savingCheckoutAddressRef.current) return;
 
     if (!checkoutForm.street.trim()) {
@@ -2696,6 +3435,7 @@ function ProductImage({
         token,
       });
 
+      if (generation !== checkoutGeneration.current) return;
       if (payload.success) {
         setAddresses(current => [...current.filter(address => address.id !== payload.data.id), payload.data]);
         setSelectedAddressId(payload.data.id);
@@ -2719,6 +3459,7 @@ function ProductImage({
         setCheckoutAddressSaved(true);
       }
     } catch (err) {
+      if (generation !== checkoutGeneration.current) return;
       console.error('Error saving checkout address:', err);
       setError(err instanceof Error ? err.message : 'Error al guardar la dirección.');
     } finally {
@@ -2728,6 +3469,7 @@ function ProductImage({
   }
 
   async function fillCheckoutWithCurrentLocation() {
+    const generation = checkoutGeneration.current;
     if (locatingAddress) return;
     if (typeof window === 'undefined' || !navigator.geolocation) {
       setLocationNotice(true);
@@ -2739,6 +3481,7 @@ function ProductImage({
     
     navigator.geolocation.getCurrentPosition(
       async (position) => {
+        if (generation !== checkoutGeneration.current) return;
         const { latitude, longitude } = position.coords;
         setCheckoutForm((current) => ({
           ...current,
@@ -2752,6 +3495,7 @@ function ProductImage({
 
             const geocoder = new google.maps.Geocoder();
             await new Promise<void>((resolve, reject) => geocoder.geocode({ location: { lat: latitude, lng: longitude } }, (results: any, status: any) => {
+              if (generation !== checkoutGeneration.current) { resolve(); return; }
               if (status === "OK" && results && results[0]) {
                 const data = results[0];
                 let houseNumber = '';
@@ -2796,6 +3540,7 @@ function ProductImage({
               }
             }));
         } catch (err) {
+          if (generation !== checkoutGeneration.current) return;
           console.error('Error reverse geocoding current location:', err);
           setCheckoutForm((current) => ({
             ...current,
@@ -2813,6 +3558,7 @@ function ProductImage({
         }
       },
       (err) => {
+        if (generation !== checkoutGeneration.current) return;
         console.error('Error getting geolocation:', err);
         setLocatingAddress(false);
         setLocationNotice(true);
@@ -2825,13 +3571,25 @@ function ProductImage({
     cartItemId: string,
     patch: Partial<Pick<CartItem, 'quantity' | 'specialInstructions'>>
   ) {
+    // Los controles del menú usan esta ruta únicamente para restar una
+    // unidad. Calcular el decremento bajo el lock evita perder pulsaciones.
+    if (patch.quantity !== undefined) {
+      decreaseQuantityForProduct(cartItemId);
+      return;
+    }
     updateCartItemAction(cartItemId, patch);
   }
 
+  const cartQuantityByProduct = useMemo(() => {
+    const quantities = new globalThis.Map<string, number>();
+    for (const item of cart) {
+      quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+    }
+    return quantities;
+  }, [cart]);
+
   function getCartQuantity(productId: string) {
-    return cart
-      .filter((item) => item.productId === productId)
-      .reduce((sum, item) => sum + item.quantity, 0);
+    return cartQuantityByProduct.get(productId) ?? 0;
   }
 
   async function getCurrentOrderLocation() {
@@ -2884,6 +3642,7 @@ function ProductImage({
   }
 
   async function validatePromoCode() {
+    const generation = checkoutGeneration.current;
     const code = checkoutForm.promoCode.trim().toUpperCase();
     if (!code) return;
     if (!restaurant) {
@@ -2914,6 +3673,7 @@ function ProductImage({
         },
         fallbackMessage: 'No se pudo validar el cupón.',
       });
+      if (generation !== checkoutGeneration.current) return;
       setPromoCodeState('valid');
       setPromoCodeInfo(payload.data);
       const typeLabel =
@@ -2926,6 +3686,7 @@ function ProductImage({
               : 'Envío gratis';
       showCouponFeedback('success', `Cupón ${payload.data.code} aplicado`, typeLabel);
     } catch (e: any) {
+      if (generation !== checkoutGeneration.current) return;
       setPromoCodeState('invalid');
       const msg = e instanceof Error ? e.message : 'El código promocional no es válido.';
       showCouponFeedback('error', 'Cupón no válido', msg);
@@ -2981,12 +3742,21 @@ function ProductImage({
 
   async function startCardCheckout() {
     if (!cardEnabled || !token || !sessionUser?.id) return;
+    const currentCart = useCartStore.getState();
+    if (currentCart.error || currentCart.ownerKey !== cartOwnerForUser(sessionUser.id)) {
+      setError(currentCart.error || 'Espera a que se actualice el carrito de tu cuenta.');
+      return;
+    }
     if (promoCodeState === 'valid') {
       setError('Los cupones aún no están disponibles con tarjeta. Quita el cupón para continuar.');
       return;
     }
-    if (loyaltyLoading || (token && isCheckoutOpen && loyaltyQuote?.source !== loyaltyKey)) {
+    if (loyaltyLoading || (token && isCheckoutOpen && loyaltyQuote?.source !== loyaltySource)) {
       setError('Espera a que termine de consultar tu recompensa antes de confirmar.');
+      return;
+    }
+    if (selectedLoyaltyCard && !loyaltyApplied) {
+      setError('La selección del regalo cambió. Revisa tu recompensa antes de continuar.');
       return;
     }
     if (loyaltyApplied && !loyaltyQuote?.gift) {
@@ -2994,6 +3764,8 @@ function ProductImage({
       return;
     }
     const request = ++cardCheckoutRequestRef.current;
+    const rewardSnapshot = checkoutRewardSnapshot;
+    const paymentCartSnapshot = JSON.stringify(useCartStore.getState().items);
     setError('');
     const form = applyDeliveryPreset(checkoutForm, deliveryPreset);
 
@@ -3006,7 +3778,7 @@ function ProductImage({
     } catch {
       // El cobro continúa sin coordenadas actuales.
     }
-    if (request !== cardCheckoutRequestRef.current) return;
+    if (request !== cardCheckoutRequestRef.current || rewardSnapshot !== checkoutRewardSnapshotRef.current || paymentCartSnapshot !== JSON.stringify(useCartStore.getState().items)) return;
 
     if (fulfillmentType !== 'PICKUP') {
       // La dirección debe existir en el backend. La verificación usa las
@@ -3032,7 +3804,7 @@ function ProductImage({
         // La reserva puede crear la dirección; no exigimos GPS para tarjeta.
       }
     }
-    if (request !== cardCheckoutRequestRef.current) return;
+    if (request !== cardCheckoutRequestRef.current || rewardSnapshot !== checkoutRewardSnapshotRef.current || paymentCartSnapshot !== JSON.stringify(useCartStore.getState().items)) return;
 
     const body: Record<string, unknown> = {
       items: cart.map(item => ({
@@ -3045,7 +3817,7 @@ function ProductImage({
       })),
       fulfillmentType,
       paymentMethod: 'CREDIT_CARD',
-      ...(loyaltyApplied && loyaltyQuote?.cardId ? { loyalty: { cardId: loyaltyQuote.cardId, discountCents: loyaltyQuote.discountCents || 0, expectedTotalCents: Math.round(orderTotal * 100) } } : {}),
+      ...(loyaltyApplied && loyaltyQuote?.cardId ? { loyalty: { cardId: loyaltyQuote.cardId, discountCents: loyaltyQuote.discountCents || 0, expectedTotalCents: Math.round(orderTotal * 100), ...(loyaltyQuote.gift && giftSelection ? { optionIds: giftSelection.options.map(option => option.id), specialInstructions: giftSelection.instructions } : {}) } } : {}),
       locationVerified: !!location,
       ...(location ? { currentLocation: location } : {}),
       ...(form.storeNotes.trim() || form.notes.trim()
@@ -3060,17 +3832,30 @@ function ProductImage({
         },
       } : {}),
     };
-    setCardCheckoutDraft({ body, userId: sessionUser.id, restaurantId: urlParams.restaurantId, savedCard: selectedSavedCard });
-    closeCheckout();
-    router.push('/pago/tarjeta');
+    setCardCheckoutDraft({ body, userId: sessionUser.id, restaurantId: urlParams.restaurantId, cartSnapshot: paymentCartSnapshot, savedCard: selectedSavedCard, savedCardsAvailable });
+    // Keep the checkout visible until the payment route replaces it. Closing it
+    // first exposes the storefront between the two screens on slower devices.
+    startCardPaymentTransition(() => router.push('/pago/tarjeta'));
   }
 
   async function createOrder() {
+    const orderOwner = checkoutOwner;
+    const orderGeneration = checkoutGeneration.current;
+    const storedCart = useCartStore.getState();
+    const orderCartSnapshot = JSON.stringify(storedCart.items);
+    if (storedCart.error || !orderOwner || storedCart.ownerKey !== cartOwnerForUser(orderOwner)) {
+      setError(storedCart.error || 'Espera a que se actualice el carrito de tu cuenta.');
+      return;
+    }
     if (creatingOrderRef.current || creatingOrder || !restaurant) {
       return;
     }
-    if (loyaltyLoading || (token && isCheckoutOpen && loyaltyQuote?.source !== loyaltyKey)) {
+    if (loyaltyLoading || (token && isCheckoutOpen && loyaltyQuote?.source !== loyaltySource)) {
       setError('Espera a que termine de consultar tu recompensa antes de confirmar.');
+      return;
+    }
+    if (selectedLoyaltyCard && !loyaltyApplied) {
+      setError('La selección del regalo cambió. Revisa tu recompensa antes de continuar.');
       return;
     }
     creatingOrderRef.current = true;
@@ -3084,6 +3869,7 @@ function ProductImage({
 
     setCreatingOrder(true);
     setError('');
+    const rewardSnapshot = checkoutRewardSnapshot;
 
     let orderRequestStarted = false;
     try {
@@ -3202,6 +3988,10 @@ function ProductImage({
       });
       }
 
+      if (rewardSnapshot !== checkoutRewardSnapshotRef.current) {
+        setError('El pedido o la recompensa cambiaron. Revísalos antes de confirmar.');
+        return;
+      }
       const body: Record<string, any> = {
         restaurantId: restaurant.id,
         ...(scheduledDeliveryAt ? { scheduledDeliveryAt } : {}),
@@ -3221,7 +4011,7 @@ function ProductImage({
         paymentMethod: normalizedCheckoutForm.paymentMethod,
         ...(combinedNotes ? { notes: combinedNotes } : {}),
         locationVerified: !!currentLocation,
-        ...(loyaltyApplied && loyaltyQuote?.cardId ? { loyalty: { cardId: loyaltyQuote.cardId, discountCents: loyaltyQuote.discountCents || 0, expectedTotalCents: Math.round(orderTotal * 100) } } : {}),
+        ...(loyaltyApplied && loyaltyQuote?.cardId ? { loyalty: { cardId: loyaltyQuote.cardId, discountCents: loyaltyQuote.discountCents || 0, expectedTotalCents: Math.round(orderTotal * 100), ...(loyaltyQuote.gift && giftSelection ? { optionIds: giftSelection.options.map(option => option.id), specialInstructions: giftSelection.instructions } : {}) } } : {}),
         ...(promoCodeState === 'valid' && promoCodeInfo
           ? { promoCode: promoCodeInfo.code }
           : {}),
@@ -3266,12 +4056,10 @@ function ProductImage({
         fallbackMessage: 'No se pudo crear el pedido.',
       });
 
+      if (orderGeneration !== checkoutGeneration.current) return;
       setCheckoutForm(normalizedCheckoutForm);
       if (typeof window !== 'undefined') {
-        // No persistimos el cupón: el código de un pedido anterior no debe
-        // re-aplicarse solo en pedidos futuros (debe validarse con "Aplicar").
-        const { promoCode: _promoCode, ...checkoutToPersist } = normalizedCheckoutForm;
-        window.localStorage.setItem(profileAddressStorageKey, JSON.stringify(checkoutToPersist));
+        writeCheckoutProfile(window.localStorage, orderOwner, normalizedCheckoutForm);
       }
 
       try {
@@ -3281,6 +4069,7 @@ function ProductImage({
           token,
           fallbackMessage: 'No se pudo cargar el pedido recién creado.',
         });
+        if (orderGeneration !== checkoutGeneration.current) return;
 
         const newOrderListItem: CustomerOrderListItem = {
           id: createdOrderPayload.data.id,
@@ -3314,7 +4103,14 @@ function ProductImage({
         // No-op
       }
 
-      clearCartAction();
+      if (orderGeneration !== checkoutGeneration.current) return;
+      const currentSession = readStoredSession(storageKey);
+      const currentCart = useCartStore.getState();
+      if (currentSession.token && currentSession.user?.id === orderOwner &&
+          currentCart.ownerKey === cartOwnerForUser(orderOwner) &&
+          JSON.stringify(currentCart.items) === orderCartSnapshot) {
+        await clearCartIfExpected(cartOwnerForUser(orderOwner), JSON.parse(orderCartSnapshot) as CartItem[]);
+      }
       // Pedido creado y confirmado por el servidor: la próxima compra usa clave nueva.
       // Si el POST hubiera fallado/timeout, la clave se conserva para que un reintento
       // sea deduplicado por el backend (idempotencia) en vez de duplicar el pedido.
@@ -3332,7 +4128,7 @@ function ProductImage({
       recentCreatedOrderRef.current = {
         id: payload.data.id,
         orderReference: payload.data.orderReference,
-        paymentMethod: checkoutForm.paymentMethod,
+        paymentMethod: checkoutForm.paymentMethod ?? undefined,
       };
       showTransientNotice({
         key: `restaurant-order-created:${payload.data.id}`,
@@ -3367,6 +4163,7 @@ function ProductImage({
         setOrderCreatedPulse(false);
       }, 1600);
     } catch (requestError) {
+      if (orderGeneration !== checkoutGeneration.current) return;
       if (orderRequestStarted && (!(requestError instanceof ApiRequestError) || !requestError.status || requestError.status >= 500)) {
         setError('No pudimos confirmar si el pedido fue recibido. Revisa tus pedidos antes de volver a comprar; no cambies el carrito ni repitas el pedido hasta comprobarlo.');
       } else if (requestError instanceof ApiRequestError && requestError.code === 'PROMO_CODE_EXHAUSTED') {
@@ -3510,11 +4307,15 @@ function ProductImage({
       )}
       {/* Pull to refresh indicator */}
       <div
-        className={`fixed top-0 left-0 right-0 z-50 flex justify-center pt-2 pointer-events-none transition-opacity ${pullDistance > 0 || isRefreshing ? 'opacity-100' : 'opacity-0'}`}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className={`pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center pt-[max(0.5rem,env(safe-area-inset-top))] transition-[opacity,transform] motion-reduce:transition-none ${pullDistance > 0 || isRefreshing ? 'opacity-100' : 'opacity-0'}`}
         style={{ transform: `translateY(${Math.max(0, pullDistance - 40)}px)` }}
       >
-        <div className="rounded-full bg-white dark:bg-zinc-800 p-2 shadow-lg border border-black/5 dark:border-white/10 flex items-center justify-center">
-          <RefreshCw className={`h-5 w-5 ${isRefreshing ? 'animate-spin' : ''}`} />
+        <div className="flex items-center gap-2 rounded-full border border-black/5 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 shadow-lg dark:border-white/10 dark:bg-zinc-800 dark:text-white">
+          <RefreshCw aria-hidden="true" className={`h-4 w-4 ${isRefreshing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+          <span>{isRefreshing ? 'Actualizando menú…' : pullDistance >= 44 ? 'Suelta para actualizar' : 'Desliza para actualizar'}</span>
         </div>
       </div>
 
@@ -3647,14 +4448,14 @@ function ProductImage({
 
         {/* Modal de Personalización de Producto (Uber Eats / Rappi Style) */}
         {customizingProduct && (
-          <div className="wl-customize fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 py-4 backdrop-blur-sm sm:px-6 sm:py-6" onClick={() => setCustomizingProduct(null)}>
+          <div className="wl-customize fixed inset-0 z-[70] flex items-center justify-center bg-black/65 px-4 py-4 backdrop-blur-sm sm:px-6 sm:py-6" onClick={() => { setCustomizingProduct(null); setCustomizingGift(null); }}>
 
                 <div role="dialog" aria-modal="true" aria-labelledby="customize-product-title" className="relative bg-white dark:bg-neutral-900 rounded-[24px] sm:rounded-[32px] overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.32)] flex flex-col w-full max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] border border-black/5 dark:border-zinc-800 animate-fade-in" onClick={(e) => e.stopPropagation()}>
               
               {/* Botón de Cerrar */}
               <button
                 type="button"
-                onClick={() => setCustomizingProduct(null)}
+                onClick={() => { setCustomizingProduct(null); setCustomizingGift(null); }}
                 className="absolute top-3 right-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-neutral-950/65 text-white shadow-md backdrop-blur-sm transition hover:bg-neutral-950/85 active:scale-95"
                 aria-label="Cerrar personalización"
               >
@@ -3941,6 +4742,7 @@ function ProductImage({
                       <input
                         value={customizingInstructions}
                         onChange={(e) => setCustomizingInstructions(e.target.value)}
+                        maxLength={300}
                         placeholder="Ej. Salsa aparte, sin cebolla, bien tostado..."
                         className="rounded-2xl border border-black/10 dark:border-zinc-800 bg-white dark:bg-neutral-800 px-4 py-3 text-neutral-950 dark:text-white outline-none transition placeholder:text-neutral-400 focus:border-black/20"
                       />
@@ -3952,7 +4754,7 @@ function ProductImage({
               {/* Footer con Sumatorias */}
               <div className="shrink-0 border-t border-black/5 dark:border-zinc-800 bg-white dark:bg-neutral-900 px-4 py-3 sm:px-6 flex flex-row items-center gap-2 sm:gap-3">
                 {/* Selector de Cantidad */}
-                <div className="flex shrink-0 items-center rounded-2xl border border-black/5 dark:border-zinc-800 bg-neutral-50 dark:bg-neutral-950 px-1 py-1 shadow-sm">
+                {!customizingGift && <div className="flex shrink-0 items-center rounded-2xl border border-black/5 dark:border-zinc-800 bg-neutral-50 dark:bg-neutral-950 px-1 py-1 shadow-sm">
                   <button
                     type="button"
                     onClick={() => setCustomizingQuantity(q => Math.max(1, q - 1))}
@@ -3973,7 +4775,7 @@ function ProductImage({
                   >
                     +
                   </button>
-                </div>
+                </div>}
 
                 {/* Botón de Confirmación */}
                 {(() => {
@@ -3983,12 +4785,12 @@ function ProductImage({
                     ? (customizingProduct.unitPrice || 0) * customizingWeight / 1000
                     : (customizingProduct.discountPrice ? toMoney(customizingProduct.discountPrice) : toMoney(customizingProduct.price));
                   const selectedOptions = Object.values(selectedOptionsForProduct).flatMap(o => o);
-                  const extraPrice = selectedOptions.reduce((s, o) => s + toMoney(o.price), 0);
-                  const totalItemPrice = (basePrice + extraPrice) * customizingQuantity;
+                  const extraPrice = customizingGift ? giftExtrasCents(selectedOptions) / 100 : selectedOptions.reduce((s, o) => s + toMoney(o.price), 0);
+                  const totalItemPrice = customizingGift ? extraPrice : (basePrice + extraPrice) * customizingQuantity;
 
                   const isMissingRequired = (customizingProduct.optionGroups || []).some((group: any) => {
                     const selected = selectedOptionsForProduct[group.id] || [];
-                    return selected.length < group.minSelection;
+                    return selected.length < group.minSelection || selected.length > group.maxSelection;
                   });
 
                   return (
@@ -3998,7 +4800,7 @@ function ProductImage({
                       onClick={addCustomizedItemToCart}
                       className="min-w-0 flex-1 rounded-2xl bg-red-700 text-white text-sm font-bold min-h-12 py-3 px-3 sm:px-4 shadow-sm transition duration-200 flex items-center justify-between gap-2 disabled:bg-neutral-200 disabled:text-neutral-600 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-400 disabled:cursor-not-allowed active:scale-[0.98]"
                     >
-                      <span>{invalidWeight ? 'Revisa el peso' : isMissingRequired ? 'Elige las opciones obligatorias' : 'Agregar al carrito'}</span>
+                      <span>{invalidWeight ? 'Revisa el peso' : isMissingRequired ? 'Elige las opciones obligatorias' : customizingGift ? 'Confirmar regalo · extras' : 'Agregar al carrito'}</span>
                       {!isMissingRequired && !invalidWeight && (
                         <span className="bg-white/10 dark:bg-black/10 px-3 py-1 rounded-lg text-sm font-semibold">
                           {formatCurrency(totalItemPrice)}
@@ -4089,6 +4891,7 @@ function ProductImage({
               onCommentChange={setRatingComment}
               submitting={isSubmittingRating}
               onSkip={() => {
+                if (orderToRate) setCelebrateLoyaltyOrder(orderToRate);
                 if (orderToRate) {
                   try {
                     localStorage.setItem(`sadel_dismissed_rating_${orderToRate}`, 'true');
@@ -4136,6 +4939,7 @@ function ProductImage({
                     });
                   }
                   setIsRatingModalOpen(false);
+                  setCelebrateLoyaltyOrder(orderToRate);
                   setRestaurantRating(0);
                   setRatingComment('');
                   setRatingIsPickup(false);
@@ -4147,6 +4951,7 @@ function ProductImage({
             />
           );
         })()}
+        {celebrateLoyaltyOrder && <OrderLoyaltyCelebration orderId={celebrateLoyaltyOrder} onClose={() => setCelebrateLoyaltyOrder(null)} />}
 
         {/* Modal PERSISTENTE de cancelación por el restaurante (con motivo) */}
         {cancelledOrderNotice && (
@@ -4181,11 +4986,9 @@ function ProductImage({
                   </div>
                 )}
 
-                {(cancelledOrderNotice.paymentMethod === 'TRANSFER' || cancelledOrderNotice.paymentMethod === 'CREDIT_CARD') && (
+                {cancelledOrderNotice.paymentMethod === 'CREDIT_CARD' && (
                   <p className="mt-4 text-xs leading-relaxed text-neutral-500">
-                    {cancelledOrderNotice.paymentMethod === 'CREDIT_CARD'
-                      ? 'El reembolso total de tu pago con tarjeta se procesa automáticamente.'
-                      : 'Si realizaste una transferencia, el reembolso se gestionará automáticamente.'}
+                    El reembolso total de tu pago con tarjeta se procesa automáticamente.
                   </p>
                 )}
 
@@ -4194,6 +4997,7 @@ function ProductImage({
                   onClick={() => {
                     try { localStorage.setItem(`sadel_cancel_ack_${cancelledOrderNotice.id}`, 'true'); } catch { /* noop */ }
                     setCancelledOrderNotice(null);
+                    loadActiveOrdersRef.current();
                   }}
                   className="mt-6 w-full rounded-full bg-neutral-950 py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-neutral-800 active:scale-95"
                 >
@@ -4206,88 +5010,113 @@ function ProductImage({
 
         {/* Modal de pedido listo para recoger (pickup) */}
         {pickupReadyOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm px-4 py-6" onClick={() => setPickupReadyOrder(null)}>
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950/65 px-4 py-6 backdrop-blur-sm animate-overlay-fade"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pickup-ready-title"
+            onClick={() => setPickupReadyOrder(null)}
+          >
             <div
-              className="bg-white dark:bg-neutral-900 rounded-3xl border border-black/[0.03] dark:border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.15)] p-7 w-full max-w-md h-fit max-h-[90vh] overflow-y-auto relative transition-all"
+              className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] border border-neutral-200/70 bg-white shadow-[0_28px_80px_-20px_rgba(0,0,0,0.45)] animate-modal-pop dark:border-white/10 dark:bg-zinc-900"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="text-center mb-6">
-                <div className="w-20 h-20 bg-emerald-200 rounded-full flex items-center justify-center mx-auto mb-4 border-4 border-emerald-100 shadow-inner">
-                  <span className="text-4xl"><svg className="h-10 w-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007zM8.625 10.5a.375.375 0 11-.75 0 .375.375 0 01.75 0zm7.5 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg></span>
-                </div>
-                <h3 className="text-2xl font-black text-neutral-950 dark:text-neutral-50 tracking-tight">¡Tu pedido está listo!</h3>
-                <p className="text-sm text-neutral-500 mt-1">Pasa por tu pedido a {pickupReadyOrder.restaurant.name}.</p>
-                {pickupReadyOrder.dailyCounter && (
-                  <p className="text-xs font-bold text-neutral-400 mt-2">
-                    Pedido #{String(pickupReadyOrder.dailyCounter).padStart(3, '0')}
+              <button
+                type="button"
+                onClick={() => setPickupReadyOrder(null)}
+                aria-label="Cerrar aviso"
+                className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100/80 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              <div className="max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-7">
+                <div className="text-center">
+                  <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-[22px] bg-red-50 text-red-700 ring-1 ring-red-100 dark:bg-red-950/40 dark:text-red-400 dark:ring-red-900/50">
+                    <ShoppingBag className="h-7 w-7" strokeWidth={1.8} aria-hidden="true" />
+                  </div>
+
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-800/60">
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Listo para recoger
+                  </span>
+
+                  <h3 id="pickup-ready-title" className="mt-4 text-[26px] font-black leading-tight tracking-tight text-neutral-950 dark:text-neutral-50">
+                    ¡Tu pedido está listo!
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-[19rem] text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
+                    Pasa por tu pedido a <span className="font-semibold text-neutral-800 dark:text-zinc-200">{pickupReadyOrder.restaurant.name}</span>.
                   </p>
-                )}
-              </div>
-
-              <div className="space-y-4">
-                {/* Total a pagar */}
-                <div className="p-5 rounded-2xl bg-emerald-50/40 border border-emerald-100/50 dark:bg-emerald-500/10 dark:border-emerald-500/30">
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <p className="text-[10px] font-semibold text-neutral-500 uppercase tracking-wider">
-                        {pickupReadyOrder.paymentMethod === 'CASH' ? 'Total a pagar en sucursal' : 'Total del pedido'}
-                      </p>
-                      <p className="text-3xl font-black text-neutral-900 mt-1">
-                        {formatCurrency(pickupReadyOrder.totalAmount)}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                        pickupReadyOrder.paymentMethod === 'CASH'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : pickupReadyOrder.paymentMethod === 'TRANSFER'
-                            ? 'bg-sky-100 text-sky-700 border border-sky-200'
-                            : 'bg-green-100 text-green-800 border border-green-200'
-                      }`}>
-                        {pickupReadyOrder.paymentMethod === 'CASH' ? <><svg className="h-3.5 w-3.5 inline-block align-text-bottom" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg> Efectivo</> : pickupReadyOrder.paymentMethod === 'TRANSFER' ? <><svg className="h-3.5 w-3.5 inline-block align-text-bottom" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008zm0 3h.008v.008h-.008v-.008zm0 3h.008v.008h-.008v-.008z" /></svg> Transferencia</> : 'Tarjeta'}
-                      </span>
-                      <p className="text-[10px] text-neutral-400 mt-1.5 font-medium">
-                        {pickupReadyOrder.paymentMethod === 'CASH' ? 'Paga al recoger' : 'Ya pagado'}
-                      </p>
-                    </div>
-                  </div>
+                  {pickupReadyOrder.dailyCounter && (
+                    <p className="mt-4 inline-flex items-center rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-bold tracking-wide text-neutral-600 dark:bg-white/10 dark:text-zinc-300">
+                      Pedido #{String(pickupReadyOrder.dailyCounter).padStart(3, '0')}
+                    </p>
+                  )}
                 </div>
 
-                {/* PIN de recolección */}
-                {pickupReadyOrder.pickupPin && (
-                  <div className="p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/60 text-center">
-                    <p className="text-[10px] font-semibold text-emerald-600 uppercase tracking-widest">PIN de recolección</p>
-                    <p className="text-4xl font-extrabold tracking-[0.25em] text-emerald-900 font-mono mt-2 mb-1.5">
-                      {pickupReadyOrder.pickupPin}
-                    </p>
-                    <p className="text-[11px] text-neutral-500 leading-relaxed">
-                      Proporciona este PIN al restaurante para recoger tu pedido.
-                    </p>
+                <div className="mt-6 space-y-3">
+                  <div className="rounded-[20px] border border-neutral-200/80 bg-neutral-50 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Total a pagar en sucursal' : 'Total del pedido'}
+                        </p>
+                        <p className="mt-2 text-[28px] font-black leading-none tracking-tight text-neutral-900 dark:text-white">
+                          {formatCurrency(pickupReadyOrder.totalAmount)}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                          pickupReadyOrder.paymentMethod === 'CASH'
+                            ? 'border-amber-200/80 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
+                            : 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                        }`}>
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? <Banknote className="h-3.5 w-3.5" aria-hidden="true" /> : <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />}
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Efectivo' : 'Tarjeta'}
+                        </span>
+                        <p className="mt-1.5 text-[10px] font-medium text-neutral-400 dark:text-zinc-500">
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Paga al recoger' : 'Ya pagado'}
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                )}
 
-                {/* Cómo llegar */}
-                {pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude && (
-                  <a
-                    href={`https://www.google.com/maps/dir/?api=1&destination=${pickupReadyOrder.restaurant.latitude},${pickupReadyOrder.restaurant.longitude}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full flex items-center justify-center gap-2.5 rounded-full border-2 border-sky-200 bg-sky-50 py-3.5 text-sm font-bold text-sky-600 shadow-sm transition hover:bg-sky-100 hover:shadow-md active:scale-[0.97] dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
-                  >
-                    <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                    </svg>
-                    Cómo llegar al restaurante
-                  </a>
-                )}
-              </div>
+                  {/* PIN de recolección */}
+                  {pickupReadyOrder.pickupPin && (
+                    <div className="rounded-2xl border border-red-200/70 bg-white px-4 py-4 text-center shadow-[0_6px_18px_-12px_rgba(0,0,0,0.35)] dark:border-red-500/25 dark:bg-zinc-900">
+                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-red-600 dark:text-red-400">PIN de recolección</p>
+                      <div aria-hidden="true" className="mt-2.5 flex flex-wrap justify-center gap-1.5">
+                        {pickupReadyOrder.pickupPin.split('').map((digit, index) => (
+                          <span key={`${digit}-${index}`} className="flex h-11 min-w-9 items-center justify-center rounded-xl bg-neutral-950 font-mono text-xl font-black tabular-nums text-white shadow-sm dark:bg-zinc-800">
+                            {digit}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="sr-only">PIN de recolección: {pickupReadyOrder.pickupPin.split('').join(' ')}</span>
+                      <p className="mt-2.5 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
+                        Muéstralo al recoger tu pedido.
+                      </p>
+                    </div>
+                  )}
 
-              <div className="mt-6">
+                  {/* Cómo llegar */}
+                  {pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude && (
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${pickupReadyOrder.restaurant.latitude},${pickupReadyOrder.restaurant.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm font-bold text-neutral-800 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-red-900 dark:hover:bg-red-950/30 dark:focus-visible:ring-offset-zinc-900"
+                    >
+                      <MapPin className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      Cómo llegar al restaurante
+                    </a>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setPickupReadyOrder(null)}
-                  className="w-full rounded-full bg-neutral-950 text-white py-3.5 text-sm font-bold shadow-md transition hover:bg-neutral-800 active:scale-95"
+                  className="mt-4 min-h-12 w-full rounded-2xl bg-[var(--wl-action)] px-4 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] transition hover:bg-[var(--wl-action-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900"
                 >
                   Entendido
                 </button>
@@ -4318,11 +5147,17 @@ function ProductImage({
         onClose={() => setIsCartOpen(false)}
         restaurantId={cartRestaurantId}
         onProceedToCheckout={(scheduledAt) => {
+          if (useCartStore.getState().error) {
+            setToastType('error');
+            setToastMsg(useCartStore.getState().error || 'No se pudo acceder al carrito.');
+            return;
+          }
           setIsCartOpen(false);
           setScheduledDeliveryAt(scheduledAt ?? null);
           if (!token) {
             setShowAuthModal(true);
           } else {
+            setCheckoutForm(current => ({ ...current, paymentMethod: null }));
             setIsCheckoutOpen(true);
           }
         }}
@@ -4335,7 +5170,35 @@ function ProductImage({
         deliveryFeePending={!restaurant || (restaurant.pricingModel === 'distance' && distanceKm === null && !(restaurant.promoFreeDeliveryThreshold && cartSubtotal - discountAmount >= restaurant.promoFreeDeliveryThreshold))}
         pickupOnly={restaurant?.pickupOnly === true}
         freeDeliveryThreshold={restaurant?.promoFreeDeliveryThreshold ?? null}
+        loyaltyDiscount={loyaltyDiscount}
+        loyaltyExtras={loyaltyExtras}
+        loyaltyContent={<>
+          {loyaltyNeedsReview && <div role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            <p>Tu recompensa necesita revisión y no se incluirá hasta que la confirmes de nuevo o la quites.</p>
+            {loyaltyAvailable && <button type="button" onClick={applyLoyalty} className="mr-4 font-semibold underline">Revisar recompensa</button>}
+            <button type="button" onClick={removeLoyalty} className="font-semibold underline">Quitar recompensa</button>
+          </div>}
+          {loyaltyAvailable && loyaltyQuote?.eligibility && loyaltyQuote.cardId ? <><LoyaltyOfferLine
+          reward={{ type: loyaltyQuote.gift ? 'gift' : 'discount', description: loyaltyQuote.gift ? `${loyaltyQuote.gift.name} · Gratis` : `${loyaltyQuote.rewardDescription || 'Recompensa'} · −${formatCurrency((loyaltyQuote.discountCents || 0) / 100)}`, image: loyaltyQuote.gift ? rawRestaurant?.categories.flatMap(category => category.products).find(product => product.id === loyaltyQuote.gift?.id)?.image : null }}
+          status={loyaltyQuote.eligibility}
+          applied={loyaltyApplied}
+          onApply={applyLoyalty}
+          onRemove={removeLoyalty}
+        />{loyaltyApplied && loyaltyQuote.gift && giftSelection && <div className="px-3 text-sm">
+          {giftSelection.options.map(option => <p key={`${option.groupId}-${option.id}`}>{option.groupName}: {option.name}{giftExtrasCents([option]) > 0 ? ` · +${formatCurrency(giftExtrasCents([option]) / 100)}` : ''}</p>)}
+          {giftSelection.instructions && <p>Nota: {giftSelection.instructions}</p>}
+          {loyaltyExtras > 0 && <p>Extras del regalo: {formatCurrency(loyaltyExtras)}</p>}
+          {Boolean(giftProduct?.optionGroups?.length) && <button type="button" onClick={applyLoyalty} className="font-semibold underline">Editar regalo</button>}
+        </div>}{loyaltySelectionNotice && <p role="status">{loyaltySelectionNotice}</p>}</> : loyaltyQuoteFailed || loyaltySelectionNotice ? <p role="status" className="text-xs text-neutral-500">{loyaltyQuoteFailed ? 'No se pudo consultar tu recompensa.' : loyaltySelectionNotice}</p> : null}
+        </>}
       />
+      {loyaltyAvailable && loyaltyQuote?.eligibility && loyaltyQuote.cardId && <LoyaltyOfferModal
+        open={loyaltyOfferOpen}
+        reward={{ type: loyaltyQuote.gift ? 'gift' : 'discount', description: loyaltyQuote.gift ? `${loyaltyQuote.gift.name} · Gratis` : `${loyaltyQuote.rewardDescription || 'Recompensa'} · −${formatCurrency((loyaltyQuote.discountCents || 0) / 100)}`, image: loyaltyQuote.gift ? rawRestaurant?.categories.flatMap(category => category.products).find(product => product.id === loyaltyQuote.gift?.id)?.image : null }}
+        status={loyaltyQuote.eligibility}
+        onClose={() => setLoyaltyOfferOpen(false)}
+        onApply={applyLoyalty}
+      />}
 
       <div ref={checkoutLayerRef} aria-hidden={!isCheckoutOpen} inert={!isCheckoutOpen} className={`wl-checkout-layer fixed inset-0 z-50 transition-opacity duration-300 ${isCheckoutOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
         <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={closeCheckout} />
@@ -4863,14 +5726,18 @@ function ProductImage({
                     )}
                   </div>
 
-                  {loyaltyQuoteFailed && loyaltyQuote?.source === loyaltyKey && <p role="status" className="wl-checkout-loyalty-error">No se pudo consultar tu recompensa. Puedes continuar sin usarla.</p>}
-                  {loyaltyAvailable && loyaltyQuote && (
-                    <section className="wl-checkout-loyalty" aria-label="Tarjeta de fidelidad">
-                      <h3>Tarjeta de fidelidad</h3>
-                      <p>¡Tienes una recompensa disponible!</p>
-                      <label><input type="checkbox" checked={useLoyalty} onChange={event => setUseLoyalty(event.target.checked)} /><span><strong>{loyaltyQuote.rewardDescription || 'Aplicar recompensa'}</strong><small>{loyaltyQuote.gift ? `${loyaltyQuote.gift.name} se agregará sin costo.` : `Descuento de ${formatCurrency((loyaltyQuote.discountCents || 0) / 100)} en esta compra.`}</small></span></label>
-                      <p>Se reserva al confirmar y vuelve a estar disponible si el pedido se cancela. No se combina con promociones.</p>
-                    </section>
+                  {loyaltyNeedsReview && <div role="alert" className="wl-checkout-loyalty-error">
+                    <p>Tu recompensa necesita revisión. Confírmala de nuevo o quítala antes de continuar.</p>
+                    {loyaltyAvailable && <button type="button" onClick={applyLoyalty} className="mr-4 font-semibold underline">Revisar recompensa</button>}
+                    <button type="button" onClick={removeLoyalty} className="font-semibold underline">Quitar recompensa</button>
+                  </div>}
+                  {loyaltyQuoteFailed && loyaltyQuote?.source === loyaltySource && <p role="status" className="wl-checkout-loyalty-error">No se pudo consultar tu recompensa.{!selectedLoyaltyCard && ' Puedes continuar sin usarla.'}</p>}
+                  {!loyaltyQuoteFailed && loyaltySelectionNotice && <p role="status" className="wl-checkout-loyalty-error">{loyaltySelectionNotice}</p>}
+                  {loyaltyApplied && loyaltyQuote && !loyaltyQuote.gift && checkoutForm.paymentMethod === 'CREDIT_CARD' && (
+                    <div className="wl-checkout-loyalty-error" role="status">
+                      <p>El descuento de fidelidad no está disponible con tarjeta. Elige efectivo o quita la recompensa.</p>
+                      <button type="button" onClick={removeLoyalty} className="mt-2 font-semibold underline">Quitar recompensa</button>
+                    </div>
                   )}
                   {/* ── PASO 2.5: CUPÓN (opcional, colapsable) ── */}
                   <div className="rounded-[22px] border border-red-200/80 bg-white p-4 shadow-sm dark:border-red-900/60 dark:bg-neutral-900">
@@ -5008,7 +5875,7 @@ function ProductImage({
                             ...(cardEnabled && accepted.includes('CREDIT_CARD') ? [{ id: 'CREDIT_CARD' as const, label: 'Tarjeta', Icon: CreditCard }] : []),
                           ];
                           if (methods.length === 0) return null;
-                          const activeIndex = Math.max(0, methods.findIndex((method) => method.id === checkoutForm.paymentMethod));
+                          const activeIndex = methods.findIndex((method) => method.id === checkoutForm.paymentMethod);
                           return (
                             <div
                               role="group"
@@ -5016,11 +5883,11 @@ function ProductImage({
                               className="relative grid rounded-[18px] border border-black/[0.06] bg-neutral-100/90 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] dark:border-white/[0.07] dark:bg-zinc-800/90"
                               style={{ gridTemplateColumns: `repeat(${methods.length}, minmax(0, 1fr))` }}
                             >
-                              <span
+                              {activeIndex >= 0 && <span
                                 aria-hidden="true"
                                 className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[14px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05),0_8px_18px_-8px_rgba(0,0,0,0.3)] ring-1 ring-black/[0.04] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-zinc-700 dark:ring-white/10"
                                 style={{ width: `calc((100% - 0.5rem) / ${methods.length})`, transform: `translateX(${activeIndex * 100}%)` }}
-                              />
+                              />}
                               {methods.map(({ id, label, Icon }) => {
                                 const active = checkoutForm.paymentMethod === id;
                                 return (
@@ -5054,7 +5921,7 @@ function ProductImage({
                       {checkoutForm.paymentMethod === 'CREDIT_CARD' && cardEnabled && token && (
                         <div className="space-y-3">
                           <SavedCardSelector apiBase={apiBase} token={token} selectedId={selectedSavedCard?.id ?? null}
-                            onSelect={handleSavedCardSelect} onLoadingChange={setSavedCardsLoading} />
+                            onSelect={handleSavedCardSelect} onLoadingChange={setSavedCardsLoading} onAvailabilityChange={setSavedCardsAvailable} />
                           <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
                             <CreditCard className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             {selectedSavedCard
@@ -5142,7 +6009,7 @@ function ProductImage({
                       <button
                         type="button"
                         onClick={() => {
-                          if (creatingOrder || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)) return;
+                          if (creatingOrder || openingCardPayment || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)) return;
                           if (checkoutValidationMessage) {
                             setError(checkoutValidationMessage);
                             return;
@@ -5158,8 +6025,8 @@ function ProductImage({
                           // igual en web, PWA y app nativa.
                           openPreConfirm();
                         }}
-                        disabled={creatingOrder || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)}
-                        aria-disabled={creatingOrder || Boolean(checkoutValidationMessage) || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)}
+                        disabled={creatingOrder || openingCardPayment || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)}
+                        aria-disabled={creatingOrder || openingCardPayment || Boolean(checkoutValidationMessage) || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)}
                         className={`group relative flex-1 overflow-hidden rounded-2xl px-5 py-3.5 text-[15px] font-bold text-white transition-all active:scale-[0.97] active-scale ${
                           (checkoutValidationMessage && !creatingOrder) || (checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading)
                             ? 'bg-neutral-400 shadow-none'
@@ -5168,12 +6035,12 @@ function ProductImage({
                       >
                         <div className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-1000 group-hover:translate-x-full disabled:hidden" />
                         <span className="relative flex items-center justify-center gap-2">
-                          {creatingOrder
+                          {openingCardPayment ? 'Abriendo pago seguro…' : creatingOrder
                             ? 'Procesando...'
                              : checkoutForm.paymentMethod === 'CREDIT_CARD'
                                ? savedCardsLoading ? 'Cargando tarjetas…' : `Continuar con tarjeta • ${formatCurrency(orderTotal)}`
                               : `Confirmar • ${formatCurrency(orderTotal)}`}
-                          {!creatingOrder && !(checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading) && (
+                          {!creatingOrder && !openingCardPayment && !(checkoutForm.paymentMethod === 'CREDIT_CARD' && savedCardsLoading) && (
                             <Check className="h-4 w-4 transition-transform group-hover:translate-x-1" strokeWidth={2.5} />
                           )}
                         </span>
@@ -5667,7 +6534,7 @@ function ProductImage({
             <MenuPromotions apiBase={apiBase} token={token} authReady={isAuthReady} initialBanners={initialBanners} viewerId={sessionUser?.id} allowModal={!isCheckoutOpen && !isCartOpen && !showAuthModal} />
             <div className="space-y-0">
               <h1 className="wl-menu-title">Menú de {restaurant.name}</h1>
-              <section className="wl-restaurant-info" hidden={!showRestaurantInfo}>
+              <section className="wl-restaurant-info" hidden>
                 <div className="wl-hero-details relative px-4 pb-2 pt-0 text-sm text-neutral-600 md:px-6 md:pb-3 lg:px-7 lg:pt-5">
                   <div className="-mx-4 mt-3 flex min-w-0 flex-col gap-1.5 bg-[var(--menu-surface)] p-1.5 md:-mx-6 lg:mx-0 lg:flex-row lg:items-stretch lg:gap-0 lg:divide-x lg:divide-black/[0.06] lg:rounded-2xl lg:border lg:border-black/[0.06] lg:shadow-[0_6px_24px_rgba(15,23,42,0.06)] dark:divide-zinc-700 lg:dark:border-zinc-700/70 dark:bg-[var(--menu-surface-dark)]">
                     {/* Address */}
@@ -5805,78 +6672,56 @@ function ProductImage({
                 </div>
               </section>
 
-              {showDistanceNotice && (
+              {showDistanceNotice && restaurant && !restaurant.pickupOnly && typeof distanceKm === 'number' && distanceKm > (restaurant.deliveryRadius || 3) && (
                 <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-md px-4 py-6" onClick={() => setShowDistanceNotice(false)}>
                   <div
-                    className="relative w-full max-w-md rounded-[28px] border border-black/5 bg-white p-6 shadow-[0_24px_80px_rgba(15,15,15,0.25)] dark:border-zinc-800 dark:bg-neutral-900"
+                    className="relative w-full max-w-sm rounded-[28px] border border-black/5 bg-white p-6 shadow-[0_24px_80px_rgba(15,15,15,0.25)] sm:p-7 dark:border-zinc-800 dark:bg-neutral-900"
                     onClick={(e) => e.stopPropagation()}
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Fuera de la zona de entrega"
+                    aria-labelledby="distance-notice-title"
+                    aria-describedby="distance-notice-description"
                   >
                     <button
                       type="button"
                       onClick={() => setShowDistanceNotice(false)}
-                      className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 active:scale-90 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                      className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                       aria-label="Cerrar"
                     >
                       <X className="h-4 w-4" />
                     </button>
 
                     <div className="flex flex-col items-center text-center">
-                      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-[20px] bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_10px_28px_rgba(2,132,199,0.45)]">
+                      <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400">
                         <MapPin className="h-6 w-6" strokeWidth={2} />
                       </div>
-                      <h3 className="text-lg font-extrabold tracking-tight text-neutral-900 dark:text-white">Estás fuera de la zona de entrega</h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
-                        {restaurant?.name} entrega a domicilio dentro de{' '}
-                        <strong className="font-bold text-neutral-900 dark:text-white">{restaurant?.deliveryRadius || 3} km</strong> y estás a{' '}
-                        <strong className="font-bold text-neutral-900 dark:text-white">{typeof distanceKm === 'number' ? `${distanceKm.toFixed(1)} km` : '—'}</strong>.
+                      <h3 id="distance-notice-title" className="text-xl font-bold tracking-tight text-neutral-900 dark:text-white">Fuera de la zona de entrega</h3>
+                      <p id="distance-notice-description" className="mt-2 text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
+                        Tu ubicación está fuera del alcance de entrega.
                       </p>
                     </div>
 
-                    <div className="mt-5 space-y-2.5">
-                      <div className="flex items-start gap-3 rounded-2xl border border-black/[0.05] bg-neutral-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/50">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-sky-600 shadow-sm dark:bg-zinc-900 dark:text-sky-400">
-                          <Store className="h-[18px] w-[18px]" strokeWidth={1.8} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-bold text-neutral-900 dark:text-white">Recoger en tienda</p>
-                          <p className="text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">Pide ahora y pasa por tu pedido sin costo de envío.</p>
-                        </div>
+                    <div className="mt-5 grid grid-cols-2 rounded-2xl bg-neutral-50 p-4 text-center dark:bg-zinc-800/60">
+                      <div className="border-r border-neutral-200 dark:border-zinc-700">
+                        <p className="text-xs text-neutral-500 dark:text-zinc-400">Tu distancia</p>
+                        <p className="mt-1 text-base font-bold text-neutral-900 dark:text-white">{distanceKm.toFixed(1)} km</p>
                       </div>
-
-                      {getAcceptedPaymentMethods(restaurant).includes('CREDIT_CARD') && (
-                        <div className="flex items-start gap-3 rounded-2xl border border-black/[0.05] bg-neutral-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/50">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-emerald-600 shadow-sm dark:bg-zinc-900 dark:text-emerald-400">
-                            <CreditCard className="h-[18px] w-[18px]" strokeWidth={1.8} />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-bold text-neutral-900 dark:text-white">Pago con tarjeta</p>
-                            <p className="text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">Puedes pagar con tarjeta sin importar la distancia a la dirección de entrega.</p>
-                          </div>
-                        </div>
-                      )}
-
-                      {restaurant?.businessType && restaurant.businessType !== 'RESTAURANT' && (
-                        <div className="flex items-start gap-3 rounded-2xl border border-black/[0.05] bg-neutral-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/50">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-violet-600 shadow-sm dark:bg-zinc-900 dark:text-violet-400">
-                            <Clock className="h-[18px] w-[18px]" strokeWidth={1.8} />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-bold text-neutral-900 dark:text-white">Entrega programada</p>
-                            <p className="text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">Las tiendas pueden coordinar el día y la hora de tu entrega.</p>
-                          </div>
-                        </div>
-                      )}
+                      <div>
+                        <p className="text-xs text-neutral-500 dark:text-zinc-400">Alcance máximo</p>
+                        <p className="mt-1 text-base font-bold text-neutral-900 dark:text-white">{restaurant.deliveryRadius || 3} km</p>
+                      </div>
+                    </div>
+                    <div className="mt-4 flex items-center gap-3 rounded-2xl border border-neutral-100 p-3.5 dark:border-zinc-800">
+                      <Store className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+                      <p className="text-sm text-neutral-600 dark:text-zinc-300">También puedes <strong className="font-semibold text-neutral-900 dark:text-white">recoger en tienda</strong>.</p>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setShowDistanceNotice(false)}
-                      className="mt-5 w-full rounded-2xl bg-neutral-900 py-3.5 text-sm font-bold text-white transition-all duration-200 hover:bg-neutral-800 active:scale-[0.98] dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200"
+                      className="mt-5 w-full rounded-2xl bg-neutral-900 py-3.5 text-sm font-bold text-white transition-all duration-200 hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 active:scale-[0.98] dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200"
                     >
-                      Entendido, ver menú
+                      Ver menú
                     </button>
                   </div>
                 </div>
@@ -6014,380 +6859,7 @@ function ProductImage({
                     })}
                   </div>
                 )
-              ) : restaurant.categories.filter(category => menuTab === 'promos' ? category.id === '__promotions__' : category.id !== '__promotions__').map((category) => {
-                const isPromotions = category.id === '__promotions__';
-                const isPromoCarousel = false;
-                const isStore = !isRestaurant((restaurant as any).businessType);
-                const isLargeCategory = isStore && !isPromotions && category.products.length > 4;
-                return (
-                <section
-                  key={category.id}
-                  id={category.id}
-                  ref={(node) => {
-                    categorySectionRefs.current[category.id] = node;
-                  }}
-                  className="wl-category scroll-mt-[184px] mb-10 px-0 py-0 md:scroll-mt-[184px]"
-                >
-                  <div className="wl-section-heading"><h2>{category.name}</h2><span className="wl-category-product-count">{category.products.length} {category.products.length === 1 ? 'producto' : 'productos'}</span></div>
-
-                  <div className={isPromoCarousel || isLargeCategory ? "relative" : "overflow-hidden"}>
-                    <CarouselOrGrid
-                      isCarousel={false}
-                      gridClassName="wl-products-grid"
-                    >
-                    {category.products.map((product) => {
-                      const quantity = getCartQuantity(product.id);
-                      const avail = getProductAvailability(product);
-
-                      return (
-                        isPromoCarousel ? (
-                          <article id={product.id} key={product.id} data-wl-product className="group w-32 shrink-0 snap-start overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_8px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] active:scale-[0.98] dark:border-zinc-800 dark:bg-neutral-900">
-                          
-                            <div className="relative h-20 w-full overflow-hidden">
-                              {product.image ? (
-                                <div className="h-full w-full transition-transform duration-300 group-hover:scale-105">
-                                  <ProductImage product={product} />
-                                </div>
-                              ) : (
-                                <div className="flex h-20 w-full items-center justify-center bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900">
-                                  <svg className="h-6 w-6 text-neutral-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-3" />
-                                  </svg>
-                                </div>
-                              )}
-                              {product.discountPrice && (
-                                <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm backdrop-blur-sm">
-                                  <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                </div>
-                              )}
-                              {getMultiBuyInfo(product).isMultiBuy && (
-                                <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                  <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                </div>
-                              )}
-                              <StockBadge avail={avail} />
-                            </div>
-                            <div className="px-1.5 pb-1.5 pt-1">
-                              <h3 className="truncate text-[11px] font-bold leading-tight text-neutral-900 dark:text-white">{product.name}</h3>
-                              {product.sellBy === 'WEIGHT' ? (
-                                <p className="mt-0.5 text-[11px] font-bold text-neutral-900 dark:text-white">{formatCurrency(product.unitPrice || product.price)}/kg</p>
-                              ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                <div className="mt-0.5">
-                                  <p className="text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                  <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                </div>
-                              ) : product.discountPrice ? (
-                                <div className="mt-0.5 flex items-baseline gap-1">
-                                  <span className="text-xs font-bold text-rose-600">{formatCurrency(product.discountPrice)}</span>
-                                  <span className="text-[9px] text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
-                                </div>
-                              ) : (
-                                <p className="mt-0.5 text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(product.price)}</p>
-                              )}
-                              {product.discountPrice && (
-                                <span className="mt-0.5 inline-block rounded-full bg-emerald-50 px-1 py-0.5 text-[8px] font-bold text-emerald-600 dark:bg-emerald-500/10">
-                                  -{formatCurrency(product.price - product.discountPrice)}
-                                </span>
-                              )}
-                              <div className="mt-1.5">
-                                {quantity > 0 ? (
-                                  <div className="flex w-fit items-center gap-0.5 rounded-lg border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
-                                    <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
-                                      {quantity === 1 ? (
-                                        <Trash2 className="h-2.5 w-2.5 text-red-500" />
-                                      ) : (
-                                        <Minus className="h-2 w-2" strokeWidth={2.5} />
-                                      )}
-                                    </button>
-                                    <span className="flex h-5 w-5 items-center justify-center text-[10px] font-bold text-neutral-900 dark:text-white">{quantity}</span>
-                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
-                                      <Plus className="h-2 w-2" strokeWidth={2.5} />
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-lg bg-neutral-900 py-1.5 text-[10px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
-                                    Agregar
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </article>
-                        ) : isLargeCategory ? (
-                          <article id={product.id} key={product.id} data-wl-product className="w-[42vw] shrink-0 snap-start sm:w-52 overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_12px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
-                            <div className="flex h-full flex-col">
-                              <div
-                                className="relative aspect-square overflow-hidden bg-neutral-50 cursor-pointer dark:bg-neutral-900"
-                                onClick={() => openProductPreview(product)}
-                              >
-                                {product.image ? (
-                                  <div className="h-full w-full transition-transform duration-300 hover:scale-105">
-                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
-                                  </div>
-                                ) : (
-                                  <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
-                                )}
-                                {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
-                                )}
-                                <StockBadge avail={avail} />
-                              </div>
-                              <div className="flex flex-1 flex-col p-3">
-<h3 className="text-sm font-bold leading-snug text-neutral-900 line-clamp-2 dark:text-white">{product.name}</h3>
-                                {product.sellBy === 'WEIGHT' ? (
-                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
-                                    {formatCurrency(product.unitPrice || product.price)}
-                                    <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
-                                  </p>
-                                ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                  <div className="mt-1">
-                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                  </div>
-                                ) : product.discountPrice ? (
-                                  <div className="mt-1 flex items-baseline gap-2">
-                                    <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
-                                    <span className="text-[11px] font-semibold text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
-                                  </div>
-                                ) : (
-                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</p>
-                                )}
-                                {product.description && (
-                                  <div className="mt-1.5">
-                                    <button type="button" className="wl-product-description-trigger text-[11px] text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-snug">{product.description}</span></button>
-                                  </div>
-                                )}
-                                <div className="mt-auto pt-3">
-                                  {quantity > 0 ? (
-                                    <div className="flex w-fit items-center gap-0.5 rounded-full border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
-                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
-                                        {quantity === 1 ? (
-                                          <Trash2 className="h-3 w-3 text-red-500" />
-                                        ) : (
-                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
-                                        )}
-                                      </button>
-                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
-                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
-                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-xl bg-neutral-900 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
-                                      Agregar
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </article>
-                        ) : isStore ? (
-                          <article id={product.id} key={product.id} data-wl-product className="overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-300 shadow-[0_2px_12px_rgba(0,0,0,0.02)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
-                            <div className="flex h-full flex-col">
-                              <div
-                                className="relative aspect-square overflow-hidden bg-neutral-50 cursor-pointer dark:bg-neutral-900"
-                                onClick={() => openProductPreview(product)}
-                              >
-                                {product.image ? (
-                                  <div className="h-full w-full transition-transform duration-300 hover:scale-105">
-                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
-                                  </div>
-                                ) : (
-                                  <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
-                                )}
-                                {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
-                                )}
-                                <StockBadge avail={avail} />
-                              </div>
-                              <div className="flex flex-1 flex-col p-3">
-                                <h3 className="text-sm font-bold leading-snug text-neutral-900 line-clamp-2 dark:text-white">{product.name}</h3>
-                                {product.sellBy === 'WEIGHT' ? (
-                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
-                                    {formatCurrency(product.unitPrice || product.price)}
-                                    <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
-                                  </p>
-                                ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                  <div className="mt-1">
-                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                  </div>
-                                ) : product.discountPrice ? (
-                                  <div className="mt-1 flex items-baseline gap-2">
-                                    <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
-                                    <span className="text-[11px] font-semibold text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
-                                  </div>
-                                ) : (
-                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</p>
-                                )}
-                                {product.description && (
-                                  <div className="mt-1.5">
-                                    <button type="button" className="wl-product-description-trigger text-[11px] text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-snug">{product.description}</span></button>
-                                  </div>
-                                )}
-                                <div className="mt-auto pt-3">
-                                  {quantity > 0 ? (
-                                    <div className="flex w-fit items-center gap-0.5 rounded-full border border-black/[0.06] bg-neutral-50 p-0.5 dark:border-zinc-700 dark:bg-neutral-800">
-                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
-                                        {quantity === 1 ? (
-                                          <Trash2 className="h-3 w-3 text-red-500" />
-                                        ) : (
-                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
-                                        )}
-                                      </button>
-                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
-                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
-                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="w-full rounded-xl bg-neutral-900 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600">
-                                      Agregar
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </article>
-                        ) : (
-                          <article id={product.id} key={product.id} data-wl-product className="overflow-hidden rounded-2xl border border-black/[0.04] bg-white transition-all duration-200 shadow-[0_1px_3px_rgba(0,0,0,0.04)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] dark:border-zinc-800 dark:bg-neutral-900">
-                            <div className="flex gap-3 p-3">
-                              <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl sm:h-28 sm:w-28">
-                                {product.image ? (
-                                  <>
-                                    <ProductImage product={product} carouselIndex={carouselIndexMap[product.id]} />
-                                    {(product.images?.length ?? 0) > 1 && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setCarouselIndexMap((prev) => {
-                                              const images = product.images || [];
-                                              const current = prev[product.id] || 0;
-                                              return { ...prev, [product.id]: (current - 1 + images.length) % images.length };
-                                            });
-                                          }}
-                                          className="absolute left-1 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-[10px] text-neutral-700 shadow-sm transition hover:bg-white"
-                                        >
-                                          ‹
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setCarouselIndexMap((prev) => {
-                                              const images = product.images || [];
-                                              const current = prev[product.id] || 0;
-                                              return { ...prev, [product.id]: (current + 1) % images.length };
-                                            });
-                                          }}
-                                          className="absolute right-1 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-[10px] text-neutral-700 shadow-sm transition hover:bg-white"
-                                        >
-                                          ›
-                                        </button>
-                                        <div className="absolute bottom-1 left-1/2 z-10 flex -translate-x-1/2 gap-1">
-                                          {(product.images || []).map((_, idx) => (
-                                            <span
-                                              key={idx}
-                                              className={`h-1 rounded-full transition-all ${idx === (carouselIndexMap[product.id] || 0) ? 'w-3 bg-white' : 'w-1 bg-white/60'}`}
-                                            />
-                                          ))}
-                                        </div>
-                                      </>
-                                    )}
-                                  </>
-                                ) : (
-                                  <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
-                                )}
-                                {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
-                                )}
-                                <StockBadge avail={avail} />
-                              </div>
-                              <div className="wl-product-content flex min-w-0 flex-1 flex-col">
-                                <div className="wl-product-copy flex flex-col gap-0.5">
-                                  <h3 className="wl-product-list-title text-lg font-black leading-tight text-neutral-950 dark:text-white">{product.name}</h3>
-                                  {product.description && (
-                                    <button type="button" className="wl-product-description-trigger text-xs text-neutral-500 dark:text-zinc-400" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}><span className="line-clamp-2 leading-relaxed">{product.description}</span></button>
-                                  )}
-                                </div>
-                                <div className="wl-product-purchase">
-                                  <div className="wl-product-price">
-                                    {product.sellBy === 'WEIGHT' ? (
-                                      <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">
-                                        {formatCurrency(product.unitPrice || product.price)}
-                                        <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
-                                      </p>
-                                    ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                      <div className="mt-0.5">
-                                        <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</span>
-                                        <p className="truncate text-[10px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                      </div>
-                                    ) : product.discountPrice ? (
-                                      <div className="flex items-baseline gap-1.5">
-                                        <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
-                                        <span className="text-xs text-neutral-400 line-through dark:text-zinc-500">{formatCurrency(product.price)}</span>
-                                      </div>
-                                    ) : (
-                                      <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(product.price)}</span>
-                                    )}
-                                  </div>
-                                <div className="wl-product-actions">
-                                  {quantity > 0 ? (
-                                    <div className="wl-product-stepper" role="group" aria-label={`Cantidad de ${product.name}`}>
-                                      <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label={`Quitar una unidad de ${product.name}`}>
-                                        {quantity === 1 ? (
-                                          <Trash2 className="h-3 w-3 text-red-500" />
-                                        ) : (
-                                          <Minus className="h-3 w-3" strokeWidth={2.5} />
-                                        )}
-                                      </button>
-                                      <span className="flex h-7 w-7 items-center justify-center text-xs font-bold text-neutral-900 dark:text-white">{quantity}</span>
-                                      <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-500 transition-all hover:bg-white active:scale-90 dark:text-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed" aria-label={`Agregar una unidad de ${product.name}`}>
-                                        <Plus className="h-3 w-3" strokeWidth={2.5} />
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="wl-product-add rounded-xl bg-neutral-900 px-5 py-2.5 text-[11px] font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 dark:bg-white dark:text-neutral-950 dark:hover:bg-zinc-200 dark:disabled:bg-neutral-800 dark:disabled:text-zinc-600" aria-label={`Agregar ${product.name} al carrito`}>
-                                      <CartIcon aria-hidden="true" strokeWidth={2} />
-                                      <span>Agregar</span>
-                                    </button>
-                                  )}
-                                </div>
-                                </div>
-                              </div>
-                            </div>
-                          </article>
-                        )
-                      );
-                    })}
-                    </CarouselOrGrid>
-                     
-                  </div>
-                </section>
-                );
-              })}
+              ) : <MenuCategories categories={restaurant.categories} businessType={restaurant.businessType} menuTab={menuTab} categorySectionRefs={categorySectionRefs} mounted={mounted && cartFlowReady} restaurantId={urlParams.restaurantId} carouselIndexMap={carouselIndexMap} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />}
             </div>
           </div>
         ) : (
@@ -7013,6 +7485,10 @@ function ProductImage({
         apiBase={apiBase}
       />
 
+      {!cartFlowReady && <div className="fixed inset-0 z-[100] bg-black/30" aria-hidden="true" />}
+      <CartRecoveryModal prompt={cartRecoveryPrompt} busy={cartRecoveryBusy} onRecover={() => void completeCartRecovery(true)} onContinue={() => void completeCartRecovery(false)} onRetry={() => cartExternalSessionChanged ? window.location.reload() : setCartRecoveryRetry(value => value + 1)} />
+      <CartOwnerConflictModal conflict={cartOwnerConflict && cartOwnerConflict.owner === cartOwnerForUser(token ? sessionUser?.id : null) ? cartOwnerConflict : null} onChoose={resolveCartOwnerConflict} />
+
       {/* Product details: the browser manages focus and Escape for the dialog. */}
       {previewProduct && (
         <dialog
@@ -7308,8 +7784,6 @@ function TransientNoticeBanner({
 
   const s = styles[notice.tone];
 
-  const isTransferRefund = notice.tone === 'danger' && notice.paymentMethod === 'TRANSFER' && notice.orderId;
-
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]" role="dialog" aria-modal="true" aria-labelledby="transient-notice-title" aria-describedby="transient-notice-description">
       <div aria-hidden="true" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={notice.dismissible !== false ? onClose : undefined} />
@@ -7344,34 +7818,14 @@ function TransientNoticeBanner({
 
         <p id="transient-notice-description" className="mx-auto mt-2 max-w-xs text-sm leading-6 text-neutral-600 dark:text-zinc-300">{notice.description}</p>
 
-        {isTransferRefund ? (
-          <div className="mt-6 w-full">
-            <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-left dark:border-zinc-700 dark:bg-zinc-800">
-              <p className="text-sm font-semibold leading-relaxed text-neutral-800 dark:text-zinc-100">
-                Tu pago fue por transferencia. Serás contactado para coordinar la devolución.
-              </p>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">
-              Nuestro equipo de soporte revisará tu pedido y se pondrá en contacto contigo y con el restaurante para procesar el reembolso.
-            </p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-5 min-h-12 w-full rounded-2xl bg-red-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
-            >
-              Entendido
-            </button>
-          </div>
-        ) : (
-          notice.requiresAcknowledgement && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-6 min-h-12 w-full rounded-2xl bg-red-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
-            >
-              Entendido
-            </button>
-          )
+        {notice.requiresAcknowledgement && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-6 min-h-12 w-full rounded-2xl bg-red-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+          >
+            Entendido
+          </button>
         )}
       </div>
     </div>
@@ -7386,8 +7840,13 @@ function StatusBadge({ status, businessType }: { status: OrderStatus; businessTy
   );
 }
 
+const storefrontCurrencyFormatter = new Intl.NumberFormat('es-MX', {
+  style: 'currency',
+  currency: 'MXN',
+});
+
 function formatCurrency(amount: number) {
-  return formatSharedCurrency(toMoney(amount), 'MXN', 'es-MX');
+  return storefrontCurrencyFormatter.format(toMoney(amount));
 }
 
 function formatDeliverySummary(fee?: number | null) {
@@ -7500,6 +7959,9 @@ function getCheckoutValidationMessage(
   }
 
   const acceptedMethods = getAcceptedPaymentMethods(selectedRestaurant);
+  if (!checkoutForm.paymentMethod) {
+    return 'Selecciona un método de pago para continuar.';
+  }
   if (!acceptedMethods.includes(checkoutForm.paymentMethod)) {
     return checkoutForm.paymentMethod === 'CREDIT_CARD'
       ? 'Este restaurante no acepta pagos con tarjeta. Selecciona efectivo.'
@@ -7598,26 +8060,16 @@ async function handleSelectSuggestion(
   }
 }
 
-function buildRestaurantInitials(name: string) {
-  return name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('');
-}
-
-/** Etiqueta única para pedidos nuevos e históricos (TRANSFER solo historia). */
+/** Etiqueta de los métodos de pago vigentes. */
 function formatPaymentMethodLabel(method: string): string {
   if (method === 'CASH') return 'Efectivo';
   if (method === 'CREDIT_CARD' || method === 'CARD') return 'Tarjeta';
-  if (method === 'TRANSFER') return 'Transferencia';
-  return method;
+  return 'Pago anterior';
 }
 
 function getAcceptedPaymentMethods(restaurant: PublicRestaurantDetail | null): string[] {
   if (restaurant?.acceptedPaymentMethods) {
-    return restaurant.acceptedPaymentMethods.filter(method => method === 'CASH' || method === 'CREDIT_CARD');
+    return restaurant.acceptedPaymentMethods.filter(method => (PAYMENT_METHODS as readonly string[]).includes(method));
   }
   // Fallback para datos viejos en caché: derivar del estado actual.
   const methods: string[] = [];

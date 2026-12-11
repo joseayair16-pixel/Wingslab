@@ -14,6 +14,9 @@ import { registerUploadRoutes } from './uploads.routes';
 import { registerPublicDeliveryRoutes } from './public-delivery.routes';
 import { registerOrderChatRoutes } from './order-chat.routes';
 import { registerMenuContentRoutes } from './menu-content.routes';
+import { registerWingslabDriverAccountRoutes } from './wingslab-driver-accounts.routes';
+import { registerDriverDeliveryAccountRoutes } from './driver-delivery-account.routes';
+import { registerDriverDeliveryCountRoutes } from './driver-delivery-count.routes';
 
 export const setupRoutes = async (fastify: FastifyInstance) => {
   // Health check is defined in index.ts
@@ -28,6 +31,9 @@ export const setupRoutes = async (fastify: FastifyInstance) => {
   await registerPublicRoutes(fastify);
   await registerMenuContentRoutes(fastify);
   await registerAuthRoutes(fastify);
+  await registerWingslabDriverAccountRoutes(fastify);
+  await registerDriverDeliveryAccountRoutes(fastify);
+  await registerDriverDeliveryCountRoutes(fastify);
   await registerNotificationRoutes(fastify);
   await registerOrderChatRoutes(fastify);
   await registerRestaurantPanelRoutes(fastify);

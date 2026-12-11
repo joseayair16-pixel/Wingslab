@@ -1,6 +1,7 @@
 'use client';
 
 import { forceSessionExpired, readStoredSession, setDefaultRefreshConfig } from '@sadel/shared';
+import { useEffect } from 'react';
 
 const storageKey = 'sadel.customer';
 
@@ -10,22 +11,42 @@ const storageKey = 'sadel.customer';
 // vencida en /cuenta terminaba en logout en vez de refrescarse.
 if (typeof window !== 'undefined') {
   setDefaultRefreshConfig({
+    storageKey,
     refreshToken: () => readStoredSession(storageKey).refreshToken,
+    isCurrent: (token, refreshToken) => {
+      const current = readStoredSession(storageKey);
+      return current.token === token && current.refreshToken === refreshToken;
+    },
     onRefreshed: (token, refreshToken) => {
-      try {
-        window.localStorage.setItem(`${storageKey}.token`, token);
-        if (refreshToken) window.localStorage.setItem(`${storageKey}.refreshToken`, refreshToken);
-      } catch {
-        // Almacenamiento bloqueado: se sigue con el token en memoria.
-      }
+      // coordinatedRefresh ya publicó el par bajo el bloqueo. Volver a
+      // escribir aquí podría restaurar una sesión sustituida en otra pestaña.
+      const current = readStoredSession(storageKey);
+      if (current.token !== token || current.refreshToken !== refreshToken) return;
       // Las vistas montadas guardan el token en estado React, no solo en
       // localStorage; sin este evento seguirían usando el token viejo.
       window.dispatchEvent(new CustomEvent<string>('sadel:token-refreshed', { detail: token }));
     },
     onRefreshFailed: () => forceSessionExpired(),
   });
+  window.addEventListener('storage', (event) => {
+    if (event.key !== `${storageKey}.token`) return;
+    const current = readStoredSession(storageKey);
+    if (!current.token) forceSessionExpired();
+    else window.dispatchEvent(new CustomEvent<string>('sadel:token-refreshed', { detail: current.token }));
+  });
 }
 
 export default function SessionRefreshBootstrap() {
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const flush = () => {
+      void navigator.serviceWorker.ready.then(registration => {
+        registration.active?.postMessage({ type: 'FLUSH_PUSH_UNPAIRS' });
+      }).catch(() => {});
+    };
+    flush();
+    window.addEventListener('online', flush);
+    return () => window.removeEventListener('online', flush);
+  }, []);
   return null;
 }

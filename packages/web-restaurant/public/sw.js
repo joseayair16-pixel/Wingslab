@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-restaurant-v7';
+const CACHE_NAME = 'wingslab-restaurant-v11';
 const PRECACHE_URLS = [
   '/',
   '/sounds/notifica-v2.mp3',
@@ -7,6 +7,9 @@ const PRECACHE_URLS = [
   '/sounds/rezagado-v2.mp3',
   '/app-icon-192.png',
   '/app-icon-512.png',
+  '/wingslab-pwa-192.png',
+  '/wingslab-pwa-512.png',
+  '/wingslab-oficial-192.png',
   '/badge.png',
   '/manifest.json',
 ];
@@ -52,8 +55,8 @@ self.addEventListener('push', function (event) {
   const title = data.title || 'Nuevo pedido · wingslab';
   const options = {
     body: data.body || 'Tienes un nuevo pedido pendiente.',
-    icon: data.icon || '/app-icon-192.png',
-    badge: data.badge || '/badge.png',
+    icon: notificationImage(data.icon),
+    badge: notificationImage(data.badge),
     vibrate: data.vibrate || [500, 250, 500, 250, 500],
     sound: data.sound || undefined,
     requireInteraction: data.requireInteraction !== undefined ? data.requireInteraction : true,
@@ -69,6 +72,17 @@ self.addEventListener('push', function (event) {
     })
   );
 });
+
+function notificationImage(value) {
+  if (!value) return '/wingslab-oficial-192.png';
+  try {
+    const url = new URL(value, self.location.origin);
+    if (url.origin === self.location.origin && ['/app-icon-192.png', '/app-icon-512.png', '/badge.png', '/SaDeL.png', '/wingslab-pwa-192.png'].includes(url.pathname)) {
+      return '/wingslab-oficial-192.png';
+    }
+  } catch (e) {}
+  return value;
+}
 
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();

@@ -1,4 +1,5 @@
-import { PaymentMethod, UserRole, OrderStatus } from '@prisma/client';
+import { UserRole, OrderStatus } from '@prisma/client';
+import { PaymentMethod } from '@sadel/shared';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -21,6 +22,7 @@ import { enqueueCancellationRefunds } from '../services/order-cancellation-refun
 import { getPromoLimitViolation } from '../services/order-promotion-policy';
 import { isSandboxCardChargingEnabled } from '../services/checkout-sandbox-policy';
 import { listMercadoPagoCards, type MercadoPagoSavedCard } from '../services/mercado-pago-customer';
+import { isSavedCardRemoved } from '../services/saved-card-removal.service';
 import { resolveOwnedSavedCard } from '../services/saved-card-policy';
 import { generateDeliveryPin } from '../services/delivery-pin';
 
@@ -64,7 +66,7 @@ const orderFields = z.object({
   notes: z.string().max(500).nullish().transform(v => v ?? undefined),
   locationVerified: z.boolean().optional().default(false),
   promoCode: z.string().max(30).trim().optional().transform(v => v?.toUpperCase() ?? undefined),
-  loyalty: z.object({ cardId: z.string().uuid(), discountCents: z.number().int().min(0).max(100000000), expectedTotalCents: z.number().int().min(0).max(100000000) }).optional(),
+  loyalty: z.object({ cardId: z.string().uuid(), discountCents: z.number().int().min(0).max(100000000), expectedTotalCents: z.number().int().min(0).max(100000000), optionIds: z.array(z.string().min(1).max(100)).max(40).optional(), specialInstructions: z.string().max(300).optional() }).strict().optional(),
 });
 
 function validateOrderAddress(data: Pick<z.output<typeof orderFields>, 'fulfillmentType' | 'deliveryAddress'>, context: z.RefinementCtx) {
@@ -77,8 +79,8 @@ function validateOrderAddress(data: Pick<z.output<typeof orderFields>, 'fulfillm
   }
 }
 
-const createOrderSchema = orderFields.superRefine(validateOrderAddress);
-const cardReservationSchema = orderFields.omit({ paymentMethod: true, clientOrderKey: true, scheduledDeliveryAt: true }).extend({
+export const createOrderSchema = orderFields.strict().superRefine(validateOrderAddress);
+export const cardReservationSchema = orderFields.omit({ paymentMethod: true, clientOrderKey: true, scheduledDeliveryAt: true }).extend({
   requestKey: z.string().uuid(),
   items: orderFields.shape.items.max(50),
 }).strict().superRefine(validateOrderAddress);
@@ -247,6 +249,9 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
             if (!profile.mercadoPagoCustomerId) {
               return reply.code(404).send({ success: false, error: { code: 'SAVED_CARD_NOT_FOUND', message: 'Esa tarjeta ya no está disponible. Elige otra forma de pago.' } });
             }
+            if (await isSavedCardRemoved(prisma, profile.id, body.data.savedCardId)) {
+              return reply.code(404).send({ success: false, error: { code: 'SAVED_CARD_NOT_FOUND', message: 'Esa tarjeta ya no está disponible. Elige otra forma de pago.' } });
+            }
             const cards = await listMercadoPagoCards(token, profile.mercadoPagoCustomerId);
             savedCard = resolveOwnedSavedCard(cards, body.data.savedCardId) ?? undefined;
             if (!savedCard) {
@@ -326,7 +331,7 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
         });
       }
 
-      const { restaurantId, promoCode, subtotal, isPickup, deliveryFee } = parsed.data;
+      const { promoCode, subtotal, isPickup, deliveryFee } = parsed.data;
 
       const restaurant = await prisma.restaurant.findUnique({ where: { id: RESTAURANT_ID } });
       if (!restaurant) {

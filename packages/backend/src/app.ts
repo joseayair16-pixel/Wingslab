@@ -11,15 +11,16 @@ import { createAdapter } from '@socket.io/redis-adapter';
 
 import './config/env';
 import { validateEnvironment } from './config/env';
-import { assertJobsDisabled, restaurantHoursJobEnabled, webPushRetryJobEnabled } from './config/isolation';
+import { assertJobsDisabled } from './config/isolation';
 import { assertServiceIdentityVerified, isHermeticTest } from './config/env';
-import { JobSelection, startSelectedJobs, validateJobSelection } from './jobs/policy';
+import { configuredJobSelection, JobSelection, startSelectedJobs, validateJobSelection } from './jobs/policy';
 import { prisma } from './config/database';
 import { getRedis } from './config/redis';
 import { errorHandler } from './middleware/error.handler';
 import { setupRoutes } from './routes';
 import { registerSingleRestaurantBoundary } from './middleware/single-restaurant';
 import { setupSocketIO } from './services/socket.service';
+import { verifySocketAccountSession } from './services/account-session.service';
 import { setupNotificationSubscribers } from './subscribers/notification.subscriber';
 import { buildRequestContext, getOrCreateRequestContext } from './utils/request-context';
 import { logger } from './utils/logger';
@@ -41,6 +42,7 @@ import { settleVerifiedCheckoutPayment } from './services/checkout-settlement.se
 import { dispatchCheckoutKitchenOutbox } from './services/checkout-kitchen-outbox';
 import { processCheckoutRefundOutbox } from './services/checkout-refund-outbox';
 import { startOrderRingJob } from './jobs/order-ring.job';
+import { requestLifecycleLogLevel } from './utils/request-logging';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -58,6 +60,21 @@ type BuildAppOptions = {
 };
 
 const NODE_ENV = process.env.NODE_ENV || 'development';
+
+function configuredCorsOrigins(): string[] {
+  const configured = process.env.CORS_ORIGIN?.trim();
+  if (!configured || configured === '*') {
+    if (NODE_ENV === 'production') {
+      throw new Error('[WingsLab] Production requires explicit CORS_ORIGIN values; wildcard CORS is forbidden.');
+    }
+    return ['*'];
+  }
+  const origins = configured.split(',').map((origin) => origin.trim()).filter(Boolean);
+  if (!origins.length || origins.includes('*') || new Set(origins).size !== origins.length) {
+    throw new Error('[WingsLab] CORS_ORIGIN must be an explicit, unique origin list.');
+  }
+  return origins;
+}
 
 // Fail-fast: sin JWT_SECRET la firma de tokens es predecible = toma de cuentas total.
 function jwtSecret(): string {
@@ -80,10 +97,7 @@ function jwtSecret(): string {
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const { enableRateLimit = true, enableSocketIO = true, enableJobs = false } = options;
   assertJobsDisabled(enableJobs);
-  const requestedJobs = options.jobs || {
-    ...(webPushRetryJobEnabled() ? { notificationRetry: true } : {}),
-    ...(restaurantHoursJobEnabled() ? { restaurantHours: true } : {}),
-  };
+  const requestedJobs = options.jobs || configuredJobSelection();
   validateJobSelection(requestedJobs);
   assertServiceIdentityVerified();
   if (!isHermeticTest()) validateEnvironment();
@@ -95,10 +109,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     logger: NODE_ENV === 'development',
     bodyLimit: 10485760,
     requestTimeout: 30000,
-    // Only the WingsLab edge relay is trusted to set X-Forwarded-For. Trusting
-    // every hop-0 peer would let a client that reaches 3101 directly forge
-    // `X-Forwarded-For: 127.0.0.1` and bypass every route rate limit.
-    trustProxy: (address, hop) => hop === 0 && address === '172.30.240.30',
+    // Close idle keep-alive sockets with a FIN instead of destroying them.
+    // Dev proxies (Next rewrites) reuse pooled sockets; an abrupt reset makes
+    // the next request fail with ECONNRESET/500 even though the backend is up.
+    forceCloseConnections: false,
+    // Local runtime trusts only the fixed edge relay. Railway trusts exactly
+    // the single ingress hop; do not expose the service port outside Railway's
+    // proxy, or a client could spoof X-Forwarded-For and evade rate limits.
+    trustProxy: process.env.WINGSLAB_PROFILE === 'railway'
+      ? (_address, hop) => hop === 0
+      : (address, hop) => hop === 0 && address === '172.30.240.30',
     serverFactory: (handler) => {
       httpServer.on('request', (req, res) => {
         if (req.url?.startsWith('/socket.io')) {
@@ -121,7 +141,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:", "blob:", "https:"],
-        connectSrc: ["'self'", "https:", "wss:", "ws:"],
+        connectSrc: process.env.WINGSLAB_PROFILE === 'railway'
+          ? ["'self'", ...configuredCorsOrigins()]
+          : ["'self'", "https:", "wss:", "ws:"],
       },
     },
   });
@@ -133,16 +155,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await fastify.register(fastifyCors, {
     origin: (origin, cb) => {
-      const corsOrigin = process.env.CORS_ORIGIN || '*';
-      if (corsOrigin === '*' || !origin) {
+      const allowedOrigins = configuredCorsOrigins();
+      if (!origin || allowedOrigins.includes('*')) {
+        cb(null, true);
+      } else if (allowedOrigins.includes(origin)) {
         cb(null, true);
       } else {
-        const allowedOrigins = corsOrigin.split(',').map((o) => o.trim());
-        if (allowedOrigins.indexOf(origin) !== -1) {
-          cb(null, true);
-        } else {
-          cb(new Error('Origin not allowed by CORS'), false);
-        }
+        cb(new Error('Origin not allowed by CORS'), false);
       }
     },
     credentials: true,
@@ -177,7 +196,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       'io',
       new SocketIOServer(httpServer, {
         cors: {
-          origin: process.env.CORS_ORIGIN || '*',
+          origin: configuredCorsOrigins(),
           credentials: true,
         },
         pingInterval: 10000,
@@ -190,7 +209,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const requestContext = getOrCreateRequestContext(request);
 
     reply.header('x-request-id', requestContext.requestId);
-    logger.info('Request started', buildRequestContext(request));
+    if (requestLifecycleLogLevel(NODE_ENV, 200) === 'info') {
+      logger.info('Request started', buildRequestContext(request));
+    }
   });
 
   fastify.addHook('onResponse', async (request, reply) => {
@@ -200,11 +221,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
     reply.header('x-request-id', requestContext.requestId);
 
-    logger.info('Request completed', {
-      ...context,
-      statusCode: reply.statusCode,
-      durationMs,
-    });
+    const meta = { ...context, statusCode: reply.statusCode, durationMs };
+    const level = requestLifecycleLogLevel(NODE_ENV, reply.statusCode);
+    if (level === 'info') {
+      logger.info('Request completed', meta);
+    } else if (level === 'error') {
+      logger.error('Request failed', meta);
+    } else if (level === 'warn') {
+      logger.warn('Request rejected', meta);
+    }
   });
 
   if (enableSocketIO) {
@@ -226,14 +251,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         return null;
       }
       try {
-        const payload = fastify.jwt.verify<{ sub: string; role: string }>(token);
+        const payload = fastify.jwt.verify<{ sub: string; role: string; scope?: unknown; sid?: unknown; exp?: unknown }>(token);
         if (!payload?.sub || !payload?.role) {
           return null;
         }
-        return { sub: payload.sub, role: payload.role };
+        return { sub: payload.sub, role: payload.role, scope: payload.scope, sid: payload.sid, exp: payload.exp };
       } catch {
         return null;
       }
+    }, {
+      // Todo token de comensal/restaurante debe estar ligado a una sesión viva.
+      // Los access tokens legacy sin `sid` se rechazan (relogin obligatorio).
+      checkSession: async (auth) =>
+        await verifySocketAccountSession(auth.sid, auth.sub, auth.role) ? 'valid' : 'invalid',
+      intervalMs: 30_000,
     });
     setupNotificationSubscribers(fastify);
   }
@@ -288,10 +319,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await running;
     });
   }
-  if (process.env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b') registerOrderReviewTimeout(fastify);
-
   startSelectedJobs(requestedJobs, {
-    orderTimeout: () => startOrderTimeoutJob(fastify), restaurantHours: () => startRestaurantHoursJob(fastify),
+    orderTimeout: () => startOrderTimeoutJob(fastify),
+    orderReviewTimeout: () => registerOrderReviewTimeout(fastify),
+    restaurantHours: () => startRestaurantHoursJob(fastify),
     driverPickupAlert: () => startDriverPickupAlertJob(fastify),
     stuckOrder: () => startStuckOrderJob(fastify),
     pickupReady: () => startPickupReadyJob(fastify), ownDeliveryTimeout: () => startOwnDeliveryTimeoutJob(fastify),
@@ -303,7 +334,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   fastify.setErrorHandler(errorHandler);
 
-  fastify.get('/health', async () => {
+  fastify.get('/health', async (_request, reply) => {
     const redis = getRedis();
     const [dbOk, redisOk] = await Promise.allSettled([
       prisma.$queryRaw`SELECT 1`,
@@ -314,18 +345,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       ? 'healthy'
       : 'no_listeners';
 
-    return {
-      status:
-        dbOk.status === 'fulfilled' && redisOk.status === 'fulfilled'
-          ? 'ok'
-          : 'degraded',
+    const healthy = dbOk.status === 'fulfilled' && redisOk.status === 'fulfilled';
+    return reply.code(healthy ? 200 : 503).send({
+      status: healthy ? 'ok' : 'degraded',
       db: dbOk.status === 'fulfilled' ? 'healthy' : 'unreachable',
       redis: redisOk.status === 'fulfilled' ? 'healthy' : 'unreachable',
       socketio: ioStatus,
       timestamp: new Date().toISOString(),
       environment: NODE_ENV,
       uptime: process.uptime(),
-    };
+    });
   });
 
   return fastify;

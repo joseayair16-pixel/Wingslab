@@ -183,8 +183,8 @@ nunca hacer spread del modelo en respuestas públicas.
   único proxy y quitarlo sometería todo el tráfico al límite global compartido).
 - **P1-3** — `auth/reset-password` y `driver-panel/password` revocan todos los
   refresh tokens; bcrypt cost se unifica a 12 en el reset.
-- **P1-4** — `GET /menu` usa una proyección pública explícita: verificiado que no
-  expone `userId`, `platformFeeRate` ni `transferAccountNumber`.
+- **P1-4** — `GET /menu` usa una proyección pública explícita: verificado que no
+  expone identificadores internos ni datos de configuración financiera.
 
 Verificación posterior: 100 pruebas backend, tipos backend y de los tres
 frontends, los cuatro puertos en 200, modal de comanda y panel de repartidor sin

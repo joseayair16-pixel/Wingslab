@@ -1,0 +1,324 @@
+'use client';
+
+import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { Bike, Check, Eye, EyeOff, Plus, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import styles from './DriverAccounts.module.css';
+
+type Driver = {
+  id: string;
+  status: string;
+  user: { name: string; lastName: string | null; email: string | null; phone: string | null; status: string };
+};
+
+type Response<T> = { success: true; data: T };
+type Delivery = { id: string; reference: string; dailyCounter: number | null; confirmedAt: string };
+type DeliveryPage = { deliveries: Delivery[]; nextCursor: string | null };
+const path = '/wingslab/restaurant/drivers';
+const emptyForm = { name: '', lastName: '', phone: '', password: '' };
+
+export function DriverAccounts({ apiBase, token }: { apiBase: string; token: string }) {
+  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [form, setForm] = useState(emptyForm);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [created, setCreated] = useState(false);
+  const [selected, setSelected] = useState<Driver | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', lastName: '', phone: '' });
+  const [editError, setEditError] = useState('');
+  const [uncertain, setUncertain] = useState(false);
+  const [history, setHistory] = useState<Delivery[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const historyRequest = useRef(0);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const successRef = useRef<HTMLDialogElement>(null);
+  const detailRef = useRef<HTMLDialogElement>(null);
+  const loadingRef = useRef(false);
+
+  function openCreate() {
+    setError('');
+    setNotice('');
+    setModalOpen(true);
+    dialogRef.current?.showModal();
+  }
+
+  const load = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setLoadError('');
+    try {
+      const result = await requestJson<Response<Driver[]>>({ apiBase, path, token });
+      setDrivers(result.data);
+    } catch (e) {
+      setLoadError(getRequestErrorMessage(e, 'No se pudo cargar la lista de repartidores.'));
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
+    }
+  }, [apiBase, token]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!created) return;
+    const dialog = successRef.current;
+    dialog?.showModal();
+    const timer = window.setTimeout(() => {
+      dialog?.close();
+      setCreated(false);
+    }, 2000);
+    return () => { window.clearTimeout(timer); if (dialog?.open) dialog.close(); };
+  }, [created]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !busy && !modalOpen && !selected) void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [load, busy, modalOpen, selected]);
+
+  const loadHistory = useCallback(async (driverId: string, cursor?: string) => {
+    const requestId = ++historyRequest.current;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const result = await requestJson<Response<DeliveryPage>>({
+        apiBase, token, path: `${path}/${encodeURIComponent(driverId)}/deliveries${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+      });
+      if (historyRequest.current !== requestId) return;
+      setHistory(current => cursor ? [...current, ...result.data.deliveries] : result.data.deliveries);
+      setHistoryCursor(result.data.nextCursor);
+    } catch (e) {
+      if (historyRequest.current === requestId) setHistoryError(getRequestErrorMessage(e, 'No se pudo cargar el historial.'));
+    } finally {
+      if (historyRequest.current === requestId) setHistoryLoading(false);
+    }
+  }, [apiBase, token]);
+
+  useEffect(() => {
+    if (!selected?.id) return;
+    setHistory([]);
+    setHistoryCursor(null);
+    void loadHistory(selected.id);
+    return () => { historyRequest.current += 1; };
+  }, [selected?.id, loadHistory]);
+
+  function openDetail(driver: Driver) {
+    setSelected(driver);
+    setEditForm({ name: driver.user.name, lastName: driver.user.lastName || '', phone: driver.user.phone || '' });
+    setEditError('');
+    setUncertain(false);
+    setNotice('');
+    detailRef.current?.showModal();
+  }
+
+  async function saveDetail(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy || uncertain) return;
+    const name = editForm.name.trim();
+    const lastName = editForm.lastName.trim();
+    if (name.length < 2 || !/^\d{10}$/.test(editForm.phone)) {
+      setEditError('Verifica el nombre y el teléfono de 10 dígitos.');
+      return;
+    }
+    if (selected.user.lastName && !lastName) {
+      setEditError('Por ahora no es posible eliminar el apellido. Conserva el actual o escribe otro.');
+      return;
+    }
+    setBusy(true);
+    setEditError('');
+    try {
+      const result = await requestJson<Response<Driver>>({
+        apiBase, path: `${path}/${encodeURIComponent(selected.id)}`, token, retry: { attempts: 0 },
+        options: { method: 'PATCH', body: JSON.stringify({
+          name, ...(lastName ? { lastName } : {}), phone: editForm.phone,
+        }) },
+      });
+      setDrivers(current => current.map(driver => driver.id === result.data.id ? result.data : driver));
+      detailRef.current?.close();
+      setNotice('Datos del repartidor actualizados.');
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.status && e.status >= 400 && e.status < 500) {
+        setEditError(getRequestErrorMessage(e, 'No se pudieron guardar los cambios.'));
+      } else {
+        setUncertain(true);
+        setEditError('No se pudo confirmar si se guardaron los cambios. Cierra la ficha y actualiza la lista antes de volver a intentar.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function create(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || loading) return;
+    if (form.name.trim().length < 2 || !/^\d{10}$/.test(form.phone) ||
+        form.password.length < 5 || new TextEncoder().encode(form.password).length > 72) {
+      setError('Verifica el nombre, el teléfono de 10 dígitos y la contraseña de al menos 5 caracteres y máximo 72 bytes.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await requestJson<Response<Driver>>({
+        apiBase, path, token, retry: { attempts: 0 },
+        options: { method: 'POST', body: JSON.stringify({
+          name: form.name.trim(), ...(form.lastName.trim() ? { lastName: form.lastName.trim() } : {}),
+          phone: form.phone, password: form.password,
+        }) },
+      });
+      setDrivers(current => [result.data, ...current.filter(driver => driver.id !== result.data.id)]);
+      setForm(emptyForm);
+      dialogRef.current?.close();
+      setCreated(true);
+    } catch (e) {
+      setError(getRequestErrorMessage(e, 'No se pudo crear la cuenta. Revisa la lista antes de volver a intentar.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deactivate(driver: Driver) {
+    if (busy || !window.confirm(`¿Desactivar la cuenta de ${[driver.user.name, driver.user.lastName].filter(Boolean).join(' ')} (${driver.user.phone || 'Sin teléfono'})?`)) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await requestJson({ apiBase, path: `${path}/${encodeURIComponent(driver.id)}`, token,
+        retry: { attempts: 0 }, options: { method: 'DELETE' } });
+      setDrivers(current => current.map(item => item.id === driver.id
+        ? { ...item, status: 'INACTIVE', user: { ...item.user, status: 'INACTIVE' } } : item));
+      setNotice('Cuenta desactivada.');
+    } catch (e) {
+      setError(getRequestErrorMessage(e, 'No se pudo desactivar la cuenta. Revisa la lista antes de volver a intentar.'));
+      void load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={styles.root}>
+      <header className={styles.header}>
+        <span className={styles.headerIcon}><Bike size={22} aria-hidden="true" /></span>
+        <div><h2>Repartidores</h2><p>Administra el acceso de las personas que realizan tus entregas.</p></div>
+      </header>
+      <dialog ref={dialogRef} className={styles.modal} aria-labelledby="driver-create-title"
+        onCancel={event => { if (busy) event.preventDefault(); }}
+        onClose={() => { if (error) void load(); setModalOpen(false); setForm(emptyForm); setShowPassword(false); setError(''); }}>
+      <form onSubmit={create} className={styles.modalForm}>
+        <div className={styles.modalHeading}>
+          <div className={styles.sectionHeading}><h4 id="driver-create-title">Agregar repartidor</h4><p>Crea su cuenta de acceso.</p></div>
+          <button type="button" className={styles.closeButton} aria-label="Cerrar" disabled={busy} onClick={() => dialogRef.current?.close()}><X size={20} aria-hidden="true" /></button>
+        </div>
+        <div className={styles.fields}>
+          <label className={styles.field}>Nombre
+            <input required minLength={2} maxLength={100} autoComplete="off" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+          </label>
+          <label className={styles.field}>Apellido <span className={styles.optional}>(opcional)</span>
+            <input maxLength={100} autoComplete="off" value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} />
+          </label>
+          <label className={styles.field}>Teléfono
+            <input type="tel" required inputMode="numeric" pattern="[0-9]{10}" maxLength={10} autoComplete="off" aria-describedby="driver-phone-help" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
+            <span id="driver-phone-help" className={styles.hint}>Ingresa 10 dígitos, sin espacios.</span>
+          </label>
+          <label className={styles.field}>Contraseña
+            <span className={styles.passwordField}><input type={showPassword ? 'text' : 'password'} required minLength={5} autoComplete="new-password" aria-describedby="driver-password-help" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /><button type="button" className={styles.passwordToggle} aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} aria-pressed={showPassword} onClick={() => setShowPassword(current => !current)}>{showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button></span>
+            <span id="driver-password-help" className={styles.hint}>Mínimo 5 caracteres.</span>
+          </label>
+        </div>
+        {modalOpen && error && <p role="alert" className={styles.error}>{error}</p>}
+        <div className={styles.formFooter}><p><ShieldCheck size={16} aria-hidden="true" /> Comparte las credenciales de forma segura.</p><button className={styles.primaryButton} disabled={busy || loading} type="submit"><Plus size={16} aria-hidden="true" />{busy ? 'Procesando…' : 'Crear cuenta'}</button></div>
+      </form>
+      </dialog>
+      <dialog ref={detailRef} className={styles.modal} aria-labelledby="driver-detail-title"
+        onCancel={event => { if (busy) event.preventDefault(); }}
+        onClose={() => { setSelected(null); setEditError(''); if (uncertain) void load(); }}>
+        {selected && <form onSubmit={saveDetail} className={styles.modalForm}>
+          <div className={styles.modalHeading}>
+            <div className={styles.sectionHeading}><h4 id="driver-detail-title">Ficha del repartidor</h4><p>Consulta y actualiza sus datos.</p></div>
+            <button type="button" className={styles.closeButton} aria-label="Cerrar ficha" disabled={busy} onClick={() => detailRef.current?.close()}><X size={20} aria-hidden="true" /></button>
+          </div>
+          <div className={styles.detailSummary}>
+            <p><strong>Nombre:</strong> {[selected.user.name, selected.user.lastName].filter(Boolean).join(' ')}</p>
+            <p><strong>Teléfono:</strong> {selected.user.phone || 'Sin teléfono'}</p>
+            <p><strong>Estado:</strong> {selected.status === 'ACTIVE' && selected.user.status === 'ACTIVE' ? 'Activa' : 'Inactiva'}</p>
+          </div>
+          <div className={styles.sectionHeading}><h4>Editar datos</h4></div>
+          <div className={styles.fields}>
+            <label className={styles.field}>Nombre
+              <input required minLength={2} maxLength={100} value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} />
+            </label>
+            <label className={styles.field}>Apellido <span className={styles.optional}>(opcional)</span>
+              <input maxLength={100} aria-describedby="driver-edit-lastname-help" value={editForm.lastName} onChange={e => setEditForm({ ...editForm, lastName: e.target.value })} />
+              <span id="driver-edit-lastname-help" className={styles.hint}>Si ya tiene apellido, por ahora no se puede eliminar.</span>
+            </label>
+            <label className={styles.field}>Teléfono
+              <input type="tel" required inputMode="numeric" pattern="[0-9]{10}" maxLength={10} aria-describedby="driver-edit-phone-help" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })} />
+              <span id="driver-edit-phone-help" className={styles.hint}>Ingresa 10 dígitos, sin espacios.</span>
+            </label>
+          </div>
+          {editError && <p role="alert" className={styles.error}>{editError}</p>}
+          <div className={styles.history} aria-busy={historyLoading}>
+            <strong>Historial de entregas confirmadas</strong>
+            <p>Pedidos cuya entrega fue confirmada desde la cuenta del repartidor. Los registros anteriores o confirmados por otra persona podrían no aparecer.</p>
+            {history.length > 0 && <ul className={styles.historyList}>{history.map(delivery => <li key={delivery.id}>
+              <span>Pedido {delivery.dailyCounter != null ? `#${delivery.dailyCounter}` : delivery.reference}</span>
+              <time dateTime={delivery.confirmedAt}>{new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(new Date(delivery.confirmedAt))}</time>
+            </li>)}</ul>}
+            {historyLoading && <p role="status">Cargando historial…</p>}
+            {!historyLoading && !historyError && history.length === 0 && <p>No hay entregas confirmadas registradas para esta cuenta.</p>}
+            {historyError && <p role="alert" className={styles.error}>{historyError}</p>}
+            {historyError && <button type="button" className={styles.secondaryButton} onClick={() => void loadHistory(selected.id, history.length ? historyCursor || undefined : undefined)}>Reintentar</button>}
+            {!historyError && historyCursor && <button type="button" className={styles.secondaryButton} disabled={historyLoading} onClick={() => void loadHistory(selected.id, historyCursor)}>Ver más</button>}
+          </div>
+          <div className={styles.formFooter}><span /><button className={styles.primaryButton} disabled={busy || uncertain} type="submit">{busy ? 'Guardando…' : 'Guardar cambios'}</button></div>
+        </form>}
+      </dialog>
+      <dialog ref={successRef} className={styles.successModal} aria-label="Cuenta creada"
+        onCancel={event => event.preventDefault()}>
+        <div role="status" className={styles.successContent}>
+          <span><Check size={26} strokeWidth={2.5} aria-hidden="true" /></span>
+          <p>Cuenta creada</p>
+        </div>
+      </dialog>
+      {!modalOpen && error && <p role="alert" className={styles.error}>{error}</p>}
+      {notice && <p role="status" className={styles.notice}>{notice}</p>}
+      <section aria-labelledby="driver-list-heading" aria-busy={loading} className={styles.panel}>
+        <div className={styles.listHeading}>
+          <div className={styles.sectionHeading}><h4 id="driver-list-heading">Repartidores</h4><p>Consulta y administra las cuentas de tu equipo.</p></div>
+          <div className={styles.listControls}>
+            <button type="button" className={styles.primaryButton} disabled={loading || busy || Boolean(loadError)} onClick={openCreate}><Plus size={16} aria-hidden="true" />Agregar repartidor</button>
+          </div>
+        </div>
+        {loadError && <div className={styles.loadError}><p role="alert">{loadError} {drivers.length > 0 && 'La lista podría estar desactualizada.'}</p><button type="button" className={styles.secondaryButton} disabled={loading || busy} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />Reintentar</button></div>}
+        {loading ? <p className={styles.loading} role="status">Cargando cuentas…</p> : drivers.length === 0 && !loadError ? <div className={styles.empty}><span><Users size={22} aria-hidden="true" /></span><h5>Aún no hay repartidores</h5><p>Crea una cuenta para comenzar a organizar tu equipo de reparto.</p></div> : null}
+        <div className={styles.list}>
+        {drivers.map(driver => {
+          const active = driver.status === 'ACTIVE' && driver.user.status === 'ACTIVE';
+          return <div key={driver.id} className={styles.driver}>
+            <div className={styles.driverInfo}>
+              <span className={styles.avatar} aria-hidden="true">{driver.user.name.trim().charAt(0).toUpperCase() || 'R'}</span>
+              <div className={styles.driverDetails}>
+                <p className={styles.driverName}>{[driver.user.name, driver.user.lastName].filter(Boolean).join(' ')}</p>
+                <p className={styles.driverPhone}>{driver.user.phone || 'Sin teléfono'}</p>
+              </div>
+            </div>
+            <div className={styles.driverActions}><span className={active ? styles.active : styles.inactive}>{active ? 'Activa' : 'Inactiva'}</span>
+            <button type="button" disabled={busy || loading || Boolean(loadError)} className={styles.secondaryButton} onClick={() => openDetail(driver)} aria-label={`Ver ficha de ${[driver.user.name, driver.user.lastName].filter(Boolean).join(' ')}`}>Ver ficha</button>
+            {active && <button type="button" disabled={busy || loading || Boolean(loadError)} className={styles.dangerButton} onClick={() => void deactivate(driver)}>Desactivar</button>}</div>
+          </div>;
+        })}
+        </div>
+      </section>
+    </div>
+  );
+}

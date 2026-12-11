@@ -38,3 +38,30 @@ services:
         target: /app/node_modules/.prisma/client
         read_only: true
         bind: { create_host_path: false }
+      # JavaScript puro: mantener el backend dev alineado con el lockfile del
+      # host sin reconstruir la imagen ni montar módulos nativos de macOS.
+      - type: bind
+        source: ../../node_modules/zod
+        target: /app/node_modules/zod
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../node_modules/nodemailer
+        target: /app/node_modules/nodemailer
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../node_modules/engine.io
+        target: /app/node_modules/engine.io
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../node_modules/socket.io-adapter
+        target: /app/node_modules/socket.io-adapter
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ../../node_modules/ws
+        target: /app/node_modules/ws
+        read_only: true
+        bind: { create_host_path: false }

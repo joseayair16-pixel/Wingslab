@@ -1,5 +1,10 @@
 # Cliente WingsLab — implementación de la referencia visual
 
+> **Informe fechado de implementación/verificación, no estado visual actual.**
+> Las capturas enlazadas en la versión original no están presentes en el
+> repositorio. No interpretes los resultados ni el catálogo descrito aquí como
+> una comprobación vigente.
+
 ## Resultado desplegado
 
 URL: <http://127.0.0.1:3103>.
@@ -9,7 +14,10 @@ SHA: `37789094ea2f43799d564967c69339bb4ab34fd1ef96e2d9afbf0ec995e17ed0`.
 
 Se reutilizaron el catálogo, las funciones de carrito/personalización y el componente de promociones existentes. No se sustituyeron por una maqueta.
 
-- Encabezado rojo sólido `#F20D12`, logotipo original de `docs/Logotipo wings.png`, centrado, y carrito Lucide con contador real. No se reproduce la barra del sistema operativo.
+- Encabezado rojo sólido `#F20D12`, logotipo original de
+  `docs/assets/design-reference/legacy-sadel/Logotipo wings.png`, centrado, y
+  carrito Lucide con contador real. No se reproduce la barra del sistema
+  operativo.
 - Carrusel conectado a `/public/menu-content` y `/public/menu-images/:id`: imágenes sin duplicar sus títulos, indicadores, scroll-snap táctil, avance pausado durante interacción y sin avance automático con movimiento reducido.
 - Destacados derivados de descuentos y promociones por cantidad realmente configurados. No se utiliza publicidad multirrestaurante.
 - Categorías del backend con iconografía Lucide y selección/desplazamiento funcional.
@@ -17,22 +25,17 @@ Se reutilizaron el catálogo, las funciones de carrito/personalización y el com
 - Cápsula flotante: Inicio, Pedidos, Promos, Cuenta y Más. Más abre un diálogo nativo con búsqueda, información, horarios y enlaces legales.
 - Tema oscuro del catálogo con fondo `#101012`, sin inversión de imágenes y sin cambiar el sistema de persistencia existente.
 
-## Capturas del sitio con datos reales
+## Evidencia visual
 
-- [Móvil claro, 390 × 844](evidence/customer-reference/390-light.png)
-- [Móvil oscuro, 390 × 844](evidence/customer-reference/390-dark.png)
-- [Escritorio claro, 1440 × 1000](evidence/customer-reference/desktop-light.png)
-- [Escritorio oscuro, 1440 × 1000](evidence/customer-reference/desktop-dark.png)
-- [Carrito oscuro](evidence/customer-reference/375-dark-cart.png)
-- [Checkout autenticado de solo lectura](evidence/customer-reference/390-dark-checkout-readonly.png)
-
-También se guardaron las variantes 375 × 812 y 430 × 932, en claro y oscuro, en la misma carpeta.
+Las capturas locales que enlazaba este informe no se encuentran en el checkout
+actual y no se han reconstruido. No se incluyen enlaces rotos ni se afirma que
+esta evidencia siga disponible.
 
 ## Comparación visual y límites de fidelidad
 
-[Comparación a un mismo ancho de 390 px](evidence/customer-reference/comparison-390.png).
-
-La comparación distingue tres columnas: referencia aprobada, aplicación con datos reales y prueba aislada con contenido interceptado. En la referencia se recortó la barra de estado dibujada; no se agregó a la aplicación. Se conserva la escala horizontal, no se deforma la referencia para igualar la altura del teléfono de prueba.
+La comparación original distinguía tres columnas: referencia aprobada,
+aplicación con datos reales y prueba aislada con contenido interceptado. El
+archivo de comparación tampoco está disponible en el checkout actual.
 
 Después de la primera captura se redujeron la altura del encabezado, la proporción de las imágenes de producto, las tarjetas de destacados, el espacio entre secciones y la altura de las categorías. Se corrigió además la colisión del precio anterior con el botón de carrito.
 

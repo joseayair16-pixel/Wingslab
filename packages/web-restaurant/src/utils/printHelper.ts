@@ -9,6 +9,7 @@ export class NativePrintError extends Error {
 }
 
 export async function printHtmlString(htmlString: string, title = 'Impresión') {
+  const safeTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   if (isNativePlatform()) {
     // En la app nativa existe el PrintManager de Android vía plugin Capacitor.
     // Si falla, NO caer al flujo web: window.print() en un WebView no hace nada
@@ -16,7 +17,7 @@ export async function printHtmlString(htmlString: string, title = 'Impresión') 
     const printed = await nativePrintHtml(`<!DOCTYPE html>
         <html>
           <head>
-            <title>${title}</title>
+            <title>${safeTitle}</title>
             <meta charset="utf-8">
             <style>
               @page {
@@ -58,12 +59,32 @@ export async function printHtmlString(htmlString: string, title = 'Impresión') 
         throw new Error('No se pudo acceder al documento del iframe para imprimir');
       }
 
+      let started = false;
+      const startPrint = () => {
+        if (started) return;
+        started = true;
+        try {
+          const printWindow = iframe.contentWindow;
+          if (!printWindow || typeof printWindow.print !== 'function') throw new Error('La impresión no está disponible.');
+          printWindow.focus();
+          printWindow.print();
+          setTimeout(() => {
+            if (document.body.contains(iframe)) document.body.removeChild(iframe);
+            resolve();
+          }, 1000);
+        } catch (error) {
+          if (document.body.contains(iframe)) document.body.removeChild(iframe);
+          reject(error);
+        }
+      };
+      iframe.onload = () => { setTimeout(startPrint, 500); };
+
       iframeDoc.open();
       iframeDoc.write(`
         <!DOCTYPE html>
         <html>
           <head>
-            <title>${title}</title>
+            <title>${safeTitle}</title>
             <meta charset="utf-8">
             <style>
               /* Base resets and print specific styles */
@@ -87,41 +108,8 @@ export async function printHtmlString(htmlString: string, title = 'Impresión') 
       `);
       iframeDoc.close();
 
-      // Wait for content to load, including images/fonts if any
-      iframe.onload = () => {
-        setTimeout(() => {
-          try {
-            iframe.contentWindow?.focus();
-            iframe.contentWindow?.print();
-            
-            // Clean up after print dialogue closes
-            setTimeout(() => {
-              document.body.removeChild(iframe);
-              resolve();
-            }, 1000);
-          } catch (e) {
-            document.body.removeChild(iframe);
-            reject(e);
-          }
-        }, 500); // Small delay to ensure rendering is complete
-      };
-      
-      // Fallback if onload doesn't fire
-      setTimeout(() => {
-        if (document.body.contains(iframe)) {
-           try {
-            iframe.contentWindow?.focus();
-            iframe.contentWindow?.print();
-            setTimeout(() => {
-              if (document.body.contains(iframe)) document.body.removeChild(iframe);
-              resolve();
-            }, 1000);
-          } catch (e) {
-            if (document.body.contains(iframe)) document.body.removeChild(iframe);
-            reject(e);
-          }
-        }
-      }, 2000);
+      // Fallback if onload doesn't fire; the guard prevents duplicate dialogs.
+      setTimeout(startPrint, 2000);
 
     } catch (error) {
       reject(error);

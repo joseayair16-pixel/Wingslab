@@ -19,6 +19,20 @@ export function assertOrigin(value: string | undefined, role: string, profile: '
   return url.origin;
 }
 
+/** Strict public origin validation for explicitly configured remote deployments. */
+export function assertDeploymentOrigin(value: string | undefined, role: string, socket = false): string {
+  if (!['backend', 'customer', 'restaurant'].includes(role)) {
+    throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
+  }
+  let url: URL;
+  try { url = new URL(value || ''); } catch { throw new Error(`[WingsLab] Missing deployment origin: ${role}`); }
+  if (url.protocol !== (socket ? 'wss:' : 'https:') || !url.hostname ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
+  }
+  return url.origin;
+}
+
 export function assertConnection(value: string | undefined, kind: 'postgres' | 'redis', profile: 'host' | 'container'): string {
   if (!['host', 'container'].includes(profile)) throw new Error('[WingsLab] Invalid profile.');
   let url: URL;

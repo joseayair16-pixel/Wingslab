@@ -30,12 +30,24 @@ import {
   notifyCustomerNoDriversAvailable,
   computeInTransitEta,
 } from '../services/order-workflow.service';
-import { restaurantOrderListSelect } from '../services/order-selects';
+import { restaurantOrderHistorySelect, restaurantOrderListSelect } from '../services/order-selects';
+import { restaurantOrderResponse } from '../services/restaurant-order-response';
 import { getOrCreateDeliveryToken } from '../services/delivery-token.service';
 import { ORDER_DECISION_ELIGIBLE, ORDER_DECISION_STARTED, ORDER_DECISION_WINDOW_MS } from '../services/order-decision-window';
 import { getOrCreateRequestContext } from '../utils/request-context';
+
+export const restaurantLiveLocationSchema = z.object({
+  coords: z.tuple([
+    z.number().finite().min(-90).max(90),
+    z.number().finite().min(-180).max(180),
+  ], 'Las coordenadas deben contener exactamente [latitud, longitud]'),
+});
 import { isRestaurant, getBusinessRef, getBusinessArticleCapitalized } from '../utils/restaurant';
 import { buildCustomerDeliveryUrl } from '../utils/customer-web';
+import { historyQuerySchema, historyWhere } from '../services/restaurant-order-history';
+import { driverDeliveryApiEnabled } from './driver-delivery-account.routes';
+import { accountDeliverySecurityInterlockSatisfied } from './driver-delivery-account.interlock';
+import { removeHistoricalDriver } from '../services/remove-historical-driver';
 
 const listOrdersQuerySchema = z.object({
   status: z.nativeEnum(OrderStatus).optional(),
@@ -68,10 +80,37 @@ const rescheduleDeliverySchema = z.object({
 });
 
 export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): Promise<void> {
+  // Capture the same account-mode gate as the driver routes at registration.
+  const auditAccountConfirmation = driverDeliveryApiEnabled(process.env) && accountDeliverySecurityInterlockSatisfied();
   fastify.register(async function restaurantOrdersScope(restaurantOrders) {
     restaurantOrders.addHook('preHandler', authenticate);
     restaurantOrders.addHook('preHandler', authorize([UserRole.RESTAURANT]));
     restaurantOrders.addHook('preHandler', requireRestaurantOperable);
+
+    restaurantOrders.get('/restaurant-panel/historial-pedidos', async (request, reply) => {
+      const parsed = historyQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: { code: 'INVALID_QUERY', message: parsed.error.issues[0]?.message || 'Consulta inválida.' },
+        });
+      }
+      const user = getAuthenticatedUser(request);
+      const restaurant = await prisma.restaurant.findUnique({ where: { userId: user.sub } });
+      const { page, limit } = parsed.data;
+      const where = historyWhere(parsed.data, user.sub, restaurant?.id);
+      const [items, total] = await Promise.all([
+        prisma.order.findMany({
+          where,
+          select: restaurantOrderHistorySelect,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+        prisma.order.count({ where }),
+      ]);
+      return reply.send({ success: true, data: { items, page, limit, total, totalPages: Math.ceil(total / limit) } });
+    });
 
     restaurantOrders.get('/restaurant-panel/pedidos', async (request, reply) => {
       const parsed = listOrdersQuerySchema.safeParse(request.query);
@@ -129,7 +168,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
       return reply.send({
         success: true,
-        data: items,
+        data: items.map(restaurantOrderResponse),
       });
     });
 
@@ -177,7 +216,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
       return reply.send({
         success: true,
-        data: order,
+        data: restaurantOrderResponse(order),
       });
     });
 
@@ -706,7 +745,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
           return reply.send({
             success: true,
-            data: order,
+            data: restaurantOrderResponse(order),
           });
         } catch (error) {
           return sendAppError(reply, error);
@@ -782,7 +821,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: order,
+          data: restaurantOrderResponse(order),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -856,7 +895,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: order,
+          data: restaurantOrderResponse(order),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -1036,7 +1075,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: order,
+          data: restaurantOrderResponse(order),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -1065,7 +1104,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
         emitNotification(fastify.io, user.sub, 'RESTAURANT', 'order:delivery-assigned',
           { orderId: result.order.id, status: result.order.status, updatedAt: result.order.updatedAt },
           { requestId: requestContext.requestId, orderId: result.order.id });
-        return reply.send({ success: true, data: { ...result.order, deliveryToken: {
+        return reply.send({ success: true, data: { ...restaurantOrderResponse(result.order), deliveryToken: {
           token: result.token.tokenStr, expiresAt: result.token.expiresAt,
           url: buildCustomerDeliveryUrl(result.token.tokenStr),
         } } });
@@ -1137,19 +1176,9 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         const oldDriverUserId = order.driver?.userId;
 
-        // Quitar el repartidor del pedido
-        const updatedOrder = await prisma.order.update({
-          where: { id: order.id },
-          data: {
-            driverId: null,
-          },
-          include: {
-            customer: {
-              include: {
-                user: true,
-              },
-            },
-          },
+        // No desvincular una asignación o llegada posterior a la lectura.
+        const updatedOrder = await removeHistoricalDriver(prisma, {
+          id: order.id, driverId: order.driverId, updatedAt: order.updatedAt,
         });
 
         // Liberar al repartidor (ponerlo AVAILABLE de nuevo si estaba BUSY)
@@ -1206,7 +1235,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: updatedOrder,
+          data: restaurantOrderResponse(updatedOrder),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -1247,10 +1276,20 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           return reply.status(409).send({ success: false, error: { code: 'INVALID_STATUS', message: 'El pedido debe estar en estado RECOGIDO para confirmar el pago.' } });
         }
 
-        const updatedOrder = await prisma.order.update({
-          where: { id: order.id },
+        const claimed = await prisma.order.updateMany({
+          where: {
+            id: order.id,
+            status: OrderStatus.PICKED_UP,
+            paymentMethod: 'CASH',
+            noShowReleasedAt: null,
+            restaurant: { userId: user.sub },
+          },
           data: { cashPaymentConfirmedAt: new Date() },
         });
+        if (claimed.count !== 1) {
+          return reply.status(409).send({ success: false, error: { code: 'ORDER_STATE_CHANGED', message: 'El pedido cambió de estado. Consulta su estado antes de reintentar.' } });
+        }
+        const updatedOrder = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
 
         // Notificar al repartidor en tiempo real para habilitar el botón
         try {
@@ -1262,7 +1301,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           console.error('[confirmar-pago-efectivo] Error al emitir socket:', socketError);
         }
 
-        return reply.send({ success: true, data: updatedOrder });
+        return reply.send({ success: true, data: restaurantOrderResponse(updatedOrder) });
       } catch (error) {
         console.error('[confirmar-pago-efectivo] Error:', error);
         return sendAppError(reply, error);
@@ -1294,7 +1333,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           pin: body.data.pin,
         });
 
-        fastify.io.to(`order:${params.data.id}`).emit('order:updated', updatedOrder);
+        fastify.io.to(`order:${params.data.id}`).emit('order:updated', restaurantOrderResponse(updatedOrder));
         if (updatedOrder.driver?.userId) {
           emitNotification(fastify.io, updatedOrder.driver.userId, 'DRIVER', 'order:status-changed', {
             orderId: params.data.id,
@@ -1307,7 +1346,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
         // (llegue-restaurante) y dispara la notificación "en camino" al comensal.
         return reply.send({
           success: true,
-          data: updatedOrder,
+          data: restaurantOrderResponse(updatedOrder),
         });
       } catch (error) {
         if ((error as any)?.code === 'PIN_RESET') {
@@ -1350,7 +1389,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           pin: body.data.pin,
         });
 
-        fastify.io.to(`order:${params.data.id}`).emit('order:updated', updatedOrder);
+        fastify.io.to(`order:${params.data.id}`).emit('order:updated', restaurantOrderResponse(updatedOrder));
         if (updatedOrder.customer?.user?.id) {
           emitNotification(fastify.io, updatedOrder.customer.user.id, 'CUSTOMER', 'order:completed', {
             orderId: params.data.id,
@@ -1368,7 +1407,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: updatedOrder,
+          data: restaurantOrderResponse(updatedOrder),
         });
       } catch (error) {
         if ((error as any)?.code === 'PIN_RESET') {
@@ -1379,11 +1418,10 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           if (refreshedOrder?.pickupPin) {
             emitNotification(fastify.io, refreshedOrder.customer.user.id, 'CUSTOMER', 'order:pin-reset', {
               orderId: params.data.id,
-              pickupPin: refreshedOrder.pickupPin,
             });
             sendPushNotification(refreshedOrder.customer.user.id, {
               title: '🔄 Nuevo PIN de recolección',
-              body: `Tu nuevo PIN es: ${refreshedOrder.pickupPin}. Proporciónalo al restaurante para recoger tu pedido.`,
+              body: 'Tu PIN de recolección cambió. Consulta el nuevo PIN en la aplicación.',
               vibrate: [500, 250, 500],
               requireInteraction: true,
             }).catch((pushErr) =>
@@ -1413,7 +1451,9 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
       const requestContext = getOrCreateRequestContext(request);
 
       try {
-        const updatedOrder = await completeUnassignedOwnDeliveryByRestaurant(prisma, user.sub, params.data.id, body.data);
+        const updatedOrder = await completeUnassignedOwnDeliveryByRestaurant(
+          prisma, user.sub, params.data.id, body.data, { auditAccountConfirmation },
+        );
         emitNotification(
           fastify.io,
           updatedOrder.customer.user.id,
@@ -1467,7 +1507,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: updatedOrder,
+          data: restaurantOrderResponse(updatedOrder),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -1601,7 +1641,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
 
         return reply.send({
           success: true,
-          data: updatedOrder,
+          data: restaurantOrderResponse(updatedOrder),
         });
       } catch (error) {
         return sendAppError(reply, error);
@@ -1810,14 +1850,8 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
     });
 
     // ── Ubicación en vivo del reparto propio / apoyo (reparto a cargo del restaurante)
-    const locationUpdateSchema = z.object({
-      coords: z
-        .array(z.number())
-        .length(2, 'Las coordenadas deben contener exactamente [latitud, longitud]'),
-    });
-
     restaurantOrders.post('/restaurant-panel/ubicacion', async (request, reply) => {
-      const parsed = locationUpdateSchema.safeParse(request.body);
+      const parsed = restaurantLiveLocationSchema.safeParse(request.body);
 
       if (!parsed.success) {
         return reply.status(400).send({

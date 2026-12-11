@@ -21,6 +21,56 @@ las apps responden «Ready» pero el navegador no puede conectarse.
 
 Para ver logs: `bash scripts/wingslab-dev.sh customer logs`.
 
+## QR de cuenta de repartidor
+
+El flujo de cuenta (iniciar sesión, escanear el QR del pedido, recoger, llegar,
+cobrar o validar PIN y marcar entregado) se activa solo con una autorización
+explícita de laboratorio sintético sobre el backend de desarrollo:
+
+```sh
+bash scripts/wingslab-dev.sh backend start --synthetic-driver-lab
+```
+
+Esa opción es la única que emite los tres flags QR y `WINGSLAB_DRIVER_DELIVERY_LAB`;
+se rechaza para otros roles, para el perfil host y para `build`. El backend sigue
+exigiendo su interlock local, el historial de migraciones por operación y una
+sesión DRIVER activa del restaurante configurado. Es una declaración del operador
+sobre una base local con datos sintéticos: **no protege contra volver a un binario
+anterior** y no debe usarse en producción. La recuperación (lugar seguro o
+cliente no salió) y la liberación de reclamos no forman parte de esta interfaz.
+Si este modo está activo, `backend start` y `all start` se detienen antes de
+recrearlo: vuelve a indicar `--synthetic-driver-lab` para conservarlo o usa
+`bash scripts/wingslab-dev.sh backend start --standard` para cerrarlo
+explícitamente. La detección depende de que el contenedor anterior exista;
+tras eliminarlo, selecciona el modo de nuevo.
+
+La política se verifica con `node --test scripts/wingslab-qr-dev.test.cjs` y el
+flujo completo con `bash scripts/wingslab-test-driver-delivery.sh` (PostgreSQL y
+Redis desechables, datos sintéticos).
+
+## Acceso local de reparto
+
+Con el comensal activo en 3103, inicia en otra terminal:
+
+```sh
+node scripts/wingslab-reparto-local.cjs
+```
+
+Abre **http://127.0.0.1:3104/**. La raíz se resuelve internamente a la entrada
+de reparto; los enlaces anteriores bajo `/reparto/` siguen disponibles. El proceso escucha solo en IPv4
+loopback y reenvía al comensal existente en `127.0.0.1:3103`; deténlo con
+Ctrl+C. No modifica ni reinicia Docker, y falla si 3104 ya está ocupado. Si el
+comensal no está disponible, el acceso tampoco lo estará. Para verificar el relé:
+`node --test scripts/wingslab-reparto-local.test.cjs`.
+
+El puerto crea un origen distinto para almacenamiento del navegador y service
+workers, no una app o frontera de seguridad independiente: sirve el mismo
+comensal completo y las cookies no se aíslan por puerto. Las sesiones y entregas
+guardadas en almacenamiento de 3103 no se trasladan automáticamente. Los QR
+anteriores siguen apuntando a sus URL originales en 3103; este relé no cambia ni
+redirige los QR. La disponibilidad de login y API depende de que el backend en
+ejecución permita el origen 3104.
+
 Si el equipo tiene poca memoria libre, detén el que no estés usando:
 `bash scripts/wingslab-dev.sh restaurant prod`.
 

@@ -468,10 +468,12 @@ describe('app integration', () => {
       phoneNormalized: '5512345680',
       email: 'cliente@example.com',
       role: 'CUSTOMER',
+      password: 'synthetic-old-password',
     };
     jest.spyOn(prisma.user, 'findFirst').mockResolvedValue(user as never);
     jest.spyOn(prisma.user, 'findUnique').mockResolvedValue(user as never);
-    const updateUser = jest.spyOn(prisma.user, 'update').mockResolvedValue(user as never);
+    const updateUser = jest.spyOn(prisma.user, 'updateMany').mockResolvedValue({ count: 1 });
+    jest.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => fn(prisma));
     jest.spyOn(prisma.refreshToken, 'updateMany').mockResolvedValue({ count: 0 } as never);
 
     const sendResponse = await app.inject({
@@ -499,7 +501,7 @@ describe('app integration', () => {
     expect(verifyResponse.statusCode).toBe(200);
     expect(resetResponse.statusCode).toBe(200);
     expect(updateUser).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: user.id },
+      where: { id: user.id, password: user.password, role: 'CUSTOMER' },
       data: { password: expect.any(String) },
     }));
   });
@@ -531,6 +533,87 @@ describe('app integration', () => {
     expect(response.statusCode).toBe(409);
     expect(body.success).toBe(false);
     expect(body.error.code).toBe('PHONE_ALREADY_REGISTERED');
+  });
+
+  it('consume el token de inicio una sola vez aunque cambie el ID token de Firebase', async () => {
+    const authTime = Math.floor(Date.now() / 1000);
+    mockVerifyFirebasePhoneToken.mockResolvedValue({
+      uid: 'firebase-single-use',
+      phoneNumber: '+525512345701',
+      authTime,
+      expiresAt: authTime + 3600,
+    });
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValue(null);
+
+    const startResponse = await app.inject({
+      method: 'POST',
+      url: '/auth/sms-otp/iniciar',
+      payload: {
+        phone: '5512345701', intent: 'register', email: 'single-use@example.com',
+        name: 'Cliente', lastName: 'Prueba', dateOfBirth: '1990-01-01',
+      },
+    });
+    const startBody = parseJson<{ data: { verificationToken: string } }>(startResponse.body);
+
+    const first = await app.inject({
+      method: 'POST',
+      url: '/auth/sms-otp/confirmar',
+      payload: { verificationToken: startBody.data.verificationToken, firebaseIdToken: 'firebase-token-one' },
+    });
+    const second = await app.inject({
+      method: 'POST',
+      url: '/auth/sms-otp/confirmar',
+      payload: { verificationToken: startBody.data.verificationToken, firebaseIdToken: 'firebase-token-two' },
+    });
+    const secondBody = parseJson<{ error: { code: string } }>(second.body);
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(409);
+    expect(secondBody.error.code).toBe('SMS_VERIFICATION_ALREADY_USED');
+  });
+
+  it('limita los inicios de SMS por teléfono', async () => {
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValue(null);
+    const payload = {
+      phone: '5512345702', intent: 'register' as const, email: 'limit-start@example.com',
+      name: 'Cliente', lastName: 'Prueba', dateOfBirth: '1990-01-01',
+    };
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await app.inject({ method: 'POST', url: '/auth/sms-otp/iniciar', payload });
+      statuses.push(response.statusCode);
+    }
+
+    expect(statuses.slice(0, 5)).toEqual([200, 200, 200, 200, 200]);
+    expect(statuses[5]).toBe(429);
+  });
+
+  it('limita los intentos de confirmación por token de inicio', async () => {
+    mockVerifyFirebasePhoneToken.mockResolvedValue(null);
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValue(null);
+
+    const startResponse = await app.inject({
+      method: 'POST',
+      url: '/auth/sms-otp/iniciar',
+      payload: {
+        phone: '5512345703', intent: 'register', email: 'limit-confirm@example.com',
+        name: 'Cliente', lastName: 'Prueba', dateOfBirth: '1990-01-01',
+      },
+    });
+    const startBody = parseJson<{ data: { verificationToken: string } }>(startResponse.body);
+
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/auth/sms-otp/confirmar',
+        payload: { verificationToken: startBody.data.verificationToken, firebaseIdToken: 'invalid-token' },
+      });
+      statuses.push(response.statusCode);
+    }
+
+    expect(statuses.slice(0, 5)).toEqual([401, 401, 401, 401, 401]);
+    expect(statuses[5]).toBe(429);
   });
 
   it('permite iniciar sesion con telefono y contraseña', async () => {

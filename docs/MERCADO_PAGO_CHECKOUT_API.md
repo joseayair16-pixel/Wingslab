@@ -1,6 +1,6 @@
 # Checkout API de Mercado Pago — WingsLab
 
-Alcance inicial: una cuenta vendedora en México, MXN, tarjeta de crédito o débito en un pago y efectivo como alternativa. No se habilita transferencia manual, Checkout Pro ni cobros reales en esta etapa.
+Alcance vigente: una cuenta vendedora en México, MXN, tarjeta mediante Mercado Pago o efectivo. La API no admite otros métodos ni comprobantes manuales. Checkout Pro y cobros reales no forman parte de las pruebas de sandbox.
 
 ## Preparar la cuenta
 
@@ -13,7 +13,7 @@ Alcance inicial: una cuenta vendedora en México, MXN, tarjeta de crédito o dé
 
 El servicio interno de reservas y su migración ya existen. El barrido se ejecuta cada minuto solo con `WINGSLAB_CHECKOUT_RESERVATION_SWEEP=true`, después de aplicar la migración. Vence reservas sin enviar, concilia intentos `SUBMITTING` abandonados, entrega el outbox de cocina y reintenta reembolsos. No habilita pagos por sí mismo.
 
-El perfil del restaurante controla los métodos nuevos con `acceptsCash` y `acceptsCard`. El default conserva efectivo y deja tarjeta desactivada hasta que el restaurante la habilite. La migración `20261125100000_restaurant_card_payments` debe aplicarse antes de iniciar el backend con este cambio; añade `Restaurant.acceptsCard` y `CheckoutPaymentIntent.declineReason`. La transferencia queda retirada para pedidos nuevos; sus registros históricos se conservan y se muestran como históricos.
+El perfil del restaurante controla los métodos nuevos con `acceptsCash` y `acceptsCard`. El default conserva efectivo y deja tarjeta desactivada hasta que el restaurante la habilite. La migración `20261125100000_restaurant_card_payments` debe aplicarse antes de iniciar el backend con este cambio; añade `Restaurant.acceptsCard` y `CheckoutPaymentIntent.declineReason`. Los métodos históricos permanecen sin reclasificación; no son admitidos para operaciones nuevas. Ver `PAGOS_TARJETA_EFECTIVO.md` para el contrato y la migración de archivo pendiente.
 
 Con las migraciones aplicadas en un entorno de pruebas aislado, `WINGSLAB_CHECKOUT_SANDBOX_ROUTES=true` junto con el barrido activa:
 - `POST /me/checkout/card/intents`: reserva el carrito con un `requestKey` UUID calculado en el cliente.
@@ -37,6 +37,17 @@ El formulario usa los Secure Fields individuales de MercadoPago.js y limita el p
 **Tarjetas guardadas:** la [guía oficial de Orders API para México](https://www.mercadopago.com.mx/developers/es/docs/checkout-api-orders/payment-management/improve-payment-approval/saved-cards) confirma que no hay que migrar a Payments API. El navegador monta el campo seguro de CVV y llama a `mp.fields.createCardToken({ cardId })`. La orden envía el token nuevo y `payer.customer_id`, no el `cardId`. El adaptador prueba ese contrato con una respuesta simulada; el código local añade las rutas, vínculo autenticado e interfaz descritos abajo. La guía consultada menciona Access Token de producción para crear cliente y tarjeta, y especifica un formato especial de correo para usuarios de prueba; confirmar con Mercado Pago qué credenciales admite la bóveda antes de una prueba de guardado. No sustituirlas por credenciales reales del restaurante.
 
 El código local implementa ahora `GET /me/payment-methods/cards`, `POST /me/payment-methods/cards` (requiere `consent: true`) y `DELETE /me/payment-methods/cards/:id`. Se exponen solo con las compuertas sandbox de desarrollo; usan el Access Token sandbox, generan un correo de comprador de prueba determinista y almacenan únicamente `Customer.mercadoPagoCustomerId`. El cobro vuelve a consultar la bóveda para verificar ownership y leer el método de pago antes de crear la orden. El selector solo recibe ID de tarjeta y metadatos mínimos (marca, últimos cuatro y vencimiento). La bóveda de Mercado Pago no se ha probado con credenciales sandbox: la documentación consultada menciona Access Token de producción para crear cliente/tarjeta. Mantener la función de guardado en pruebas manuales hasta confirmar con Mercado Pago el tipo de credencial aceptado; no usar tokens de producción ni tarjetas reales en desarrollo.
+
+### Quitar una tarjeta guardada
+
+`DELETE /me/payment-methods/cards/:id` intenta primero el borrado en Mercado Pago. Si el proveedor lo confirma, responde `{ deleted: true, providerDeleted: true }`.
+
+Mercado Pago puede autorizar lectura y creación de tarjetas y, al mismo tiempo, rechazar el borrado con `401 unauthorized` (verificado en local incluso con una tarjeta inexistente). En ese caso WingsLab registra la decisión del cliente en `RemovedSavedCard`, responde `{ deleted: true, providerDeleted: false }` y desde ese momento:
+
+- la tarjeta deja de aparecer en `GET /me/payment-methods/cards`;
+- el cobro rechaza ese `savedCardId` con `SAVED_CARD_NOT_FOUND`.
+
+`providerDeleted: false` significa que el proveedor no confirmó el borrado. WingsLab no muestra ni permite usar la tarjeta, pero no afirma que Mercado Pago la haya eliminado. La migración `20261219000000_saved_card_removals` es aditiva y debe aplicarse antes de desplegar.
 
 El formulario solicita CVV en Secure Fields tanto para una tarjeta existente como al guardar una tarjeta nueva. En el opt-in de tarjeta nueva, el token inicial se envía únicamente para asociar la tarjeta al cliente; luego el SDK crea un token CVV-only con `cardId`, que es el único token enviado al cobro. Sin consentimiento no se llama al endpoint de guardado. No se conservan tokens ni datos de tarjeta en WingsLab. Si falla la respuesta al guardar, el checkout no manda el cobro y pide verificar la lista antes de reintentar.
 

@@ -13,6 +13,16 @@ export function marketplaceRouteBlocked(path: string): boolean {
     /\/(?:solicitar-apoyo|aceptar-apoyo|rechazar-apoyo|asignar-repartidor|buscar-repartidor|notificar-repartidores)$/.test(path);
 }
 
+function isDriverDeliveryRoute(method: string, path: string): boolean {
+  return (method === 'POST' && (path === '/wingslab/driver/delivery/claim' ||
+    /^\/wingslab\/driver\/delivery\/orders\/[^/]+\/claim$/.test(path) ||
+    /^\/wingslab\/driver\/delivery\/orders\/[^/]+\/(?:start|arrive|location|deliver|release)$/.test(path))) ||
+    (method === 'GET' && (path === '/wingslab/driver/delivery/available' || path === '/wingslab/driver/delivery/count-today' ||
+      path === '/wingslab/driver/delivery/history' || path === '/wingslab/driver/delivery/release-capability' ||
+      path === '/wingslab/driver/delivery/history/summary' ||
+      /^\/wingslab\/driver\/delivery\/orders(?:\/[^/]+)?$/.test(path)));
+}
+
 export function registerSingleRestaurantBoundary(app: FastifyInstance): void {
   app.addHook('preHandler', async (request) => {
     const path = request.url.split('?')[0];
@@ -20,12 +30,14 @@ export function registerSingleRestaurantBoundary(app: FastifyInstance): void {
     if (path.startsWith('/restaurantes/')) assertRestaurantId((request.params as any)?.id);
     // Check before any handler uses a relation identifier. Missing ID is allowed:
     // the authoritative identity comes from server configuration.
-    const visit = async (value: any): Promise<void> => {
+    const assignmentBody = request.method === 'POST' &&
+      /^\/wingslab\/restaurant\/delivery\/orders\/[^/]+\/(?:assign|reassign)$/.test(path);
+    const visit = async (value: any, allowDriverId = false): Promise<void> => {
       if (!value || typeof value !== 'object') return;
       if (Array.isArray(value)) { for (const item of value) await visit(item); return; }
       if ('restaurantId' in value) assertRestaurantId(value.restaurantId);
       if (value.hasOwnDelivery === false || value.supportsNetworkDelivery === true || value.supportRestaurantId ||
-          value.driverId) {
+          (value.driverId && !allowDriverId)) {
         throw new AppError(403, 'OWN_DELIVERY_REQUIRED', 'Solo se admite reparto propio de WingsLab.');
       }
       for (const [key, val] of Object.entries(value)) {
@@ -38,14 +50,14 @@ export function registerSingleRestaurantBoundary(app: FastifyInstance): void {
       }
     };
     await visit(request.query);
-    await visit(request.body);
+    await visit(request.body, assignmentBody);
     // Los endpoints de autenticación usan tokens de flujo (register_confirm,
     // password_reset) que no representan un principal de WingsLab todavía: se
     // validan en su propio handler. Aplicar el scope aquí bloquearía el registro.
     if (request.headers.authorization && !path.startsWith('/auth/')) {
-      let auth: { sub: string; role: string } | undefined;
-      try { auth = await request.jwtVerify<{ sub: string; role: string }>(); } catch { return; } // Existing authentication handles invalid credentials.
-      if (auth && !await businessPrincipalAllowed(prisma, auth)) throw new AppError(403, 'BUSINESS_SCOPE_VIOLATION', 'Sesión no autorizada para WingsLab.');
+      let auth: { sub: string; role: string; scope?: unknown } | undefined;
+      try { auth = await request.jwtVerify<{ sub: string; role: string; scope?: unknown }>(); } catch { return; } // Existing authentication handles invalid credentials.
+      if (auth && !await businessPrincipalAllowed(prisma, auth, isDriverDeliveryRoute(request.method, path))) throw new AppError(403, 'BUSINESS_SCOPE_VIOLATION', 'Sesión no autorizada para WingsLab.');
     }
   });
 }
