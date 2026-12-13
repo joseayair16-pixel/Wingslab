@@ -15,6 +15,18 @@ export type MenuPromotion = {
 export const MENU_PROMOTIONS_PATH = '/public/menu-content';
 export const menuPromotionImage = (apiBase: string, imageId: string) => `${apiBase}/public/menu-images/${encodeURIComponent(imageId)}`;
 
+/** Un token vencido no debe impedir ver las promociones públicas. */
+export async function fetchMenuPromotions(apiBase: string, token: string, signal: AbortSignal): Promise<Response> {
+  const url = `${apiBase}${MENU_PROMOTIONS_PATH}`;
+  const response = await fetch(url, {
+    signal, cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (response.status === 401 && token && !signal.aborted) {
+    return fetch(url, { signal, cache: 'no-store' });
+  }
+  return response;
+}
+
 export function readMenuPromotions(payload: unknown): MenuPromotion[] | null {
   const response = payload as { success?: boolean; data?: unknown } | null;
   if (response?.success !== true || !Array.isArray(response.data)) return null;

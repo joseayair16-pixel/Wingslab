@@ -5,8 +5,8 @@
  * Lo que debe demostrar cada caso:
  *  - sin identificadores no se toca la red;
  *  - con JWT revoca por los endpoints acotados al usuario (método, cabeceras
- *    y cuerpo exactos) y limpia la cola pendiente;
- *  - SI SOLO UNO de los dos identificadores se revoca, únicamente ese queda
+ *    y cuerpo exactos), sin borrar desvinculaciones anteriores;
+ *  - SI SOLO UNO de los dos identificadores falla, únicamente ese queda
  *    encolado (un fallo parcial nunca se da por éxito completo);
  *  - sin JWT (o con él caducado) recurre a POST /notifications/unpair por
  *    posesión del token/endpoint;
@@ -16,6 +16,8 @@ import {
   revokeDevicePush,
   readPendingDeviceUnpair,
   clearPendingDeviceUnpair,
+  flushPendingDeviceUnpair,
+  savePendingDeviceUnpair,
 } from '@sadel/shared';
 
 const API = 'https://api.test';
@@ -56,7 +58,7 @@ describe('revokeDevicePush', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('con JWT revoca token y endpoint en los endpoints acotados y limpia pendientes', async () => {
+  it('con JWT revoca token y endpoint en los endpoints acotados', async () => {
     mockFetch
       .mockResolvedValueOnce(new Response('{"success":true}', { status: 200 }))
       .mockResolvedValueOnce(new Response('{"success":true}', { status: 200 }));
@@ -102,7 +104,13 @@ describe('revokeDevicePush', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(readPendingDeviceUnpair()).toEqual({ fcmToken: null, endpoint: ENDPOINT });
+    expect(readPendingDeviceUnpair()).toEqual({ endpoint: ENDPOINT });
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({ ok: true });
+    expect(await flushPendingDeviceUnpair(API)).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ endpoint: ENDPOINT });
+    expect(readPendingDeviceUnpair()).toBeNull();
   });
 
   it('sin JWT desvincula por posesión en una sola llamada a /unpair', async () => {
@@ -157,8 +165,39 @@ describe('revokeDevicePush', () => {
     });
 
     expect(result).toEqual({ attempted: true, success: false });
-    expect(readPendingDeviceUnpair()).toEqual({ fcmToken: FCM, endpoint: ENDPOINT });
+    expect(readPendingDeviceUnpair()).toEqual({ fcmToken: FCM });
     // La cola jamás debe contener la sesión ni usuarios: solo ids del dispositivo.
-    expect(JSON.stringify(readPendingDeviceUnpair())).not.toContain(JWT);
+    expect(storage['sadel.pending_device_unpair']).not.toContain(JWT);
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({ ok: true });
+    expect(await flushPendingDeviceUnpair(API)).toBe(true);
+    expect(mockFetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { fcmToken: FCM },
+      { endpoint: ENDPOINT },
+    ]);
+    expect(readPendingDeviceUnpair()).toBeNull();
+  });
+
+  it('una revocación exitosa no descarta identificadores pendientes anteriores', async () => {
+    savePendingDeviceUnpair({ fcmToken: 'token-anterior' });
+    mockFetch.mockResolvedValue({ ok: true });
+
+    expect(await revokeDevicePush({ apiBase: API, jwt: JWT, fcmToken: FCM }))
+      .toEqual({ attempted: true, success: true });
+    expect(readPendingDeviceUnpair()).toEqual({ fcmToken: 'token-anterior' });
+  });
+
+  it('el reintento conserva únicamente la entrada que falla', async () => {
+    savePendingDeviceUnpair({ fcmToken: FCM, endpoint: ENDPOINT });
+    mockFetch.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
+
+    expect(await flushPendingDeviceUnpair(API)).toBe(false);
+    expect(readPendingDeviceUnpair()).toEqual({ endpoint: ENDPOINT });
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({ ok: true });
+    expect(await flushPendingDeviceUnpair(API)).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ endpoint: ENDPOINT });
+    expect(readPendingDeviceUnpair()).toBeNull();
   });
 });

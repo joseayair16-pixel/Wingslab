@@ -7,6 +7,8 @@ import { requestJson, readStoredSession, forceSessionExpired, isSessionInvalidEr
 import { installSocketRecovery } from '../../../shared/src/socket-recovery';
 import { useStore } from '../store';
 import { useCustomerSounds } from '../hooks/useCustomerSounds';
+import { startDriverArrivalPolling } from './driverArrivalPolling';
+import { isArrivalSessionCurrent } from './driverArrivalSession';
 
 function formatCurrency(amount: number) {
   return '$' + Math.round(amount).toLocaleString('es-MX');
@@ -32,7 +34,7 @@ export default function DriverArrivalModal() {
   const storeSessionUser = useStore((s) => s.sessionUser);
   const storeApiBase = useStore((s) => s.apiBase);
 
-  const [session, setSession] = useState<{ token: string; user: any; apiBase: string } | null>(null);
+  const [session, setSession] = useState<{ token: string; user: any; apiBase: string; sessionId: string | null } | null>(null);
 
   // Sincroniza la sesión desde el store global y, si está vacío (deep-link directo
   // a una ruta que no pasa por la home), desde localStorage.
@@ -40,7 +42,7 @@ export default function DriverArrivalModal() {
     const syncSession = () => {
       const saved = readStoredSession('sadel.customer');
       if (saved.token && saved.user) {
-        setSession({ token: saved.token, user: saved.user, apiBase: saved.apiBase || storeApiBase });
+        setSession({ token: saved.token, user: saved.user, apiBase: saved.apiBase || storeApiBase, sessionId: localStorage.getItem('sadel.customer.sessionId') });
       } else {
         setSession(null);
       }
@@ -48,7 +50,7 @@ export default function DriverArrivalModal() {
     syncSession();
     window.addEventListener('sadel:token-refreshed', syncSession);
     const onStorage = (event: StorageEvent) => {
-      if (!event.key || event.key === 'sadel.customer.token') syncSession();
+      if (!event.key || event.key.startsWith('sadel.customer.')) syncSession();
     };
     window.addEventListener('storage', onStorage);
     return () => {
@@ -63,8 +65,17 @@ export default function DriverArrivalModal() {
 
   const [arrivedOrder, setArrivedOrder] = useState<DriverArrivedOrder | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalOwner, setModalOwner] = useState<{ userId: string; sessionId: string | null } | null>(null);
   const lastCheckedRef = useRef<Record<string, number>>({});
   const soundedOrderRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setModalOpen(false);
+    setArrivedOrder(null);
+    setModalOwner(null);
+    lastCheckedRef.current = {};
+    soundedOrderRef.current.clear();
+  }, [sessionUser?.id, session?.sessionId]);
 
   // Pantallas del repartidor propio/red: el modal de llegada es SOLO del comensal.
   const [pathname, setPathname] = useState('');
@@ -85,6 +96,7 @@ export default function DriverArrivalModal() {
       playLlegue();
     }
     setArrivedOrder(order);
+    setModalOwner({ userId: sessionUser.id, sessionId: session?.sessionId ?? null });
     setModalOpen(true);
     try {
       localStorage.setItem('sadel_persistent_modal', JSON.stringify({ type: 'driver_arrived', orderId: order.id }));
@@ -95,12 +107,15 @@ export default function DriverArrivalModal() {
   useEffect(() => {
     if (!token || !sessionUser || sessionUser.role !== 'CUSTOMER' || isDeliveryScreen) return;
     let active = true;
-    let inFlight = false;
+    const sessionId = session?.sessionId ?? null;
+    const isCurrentSession = () => {
+      const current = readStoredSession('sadel.customer');
+      return isArrivalSessionCurrent(current, localStorage.getItem('sadel.customer.sessionId'),
+        { token, userId: sessionUser.id, sessionId });
+    };
 
     const checkArrival = async () => {
-      const current = readStoredSession('sadel.customer');
-      if (!active || inFlight || current.token !== token || current.user?.id !== sessionUser.id) return;
-      inFlight = true;
+      if (!active || !isCurrentSession()) return;
       try {
         const res = await requestJson<{
           success: true;
@@ -110,8 +125,7 @@ export default function DriverArrivalModal() {
           path: '/me/pedidos?page=1&limit=15',
           token,
         });
-        const latest = readStoredSession('sadel.customer');
-        if (!active || latest.user?.id !== sessionUser.id || !latest.token || !res.success || !res.data || !Array.isArray(res.data.items)) return;
+        if (!active || !isCurrentSession() || !res.success || !res.data || !Array.isArray(res.data.items)) return;
 
         const now = Date.now();
         for (const order of res.data.items) {
@@ -133,36 +147,38 @@ export default function DriverArrivalModal() {
           return; // solo un modal a la vez
         }
       } catch (error) {
-        if (active && isSessionInvalidError(error)) {
+        if (active && isCurrentSession() && isSessionInvalidError(error)) {
           active = false;
           setSession(null);
         }
-      } finally {
-        inFlight = false;
       }
     };
 
-    void checkArrival();
-    const interval = window.setInterval(checkArrival, 6_000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void checkArrival();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    const stopPolling = startDriverArrivalPolling(checkArrival, document, window);
 
     return () => {
       active = false;
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
+      stopPolling();
     };
-  }, [apiBase, token, sessionUser, isDeliveryScreen]);
+  }, [apiBase, token, sessionUser, session?.sessionId, isDeliveryScreen]);
 
   // Socket global: reacción inmediata al evento de llegada (además del polling).
   useEffect(() => {
     if (!token || !sessionUser || sessionUser.role !== 'CUSTOMER' || isDeliveryScreen) return;
 
     let cancelled = false;
+    const sessionId = session?.sessionId ?? null;
+    const isSocketSession = () => {
+      const current = readStoredSession('sadel.customer');
+      return !cancelled && isArrivalSessionCurrent(current, localStorage.getItem('sadel.customer.sessionId'),
+        { token, userId: sessionUser.id, sessionId }, true);
+    };
+    const isCurrentSession = () => {
+      const current = readStoredSession('sadel.customer');
+      return isSocketSession() && current.token === token;
+    };
 
-    const getSocketToken = () => readStoredSession('sadel.customer').token || '';
+    const getSocketToken = () => isSocketSession() ? readStoredSession('sadel.customer').token || '' : '';
     const socket = io(getWingslabSocketUrl(), {
       path: '/socket.io',
       transports: ['websocket', 'polling'],
@@ -178,11 +194,11 @@ export default function DriverArrivalModal() {
       socket.auth = { token: getSocketToken() };
     };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
-    const stopRecovery = installSocketRecovery({ apiBase, storageKey: 'sadel.customer', socket, isActive: () => !cancelled, onLoggedOut: () => forceSessionExpired() });
+    const stopRecovery = installSocketRecovery({ apiBase, storageKey: 'sadel.customer', socket, isActive: isSocketSession, onLoggedOut: () => forceSessionExpired() });
 
     const sessionUserIdRef = sessionUser.id;
     socket.on('connect', () => {
-      socket.emit('join-room', sessionUserIdRef, 'CUSTOMER');
+      if (isCurrentSession()) socket.emit('join-room', sessionUserIdRef, 'CUSTOMER');
     });
 
     socket.on('connect_error', (err) => {
@@ -199,7 +215,7 @@ export default function DriverArrivalModal() {
 
     for (const eventName of ['order:driver-arrived', 'order:driver_arrived']) {
       socket.on(eventName, async (payload: { orderId?: string }) => {
-        if (!payload?.orderId) return;
+        if (!payload?.orderId || !isCurrentSession()) return;
         try {
           if (localStorage.getItem(`sadel_driver_arrived_ack_${payload.orderId}`) === 'true') return;
         } catch {}
@@ -210,7 +226,10 @@ export default function DriverArrivalModal() {
             path: `/me/pedidos/${payload.orderId}`,
             token,
           });
-          if (!res.success || !res.data) return;
+          if (!isCurrentSession() || !res.success || !res.data) return;
+          try {
+            if (localStorage.getItem(`sadel_driver_arrived_ack_${payload.orderId}`) === 'true') return;
+          } catch {}
           const status = normalizeOrderStatusValue(res.data.status);
           if ((status === 'IN_TRANSIT' || status === 'DRIVER_ARRIVED') && res.data.driverArrivedAtCustomer) {
             openArrivalModal(res.data);
@@ -227,9 +246,10 @@ export default function DriverArrivalModal() {
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       socket.disconnect();
     };
-  }, [apiBase, token, sessionUser, isDeliveryScreen]);
+  }, [apiBase, token, sessionUser, session?.sessionId, isDeliveryScreen]);
 
-  if (!modalOpen || !arrivedOrder || isDeliveryScreen) return null;
+  if (!modalOpen || !arrivedOrder || !sessionUser || !modalOwner ||
+      modalOwner.userId !== sessionUser.id || modalOwner.sessionId !== session?.sessionId || isDeliveryScreen) return null;
 
   const ackAndClose = () => {
     setModalOpen(false);

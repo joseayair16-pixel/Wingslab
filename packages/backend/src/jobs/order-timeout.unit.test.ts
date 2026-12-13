@@ -1,0 +1,46 @@
+import cron from 'node-cron';
+import { prisma } from '../config/database';
+import { respondToCancellationRequest } from '../services/order-workflow.service';
+import { emitNotification } from '../services/socket.service';
+import { sendPushNotification } from '../services/notification.service';
+import { startOrderTimeoutJob } from './order-timeout.job';
+
+jest.mock('node-cron', () => ({ __esModule: true, default: { schedule: jest.fn() } }));
+jest.mock('../config/database', () => ({ prisma: { order: { findMany: jest.fn() } } }));
+jest.mock('../services/order-workflow.service', () => ({
+  respondToCancellationRequest: jest.fn(),
+}));
+jest.mock('../services/socket.service', () => ({ emitNotification: jest.fn() }));
+jest.mock('../services/notification.service', () => ({ sendPushNotification: jest.fn() }));
+jest.mock('../utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
+
+test('cancellation sweep fetches only used fields and preserves the five-minute boundary', async () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  jest.useFakeTimers().setSystemTime(now);
+  try {
+    const findMany = prisma.order.findMany as jest.Mock;
+    findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: 'due', cancellationRequestedAt: new Date(now.getTime() - 300000), restaurant: { userId: 'restaurant' } },
+      { id: 'early', cancellationRequestedAt: new Date(now.getTime() - 299999), restaurant: { userId: 'restaurant' } },
+    ]);
+    (respondToCancellationRequest as jest.Mock).mockResolvedValue({ customerUserId: 'customer', driverUserId: null });
+
+    const fastify = { io: {} } as any;
+    startOrderTimeoutJob(fastify);
+    const tick = (cron.schedule as jest.Mock).mock.calls[0][1];
+    await tick();
+
+    expect(findMany.mock.calls[1][0]).toEqual({
+      where: { cancellationRequestedAt: { not: null }, status: { in: ['PENDING', 'CONFIRMED', 'PREPARING'] } },
+      select: { id: true, cancellationRequestedAt: true, restaurant: { select: { userId: true } } },
+    });
+    expect(respondToCancellationRequest).toHaveBeenCalledTimes(1);
+    expect(respondToCancellationRequest).toHaveBeenCalledWith(
+      prisma, 'due', 'restaurant', true, 'Auto-aprobado por falta de respuesta del restaurante.',
+    );
+    expect(emitNotification).toHaveBeenCalledTimes(1);
+    expect(sendPushNotification).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});

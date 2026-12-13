@@ -79,10 +79,10 @@ export function startOrderTimeoutJob(fastify: FastifyInstance) {
           cancellationRequestedAt: { not: null },
           status: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING] },
         },
-        include: {
-          restaurant: { select: { userId: true, name: true } },
-          customer: { select: { userId: true } },
-          driver: { select: { userId: true } },
+        select: {
+          id: true,
+          cancellationRequestedAt: true,
+          restaurant: { select: { userId: true } },
         },
       });
 

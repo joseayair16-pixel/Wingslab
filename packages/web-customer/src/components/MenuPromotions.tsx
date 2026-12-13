@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { MENU_PROMOTIONS_PATH, menuPromotionImage, readMenuPromotions, type MenuPromotion as Item } from '../lib/menu-promotions';
+import { fetchMenuPromotions, menuPromotionImage, readMenuPromotions, type MenuPromotion as Item } from '../lib/menu-promotions';
 
 function BannerPlaceholder({ busy = false }: { busy?: boolean }) {
   return <div className="wl-banner-empty" aria-hidden={busy || undefined}>
@@ -42,10 +42,7 @@ export function MenuPromotions({ apiBase, token, authReady, initialBanners, view
       controller = request;
       const timeout = window.setTimeout(() => request.abort(), 8000);
       try {
-        const response = await fetch(`${apiBase}${MENU_PROMOTIONS_PATH}`, {
-          signal: request.signal,
-          cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
+        const response = await fetchMenuPromotions(apiBase, token, request.signal);
         if (!response.ok) return;
         const items = readMenuPromotions(await response.json());
         if (alive && items) { setFeed({ apiBase, token, items }); setClock(Date.now()); }
@@ -53,8 +50,19 @@ export function MenuPromotions({ apiBase, token, authReady, initialBanners, view
       finally { window.clearTimeout(timeout); controller = null; }
     };
     void load();
-    const timer = window.setInterval(() => { setClock(Date.now()); void load(); }, 60000);
-    return () => { alive = false; controller?.abort(); clearInterval(timer); };
+    const refreshVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      setClock(Date.now());
+      void load();
+    };
+    const timer = window.setInterval(refreshVisible, 60000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      alive = false;
+      controller?.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
   }, [apiBase, token, authReady]);
   const items = feed?.apiBase === apiBase && feed.token === token ? feed.items : initialBanners;
   const current = items.filter(item => (!item.startsAt || Date.parse(item.startsAt) <= clock) && (!item.endsAt || Date.parse(item.endsAt) > clock));

@@ -21,10 +21,8 @@ export function startPickupReadyJob(fastify: FastifyInstance) {
         logger.info(`[PickupReady] ${unclaimedCount} alertas de pedidos no recogidos enviadas.`);
       }
 
-      const autoCompletedCount = await processAutoCompletePickupOrders(prisma, fastify.io);
-      if (autoCompletedCount > 0) {
-        logger.info(`[PickupReady] ${autoCompletedCount} pedidos de recogida auto-completados por tiempo máximo.`);
-      }
+      // El tiempo de espera no demuestra la entrega: la recogida debe
+      // confirmarse mediante el flujo del restaurante y sus reglas de PIN/pago.
     } catch (err) {
       logger.error('[PickupReady] Error en ejecución del cron:', err);
     }
@@ -139,58 +137,4 @@ async function processUnclaimedReadyOrders(db: PrismaClient, _io: any) {
   }
 
   return unclaimedOrders.length;
-}
-
-async function processAutoCompletePickupOrders(db: PrismaClient, io: any) {
-  const cutoff = new Date(Date.now() - 120 * 60 * 1000);
-
-  const staleOrders = await db.order.findMany({
-    where: {
-      fulfillmentType: 'PICKUP',
-      status: OrderStatus.READY,
-      readyAt: { lte: cutoff },
-    },
-    select: {
-      id: true,
-      orderReference: true,
-      restaurant: { select: { name: true } },
-      customer: { select: { userId: true, user: { select: { id: true, name: true } } } },
-    },
-  });
-
-  for (const order of staleOrders) {
-    try {
-      await db.order.update({
-        where: { id: order.id },
-        data: {
-          status: OrderStatus.COMPLETED,
-          completedAt: new Date(),
-          actualDeliveryTime: new Date(),
-        },
-      });
-      await db.orderTracking.create({
-        data: {
-          orderId: order.id,
-          status: OrderStatus.COMPLETED,
-          notes: 'Auto-completado por tiempo máximo de recolección (60 min).',
-        },
-      });
-      await sendPushNotification(order.customer.userId, {
-        title: 'Pedido completado ✅',
-        body: `Tu pedido ${order.orderReference} en ${order.restaurant.name} ha sido marcado como recogido automáticamente.`,
-        data: { orderId: order.id, orderReference: order.orderReference },
-        tag: `auto-completed-${order.id}`,
-        requireInteraction: false,
-      });
-      emitNotification(io, order.customer.userId, 'CUSTOMER', 'order:completed', {
-        orderId: order.id,
-        orderReference: order.orderReference,
-      }, { requestId: 'cron-pickup', orderId: order.id });
-      logger.info(`[PickupReady] Pedido ${order.id} auto-completado (READY > 60 min).`);
-    } catch (err) {
-      logger.error(`[PickupReady] Error auto-completando pedido ${order.id}:`, err);
-    }
-  }
-
-  return staleOrders.length;
 }

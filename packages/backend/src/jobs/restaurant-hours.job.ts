@@ -7,47 +7,11 @@ import { emitNotification } from '../services/socket.service';
 import { sendPushNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
 import { enqueueRestaurantOrder } from '../services/order-workflow.service';
+import { getMexicoCityTimeInfo, getMexicoDateKey } from './restaurant-hours-time';
 
 function timeToMins(timeStr: string): number {
   const [h, m] = timeStr.split(':').map(Number);
   return h * 60 + m;
-}
-
-function getMexicoCityTimeInfo(date: Date) {
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Mexico_City',
-    year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: 'numeric', minute: 'numeric',
-    hour12: false,
-  });
-  
-  const parts = formatter.formatToParts(date);
-  const map: Record<string, string> = {};
-  for (const part of parts) {
-    map[part.type] = part.value;
-  }
-  
-  const year = parseInt(map.year, 10);
-  const month = parseInt(map.month, 10) - 1;
-  const day = parseInt(map.day, 10);
-  const hour = parseInt(map.hour, 10) % 24; 
-  const minute = parseInt(map.minute, 10);
-  
-  const mxDate = new Date(year, month, day, hour, minute);
-  const currentDay = mxDate.getDay();
-  const currentTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  const nowMins = hour * 60 + minute;
-  
-  return { currentDay, currentTime, nowMins };
-}
-
-function getMexicoDateKey(date: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Mexico_City',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
 }
 
 // Cierre deliberado (manual o pausa por pedido sin responder) ocurrido HOY en
@@ -94,7 +58,17 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
     try {
       const restaurants = await prisma.restaurant.findMany({
         where: { status: RestaurantStatus.ACTIVE },
-        include: { operatingHours: true },
+        select: {
+          id: true,
+          name: true,
+          userId: true,
+          autoOpenEnabled: true,
+          isAcceptingOrders: true,
+          isPaused: true,
+          statusChangedBy: true,
+          statusChangedAt: true,
+          operatingHours: { select: { id: true, dayOfWeek: true, isClosed: true, openTime: true, closeTime: true } },
+        },
       });
 
       const { currentDay, nowMins } = getMexicoCityTimeInfo(new Date());
