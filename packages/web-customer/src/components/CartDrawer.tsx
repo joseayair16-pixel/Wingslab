@@ -452,8 +452,12 @@ export default memo(function CartDrawer({
               {fulfillmentControl}
               <div className="wl-cart-summary rounded-2xl bg-gradient-to-b from-neutral-50 to-neutral-100/60 dark:from-[#2c2d30] dark:to-[#2c2d30] p-3 ring-1 ring-black/[0.04]">
                 <div className="space-y-1.5 text-[13px]">
-                  {loyaltyDiscount > 0 && <div className="flex items-center justify-between text-emerald-700"><span>Recompensa de fidelidad</span><span className="font-semibold">-{formatCurrency(loyaltyDiscount)}</span></div>}
-                  {loyaltyExtras > 0 && <div className="flex items-center justify-between"><span>Extras del regalo</span><span className="font-semibold">+{formatCurrency(loyaltyExtras)}</span></div>}
+                  {showBreakdown && <div className="flex items-center justify-between text-neutral-500">
+                    <span className="flex items-center gap-1.5">
+                      <DollarSign className="h-4 w-4" strokeWidth={1.7} /> Subtotal
+                    </span>
+                    <span className="font-medium text-neutral-700">{formatCurrency(cartSubtotal + savingsTotal)}</span>
+                  </div>}
                   {savingsTotal > 0 && (
                     <div className="flex items-center justify-between text-emerald-700">
                       <span className="flex items-center gap-1.5">
@@ -462,12 +466,8 @@ export default memo(function CartDrawer({
                       <span className="font-semibold">-{formatCurrency(savingsTotal)}</span>
                     </div>
                   )}
-                  {showBreakdown && <div className="flex items-center justify-between text-neutral-500">
-                    <span className="flex items-center gap-1.5">
-                      <DollarSign className="h-4 w-4" strokeWidth={1.7} /> Subtotal
-                    </span>
-                    <span className="font-medium text-neutral-700">{formatCurrency(cartSubtotal)}</span>
-                  </div>}
+                  {loyaltyDiscount > 0 && <div className="flex items-center justify-between text-emerald-700"><span>Recompensa de fidelidad</span><span className="font-semibold">-{formatCurrency(loyaltyDiscount)}</span></div>}
+                  {loyaltyExtras > 0 && <div className="flex items-center justify-between"><span>Extras del regalo</span><span className="font-semibold">+{formatCurrency(loyaltyExtras)}</span></div>}
                   {showDelivery && (
                     <div className="flex items-center justify-between text-neutral-500">
                       <span className="flex items-center gap-1.5">
