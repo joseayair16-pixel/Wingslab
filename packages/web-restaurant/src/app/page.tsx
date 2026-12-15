@@ -2098,7 +2098,7 @@ export default function Home() {
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
           const res = await fetch(url);
-          if (res.ok) return res;
+          if (res.ok || res.status === 503) return res;
           if (attempt < retries) {
             await new Promise(r => setTimeout(r, delays[attempt]));
           }
@@ -2123,8 +2123,7 @@ export default function Home() {
       }
 
       const publicKey = data.publicKey;
-      if (!publicKey || data.configured === false) {
-        console.error('[Push] VAPID no configurado en el servidor:', data);
+      if (response.status === 503 || !publicKey || data.configured === false) {
         return { ok: false, reason: 'VAPID_NOT_CONFIGURED' };
       }
 
