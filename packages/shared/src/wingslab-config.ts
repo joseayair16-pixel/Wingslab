@@ -1,4 +1,11 @@
-import { assertOrigin } from './wingslab-policy';
+import { assertDeploymentOrigin, assertOrigin } from './wingslab-policy';
+
+function publicOrigin(value: string | undefined, role: string, socket = false): string {
+  return process.env.NEXT_PUBLIC_WINGSLAB_ENVIRONMENT === 'staging' ||
+    process.env.NEXT_PUBLIC_WINGSLAB_ENVIRONMENT === 'production'
+    ? assertDeploymentOrigin(value, role, socket)
+    : assertOrigin(value, role);
+}
 
 // Only the explicitly started local LAN relay sets this cookie. Normal local and
 // deployed origins retain the existing strict policy.
@@ -41,19 +48,19 @@ export function getWingslabApiUrl(): string {
   if (typeof window === 'undefined' && process.env.WINGSLAB_INTERNAL_API_URL) {
     return assertOrigin(process.env.WINGSLAB_INTERNAL_API_URL, 'internalApi', 'container');
   }
-  return localLanOrigin(3101) ?? assertOrigin(process.env.NEXT_PUBLIC_API_URL, 'backend');
+  return localLanOrigin(3101) ?? publicOrigin(process.env.NEXT_PUBLIC_API_URL, 'backend');
 }
 
 export function getWingslabSocketUrl(): string {
-  return localLanOrigin(3101) ?? assertOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend');
+  return localLanOrigin(3101) ?? publicOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend', true);
 }
 
 export function getWingslabCustomerUrl(): string {
-  return localLanOrigin(3103) ?? assertOrigin(process.env.NEXT_PUBLIC_CUSTOMER_URL, 'customer');
+  return localLanOrigin(3103) ?? publicOrigin(process.env.NEXT_PUBLIC_CUSTOMER_URL, 'customer');
 }
 
 export function getWingslabSiteUrl(): string {
   const role = process.env.NEXT_PUBLIC_WINGSLAB_ROLE;
   return (role === 'customer' ? localLanOrigin(3103) : role === 'restaurant' ? localLanOrigin(3102) : null) ??
-    assertOrigin(process.env.NEXT_PUBLIC_SITE_URL, role || '');
+    publicOrigin(process.env.NEXT_PUBLIC_SITE_URL, role || '');
 }
