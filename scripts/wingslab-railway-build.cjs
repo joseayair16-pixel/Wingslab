@@ -16,5 +16,9 @@ function run(args) {
 }
 
 run(['run', 'build', '--workspace', '@sadel/shared']);
-run(['node_modules/prisma/build/index.js', 'generate', '--schema', 'packages/backend/prisma/schema.prisma']);
+const prisma = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'generate', '--schema', 'packages/backend/prisma/schema.prisma'], {
+  cwd: root, env: process.env, stdio: 'inherit',
+});
+if (prisma.error) throw prisma.error;
+if (prisma.status !== 0) process.exit(prisma.status ?? 1);
 run(['run', 'build', '--workspace', '@sadel/backend']);
