@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "node ../../scripts/blocked-operation.cjs",
-    "build": "node ../../scripts/wingslab-run.cjs restaurant build",
+    "build": "node ../../scripts/wingslab-restaurant-build.cjs",
     "start": "node ../../scripts/wingslab-run.cjs restaurant start",
     "lint": "eslint . --ext .ts,.tsx",
     "type-check": "tsc --noEmit",
