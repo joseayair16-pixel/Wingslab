@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from '../app';
 import { RESTAURANT_ID } from '../config/single-restaurant';
+import { createAccountSession } from '../services/account-session.service';
 import { createDriverAccountSession } from '../services/driver-account-session.service';
 
 jest.mock('../config/database', () => {
@@ -21,7 +22,9 @@ jest.mock('../config/database', () => {
   return { prisma: scoped, fixturePrisma: raw };
 });
 jest.mock('../services/socket.service', () => ({ emitNotification: jest.fn() }));
-jest.mock('../services/notification.service', () => ({ sendPushNotification: jest.fn() }));
+jest.mock('../services/notification.service', () => ({
+  sendPushNotification: jest.fn().mockResolvedValue(undefined),
+}));
 
 const db = (jest.requireMock('../config/database') as { fixturePrisma: PrismaClient }).fixturePrisma;
 const capability = '/wingslab/restaurant/delivery/reassignment-capability';
@@ -42,7 +45,8 @@ async function start(flag: boolean) {
     NEXT_PUBLIC_CUSTOMER_URL: 'http://127.0.0.1:3103',
   });
   app = await buildApp({ enableSocketIO: false, enableJobs: false, enableRateLimit: false, jobs: {} });
-  owner = `Bearer ${app.jwt.sign({ sub: 'owner', role: 'RESTAURANT' })}`;
+  const ownerSession = await createAccountSession('owner', 'synthetic');
+  owner = `Bearer ${app.jwt.sign({ sub: 'owner', role: 'RESTAURANT', sid: ownerSession.id })}`;
   const session1 = await createDriverAccountSession('driver1', 'synthetic');
   const session2 = await createDriverAccountSession('driver2', 'synthetic');
   if (!session1 || !session2) throw new Error('Could not create synthetic driver sessions');

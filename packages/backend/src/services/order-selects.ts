@@ -139,6 +139,7 @@ const trackingSelect = {
 
 export const restaurantOrderListSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...orderBaseScalarSelect,
+  scheduledShiftOpensAt: true,
   // Internal only: converted to hasPickupPin at the restaurant API boundary.
   pickupPin: true,
   customer: {
@@ -215,6 +216,8 @@ export const restaurantOrderHistorySelect = Prisma.validator<Prisma.OrderSelect>
 
 export const restaurantScopedOrderSelect = Prisma.validator<Prisma.OrderSelect>()({
   ...restaurantOrderListSelect,
+  overdueAlertLevel: true,
+  overdueAlertedAt: true,
   restaurant: {
     select: {
       id: true,

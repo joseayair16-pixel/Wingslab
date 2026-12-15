@@ -11,6 +11,9 @@ module.exports = {
     // Utilidades dev / scripts / tests que no pertenecen a ningún tsconfig del
     // monorepo (no se compilan ni se despliegan): se excluyen del lint.
     'packages/backend/**/*.test.ts',
+    // Setup files are excluded from backend tsconfig and must not be type-linted.
+    'packages/backend/src/hermetic-setup.ts',
+    'packages/backend/src/test-setup.ts',
     'packages/backend/test_prisma.ts',
     'packages/backend/test-db.ts',
     'packages/backend/test-api.ts',

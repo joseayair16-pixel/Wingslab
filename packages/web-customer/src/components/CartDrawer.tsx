@@ -1,5 +1,5 @@
 'use client';
-import { BadgePercent, Bike, Check, ChevronLeft, ChevronRight, DollarSign, Minus, Plus, Receipt, ShoppingBag, Store, Trash2, Utensils, Wallet, X } from 'lucide-react';
+import { BadgePercent, Bike, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, DollarSign, Minus, Plus, Receipt, ShoppingBag, Store, Trash2, Utensils, Wallet, X } from 'lucide-react';
 
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatCurrency as formatSharedCurrency } from '@sadel/shared';
@@ -7,6 +7,9 @@ import redWordmark from '../assets/wingslab-wordmark-red.png';
 import whiteWordmark from '../assets/wingslab-wordmark.png';
 import { useCartStore } from '../store/cartStore';
 import { CartIcon } from './CartIcon';
+import { SnapWheelPicker } from './SnapWheelPicker';
+import { nextScheduledTime, scheduledDateFromLocalInput, scheduledLocalInputValue, scheduledTimeError, scheduledTimeOptions, type ScheduleShift } from '../lib/scheduled-order';
+import { getAllowedScheduledDateKeys } from '@sadel/shared';
 
 function formatCurrency(amount: number) {
   return formatSharedCurrency(amount, 'MXN', 'es-MX');
@@ -70,14 +73,31 @@ type CartDrawerProps = {
   freeDeliveryThreshold?: number | null;
   restaurantId?: string | null;
   nextOpenTime?: string | null;
+  operatingHours?: ScheduleShift[];
   loyaltyContent?: ReactNode;
   loyaltyDiscount?: number;
   loyaltyExtras?: number;
 };
 
-function localDateTimeValue(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const EMPTY_SHIFTS: ScheduleShift[] = [];
+
+function formatScheduleDay(dateKey: string, now: number) {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  const todayKey = scheduledLocalInputValue(new Date(now)).slice(0, 10);
+  const tomorrow = new Date(`${todayKey}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  if (dateKey === todayKey) return { title: 'Hoy', detail: new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(date) };
+  if (dateKey === tomorrow.toISOString().slice(0, 10)) return { title: 'Mañana', detail: new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(date) };
+  return {
+    title: new Intl.DateTimeFormat('es-MX', { weekday: 'short', timeZone: 'UTC' }).format(date),
+    detail: new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(date),
+  };
+}
+
+function formatScheduleTime(time: string) {
+  const [hour, minute] = time.split(':').map(Number);
+  const date = new Date(Date.UTC(2020, 0, 1, hour, minute));
+  return new Intl.DateTimeFormat('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(date);
 }
 
 export default memo(function CartDrawer({
@@ -94,11 +114,68 @@ export default memo(function CartDrawer({
   freeDeliveryThreshold,
   restaurantId,
   nextOpenTime = null,
+  operatingHours = EMPTY_SHIFTS,
   loyaltyContent,
   loyaltyDiscount = 0,
   loyaltyExtras = 0,
 }: CartDrawerProps) {
   const [scheduledLocal, setScheduledLocal] = useState('');
+  const [scheduleError, setScheduleError] = useState('');
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const scheduleDialog = useRef<HTMLDialogElement>(null);
+  const [scheduleNow, setScheduleNow] = useState(() => Date.now());
+  const scheduleEdited = useRef(false);
+  useEffect(() => {
+    const dialog = scheduleDialog.current;
+    if (!dialog) return;
+    if (isOpen && scheduleModalOpen && !dialog.open) dialog.showModal();
+    if ((!isOpen || !scheduleModalOpen) && dialog.open) dialog.close();
+  }, [isOpen, scheduleModalOpen]);
+  useEffect(() => {
+    if (!isOpen || isRestaurantOpen) setScheduleModalOpen(false);
+  }, [isOpen, isRestaurantOpen]);
+  useEffect(() => {
+    if (!isOpen || isRestaurantOpen) { scheduleEdited.current = false; return; }
+    if (scheduleEdited.current) return;
+    const next = nextScheduledTime(operatingHours);
+    setScheduledLocal(next ? scheduledLocalInputValue(next) : '');
+    setScheduleError(next ? '' : 'No hay horarios disponibles para programar. Intenta más tarde.');
+  }, [isOpen, isRestaurantOpen, operatingHours]);
+  useEffect(() => {
+    if (!isOpen || isRestaurantOpen) return;
+    const refresh = () => setScheduleNow(Date.now());
+    refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [isOpen, isRestaurantOpen]);
+  const scheduleDateKeys = useMemo(
+    () => getAllowedScheduledDateKeys(operatingHours, new Date(scheduleNow)),
+    [operatingHours, scheduleNow],
+  );
+  const selectedScheduleDate = scheduledLocal.slice(0, 10);
+  const selectedScheduleTime = scheduledLocal.slice(11, 16);
+  const availableScheduleTimes = useMemo(
+    () => selectedScheduleDate ? scheduledTimeOptions(selectedScheduleDate, operatingHours, new Date(scheduleNow)) : [],
+    [selectedScheduleDate, operatingHours, scheduleNow],
+  );
+  const availableScheduleHours = useMemo(
+    () => [...new Set(availableScheduleTimes.map(time => time.slice(0, 2)))],
+    [availableScheduleTimes],
+  );
+  const selectedScheduleHour = selectedScheduleTime.slice(0, 2);
+  const availableScheduleMinutes = useMemo(
+    () => availableScheduleTimes
+      .filter(time => time.slice(0, 2) === selectedScheduleHour)
+      .map(time => time.slice(3, 5)),
+    [availableScheduleTimes, selectedScheduleHour],
+  );
+  const liveScheduleError = !isRestaurantOpen && scheduledLocal
+    ? (() => {
+      const scheduled = scheduledDateFromLocalInput(scheduledLocal);
+      return scheduled ? scheduledTimeError(scheduled.toISOString(), operatingHours, scheduleNow) : 'Selecciona una fecha y hora válida.';
+    })()
+    : null;
   const closeButton = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -220,7 +297,15 @@ export default memo(function CartDrawer({
                   <img className="wl-logo-on-light" src={redWordmark.src} alt="WingsLab" />
                   <img className="wl-logo-on-dark" src={whiteWordmark.src} alt="" aria-hidden="true" />
                 </div>
-                <h2 id="wl-cart-title" className="text-lg font-bold tracking-[-0.03em] text-neutral-950 dark:text-white">Carrito</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 id="wl-cart-title" className="text-lg font-bold tracking-[-0.03em] text-neutral-950 dark:text-white">Carrito</h2>
+                  {!isRestaurantOpen && (
+                    <span role="status" className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                      <Clock3 className="h-3 w-3" aria-hidden="true" />
+                      Cerrado
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
             <button
@@ -420,19 +505,141 @@ export default memo(function CartDrawer({
               </div>
 
               {!isRestaurantOpen && (
-                <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-center text-xs font-medium text-amber-800">
-                  Cerrado ahora{nextOpenTime ? ` · ${nextOpenTime}` : ''}. Elige una hora aproximada para programar tu pedido.
-                </p>
-              )}
+                <>
+                <div role="status" className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
+                  <Clock3 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Cerrado{nextOpenTime ? ` · Abre ${nextOpenTime}` : ''}</span>
+                </div>
+                <dialog ref={scheduleDialog} onCancel={event => { event.preventDefault(); setScheduleModalOpen(false); }}
+                  aria-labelledby="schedule-modal-title"
+                  className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-[22px] border border-neutral-200 bg-white p-0 text-neutral-900 shadow-2xl backdrop:bg-black/60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white">
+                  <div className="flex items-center justify-between gap-3 border-b border-neutral-100 px-4 py-3 dark:border-zinc-700">
+                    <h2 id="schedule-modal-title" className="text-base font-bold">Programar pedido</h2>
+                    <button type="button" aria-label="Cerrar programación" onClick={() => setScheduleModalOpen(false)}
+                      className="grid h-10 w-10 place-items-center rounded-full text-neutral-600 hover:bg-neutral-100 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </div>
+                <div className="overflow-hidden bg-white dark:bg-zinc-900">
+                  <div role="status" className="flex items-center gap-2 border-b border-amber-200/70 bg-gradient-to-r from-amber-50 to-orange-50/70 px-3 py-2 dark:border-amber-900/50 dark:from-amber-950/40 dark:to-zinc-900">
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white text-amber-700 shadow-sm dark:bg-zinc-800 dark:text-amber-300">
+                      <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-[11px] font-bold leading-snug text-amber-950 dark:text-amber-100">
+                        Cerrado{nextOpenTime ? ` · Abre ${nextOpenTime}` : ''}
+                      </span>
+                    </span>
+                  </div>
 
-              {!isRestaurantOpen && (
-                <label className="grid gap-1.5 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3.5 text-left dark:border-amber-900/60 dark:from-amber-950/40 dark:to-zinc-900">
-                  <span className="text-xs font-bold text-amber-950 dark:text-amber-100">¿A qué hora quieres recibirlo?</span>
-                  <input type="datetime-local" value={scheduledLocal} min={localDateTimeValue(new Date(Date.now() + 15 * 60_000))}
-                    onChange={event => setScheduledLocal(event.target.value)}
-                    className="min-h-12 w-full rounded-xl border border-amber-200 bg-white px-3 text-base font-semibold text-neutral-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200 dark:border-amber-900 dark:bg-zinc-900 dark:text-white" />
-                  <span className="text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">Selecciona una hora dentro del horario de atención. El restaurante confirmará el pedido al abrir.</span>
-                </label>
+                  <div className="space-y-2 p-2.5">
+                    <div>
+                      <div className="mb-1 flex items-center gap-1.5">
+                        <CalendarDays className="h-4 w-4 text-[var(--wl-action)]" aria-hidden="true" />
+                        <h3 className="text-[11px] font-bold text-neutral-900 dark:text-white">Día del pedido</h3>
+                      </div>
+                      {scheduleDateKeys.length > 0 ? (
+                        <div className={`grid gap-2 ${scheduleDateKeys.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`} role="group" aria-label="Día del pedido programado">
+                          {scheduleDateKeys.map(dateKey => {
+                            const selected = selectedScheduleDate === dateKey;
+                            const day = formatScheduleDay(dateKey, scheduleNow);
+                            const firstTime = scheduledTimeOptions(dateKey, operatingHours, new Date(scheduleNow))[0];
+                            return (
+                              <button key={dateKey} type="button" aria-pressed={selected}
+                                onClick={() => {
+                                  scheduleEdited.current = true;
+                                  const first = scheduledTimeOptions(dateKey, operatingHours, new Date(scheduleNow))[0];
+                                  setScheduledLocal(first ? `${dateKey}T${first}` : '');
+                                  setScheduleError('');
+                                }}
+                                className={`relative flex min-h-[50px] min-w-0 flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition-all active:scale-[0.98] ${
+                                  selected
+                                    ? 'border-[var(--wl-action)] bg-red-50/80 shadow-[0_0_0_1px_var(--wl-action),0_6px_16px_rgba(187,10,14,0.09)] dark:bg-red-950/30'
+                                    : 'border-neutral-200 bg-neutral-50/70 hover:border-neutral-300 hover:bg-neutral-50 dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800'
+                                }`}>
+                                <span className="flex w-full items-center justify-between gap-2">
+                                  <span className={`text-xs font-bold capitalize ${selected ? 'text-red-900 dark:text-red-100' : 'text-neutral-800 dark:text-zinc-100'}`}>{day.title}</span>
+                                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--wl-action)]" strokeWidth={2.8} aria-hidden="true" />}
+                                </span>
+                                <span className="mt-0.5 text-[10px] font-medium text-neutral-500 dark:text-zinc-400">
+                                  {day.detail}{firstTime ? ` · Desde ${formatScheduleTime(firstTime)}` : ''}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="rounded-xl bg-neutral-50 px-3 py-2.5 text-xs leading-relaxed text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300">
+                          No hay fechas de apertura disponibles para programar. Intenta más tarde.
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      {availableScheduleHours.length > 0 && availableScheduleMinutes.length > 0 ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="min-w-0">
+                            <p className="mb-1 text-center text-[9px] font-bold uppercase tracking-[0.12em] text-neutral-400">Hora · 24 h</p>
+                            <SnapWheelPicker
+                              label="Hora del pedido programado, formato 24 horas"
+                              items={availableScheduleHours}
+                              value={selectedScheduleHour}
+                              onPick={hour => {
+                                scheduleEdited.current = true;
+                                const firstMinute = availableScheduleTimes.find(time => time.slice(0, 2) === hour)?.slice(3, 5);
+                                if (!firstMinute) return;
+                                setScheduledLocal(`${selectedScheduleDate}T${hour}:${firstMinute}`);
+                                setScheduleError('');
+                              }}
+                              renderItem={hour => hour}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="mb-1 text-center text-[9px] font-bold uppercase tracking-[0.12em] text-neutral-400">Minutos · 10 min</p>
+                            <SnapWheelPicker
+                              label="Minutos del pedido programado, en intervalos de diez"
+                              items={availableScheduleMinutes}
+                              value={selectedScheduleTime.slice(3, 5)}
+                              onPick={minute => {
+                                scheduleEdited.current = true;
+                                setScheduledLocal(`${selectedScheduleDate}T${selectedScheduleHour}:${minute}`);
+                                setScheduleError('');
+                              }}
+                              renderItem={minute => minute}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="rounded-xl bg-neutral-50 px-3 py-2.5 text-xs leading-relaxed text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300">
+                          Elige una fecha disponible para ver sus horarios.
+                        </p>
+                      )}
+                    </div>
+
+                    <p id="scheduled-order-help" className="px-0.5 text-[9px] leading-snug text-neutral-500 dark:text-zinc-400">
+                      Desde 30 min después de abrir; el cierre limita las horas disponibles.
+                    </p>
+                    {(scheduleError || liveScheduleError) && (
+                      <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                        {scheduleError || liveScheduleError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                  <div className="p-4 pt-2">
+                    <button type="button" onClick={() => {
+                      const scheduled = scheduledDateFromLocalInput(scheduledLocal);
+                      const error = scheduled ? scheduledTimeError(scheduled.toISOString(), operatingHours) : 'Selecciona una fecha y hora válida.';
+                      if (error) { setScheduleError(error); return; }
+                      setScheduleModalOpen(false);
+                      onProceedToCheckout(scheduled!.toISOString());
+                    }} disabled={!scheduledLocal || Boolean(liveScheduleError)}
+                      className="min-h-12 w-full rounded-xl bg-[var(--wl-action)] px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500">
+                      Continuar con este horario
+                    </button>
+                  </div>
+                </dialog>
+                </>
               )}
 
               <div className="grid gap-2 sm:grid-cols-[0.9fr_1.1fr]">
@@ -447,13 +654,12 @@ export default memo(function CartDrawer({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!isRestaurantOpen) {
-                      const selected = new Date(scheduledLocal);
-                      if (!scheduledLocal || Number.isNaN(selected.getTime()) || selected.getTime() < Date.now() + 15 * 60_000) return;
+                     if (!isRestaurantOpen) {
+                       setScheduleModalOpen(true);
+                       return;
                     }
-                    onProceedToCheckout(!isRestaurantOpen ? new Date(scheduledLocal).toISOString() : undefined);
+                    onProceedToCheckout();
                   }}
-                  disabled={!isRestaurantOpen && (!scheduledLocal || new Date(scheduledLocal).getTime() < Date.now() + 15 * 60_000)}
                   className="group flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[var(--wl-action)] px-4 text-sm font-bold text-white shadow-[0_5px_16px_-4px_rgba(187,10,14,0.35)] transition-colors hover:bg-[var(--wl-action-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400 disabled:shadow-none dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500"
                 >
                   <span className="flex items-center justify-center gap-2">

@@ -19,11 +19,22 @@ export async function expireReviewedOrders(fastify: FastifyInstance) {
   for (const order of orders) {
     try {
       await updateOrderStatusByRestaurant({ prisma, restaurantUserId: order.restaurant.userId, orderId: order.id, nextStatus: OrderStatus.REJECTED, trackingNote: 'Pedido rechazado automáticamente: venció el plazo de cinco minutos.' });
-      await dequeueRestaurantOrder(order.restaurant.id, order.id);
+      const { nextOrderId, queueLength } = await dequeueRestaurantOrder(order.restaurant.id, order.id);
       const payload = { orderId: order.id, status: OrderStatus.REJECTED };
       const context = { requestId: crypto.randomUUID(), orderId: order.id };
       emitNotification(fastify.io, order.customer.userId, 'CUSTOMER', 'order:rejected', payload, context);
       emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:rejected', payload, context);
+      if (nextOrderId && queueLength > 0) {
+        emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:queue-next',
+          { orderId: nextOrderId, queueLength }, { requestId: context.requestId, orderId: nextOrderId });
+      }
+      await sendPushNotification(order.customer.userId, {
+        title: 'Pedido no aceptado a tiempo',
+        body: 'El restaurante no respondió a tiempo y tu pedido fue rechazado.',
+        icon: '/app-icon-192.png',
+        badge: '/badge.png',
+        data: { orderId: order.id, event: 'order:rejected', url: `/?orderId=${order.id}` },
+      }).catch(error => logger.error('[OrderReview] No se pudo avisar al cliente', { orderId: order.id, error }));
     } catch (error) {
       if ((error as { statusCode?: number }).statusCode !== 409) logger.error('[OrderReview] No se pudo vencer el pedido', { orderId: order.id, error });
     }
@@ -141,9 +152,13 @@ export function startOrderTimeoutJob(fastify: FastifyInstance) {
       // zset sin TTL por un dequeue fallido, bloquearía el timeout de todos
       // los pedidos posteriores de ese restaurante. dequeueRestaurantOrder es
       // idempotente, así que es seguro usarlo también como barrido.
-      for (const [restaurantId, orders] of ordersByRestaurant) {
-        const pendingIds = new Set(orders.map((o) => o.id));
+      for (const restaurantId of ordersByRestaurant.keys()) {
         const inQueue = await getRestaurantQueue(restaurantId);
+        const pendingInQueue = await prisma.order.findMany({
+          where: { restaurantId, status: OrderStatus.PENDING, id: { in: inQueue.map(entry => entry.orderId) } },
+          select: { id: true },
+        });
+        const pendingIds = new Set(pendingInQueue.map(order => order.id));
         for (const entry of inQueue) {
           if (!pendingIds.has(entry.orderId)) {
             logger.info(`[OrderTimeoutJob] Barrido: desencolando ${entry.orderId} que ya no está PENDING (restaurante ${restaurantId}).`);

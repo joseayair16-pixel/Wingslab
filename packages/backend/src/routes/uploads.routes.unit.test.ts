@@ -90,8 +90,24 @@ describe('upload endpoint role and content validation', () => {
   });
 
   test('applies a 30/minute per-account upload quota without blocking another account', async () => {
-    for (let count = 0; count < 30; count += 1) {
-      const response = await app.inject({
+    // The limiter uses a minute bucket derived from Date.now(). Keep the full
+    // request burst in one bucket even if a slow CI run crosses a wall-clock
+    // minute boundary.
+    const dateNow = jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1, 12, 0));
+    try {
+      for (let count = 0; count < 30; count += 1) {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/uploads/images',
+          headers: {
+            'x-audit-role': UserRole.CUSTOMER,
+            'x-audit-user': 'synthetic-quota-user-a',
+          },
+          payload: { kind: 'customer-avatar', source: validJpeg },
+        });
+        expect(response.statusCode).toBe(200);
+      }
+      const limited = await app.inject({
         method: 'POST',
         url: '/uploads/images',
         headers: {
@@ -100,28 +116,20 @@ describe('upload endpoint role and content validation', () => {
         },
         payload: { kind: 'customer-avatar', source: validJpeg },
       });
-      expect(response.statusCode).toBe(200);
+      const otherUser = await app.inject({
+        method: 'POST',
+        url: '/uploads/images',
+        headers: {
+          'x-audit-role': UserRole.CUSTOMER,
+          'x-audit-user': 'synthetic-quota-user-b',
+        },
+        payload: { kind: 'customer-avatar', source: validJpeg },
+      });
+      expect(limited.statusCode).toBe(429);
+      expect(otherUser.statusCode).toBe(200);
+    } finally {
+      dateNow.mockRestore();
     }
-    const limited = await app.inject({
-      method: 'POST',
-      url: '/uploads/images',
-      headers: {
-        'x-audit-role': UserRole.CUSTOMER,
-        'x-audit-user': 'synthetic-quota-user-a',
-      },
-      payload: { kind: 'customer-avatar', source: validJpeg },
-    });
-    const otherUser = await app.inject({
-      method: 'POST',
-      url: '/uploads/images',
-      headers: {
-        'x-audit-role': UserRole.CUSTOMER,
-        'x-audit-user': 'synthetic-quota-user-b',
-      },
-      payload: { kind: 'customer-avatar', source: validJpeg },
-    });
-    expect(limited.statusCode).toBe(429);
-    expect(otherUser.statusCode).toBe(200);
   });
 });
 

@@ -78,6 +78,7 @@ async function computeRestaurantRings(desired: RingDescriptor[]): Promise<void> 
       id: true,
       orderReference: true,
       createdAt: true,
+      scheduledDeliveryAt: true,
       paymentMethod: true,
       restaurantId: true,
       restaurant: { select: { userId: true, businessType: true, name: true } },
@@ -102,7 +103,9 @@ async function computeRestaurantRings(desired: RingDescriptor[]): Promise<void> 
       firstId = null;
     }
 
-    const active = orders.find((o) => o.id === firstId) ?? orders[0];
+    // Un programado aún no liberado no debe activar la alarma por el fallback
+    // usado para pedidos inmediatos huérfanos de Redis.
+    const active = orders.find((o) => o.id === firstId) ?? orders.find(o => !o.scheduledDeliveryAt);
     if (!active) continue;
 
     let activeSinceMs: number | null = null;

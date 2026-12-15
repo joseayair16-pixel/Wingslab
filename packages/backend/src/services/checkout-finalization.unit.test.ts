@@ -60,3 +60,25 @@ test('un pago acreditado transfiere el regalo reservado al pedido una sola vez',
     expect(tx.order.create.mock.calls[0][0].data.items.create).toContainEqual(expect.objectContaining({ productId: 'gift', unitPrice: 0 }));
   } finally { reserve.mockRestore(); }
 });
+
+test('conserva la hora programada en el pedido pagado', async () => {
+  const scheduled = new Date(Date.now() + 4 * 60 * 60_000).toISOString();
+  const opening = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+  const order = { id: 'scheduled-order' };
+  const intent = { customerId: 'customer', restaurantId: 'restaurant', amountCents: 14000, snapshot: {
+    fulfillmentType: 'DELIVERY', subtotal: 140, taxAmount: 0, serviceFee: 0, deliveryFee: 0, promoDiscountAmount: 0,
+    etaMs: 600000, scheduledDeliveryAt: scheduled, scheduledShiftOpensAt: opening,
+    items: [{ productId: 'product', quantity: 1, unitPrice: 140, subtotal: 140, sellBy: 'UNIT', options: [] }],
+  } };
+  const tx = {
+    $queryRawUnsafe: jest.fn(), $queryRaw: jest.fn(),
+    checkoutPaymentIntent: { updateMany: jest.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(intent), findUnique: jest.fn().mockResolvedValue({ state: 'ORDER_CREATED' }) },
+    order: { aggregate: jest.fn().mockResolvedValue({ _max: { dailyCounter: 0 } }), create: jest.fn().mockResolvedValue(order), findUniqueOrThrow: jest.fn().mockResolvedValue(order) },
+    customer: { update: jest.fn() }, kitchenOrderOutbox: { create: jest.fn() },
+  };
+  const db = { $transaction: jest.fn(fn => fn(tx)) } as unknown as PrismaClient;
+  await expect(finalizeVerifiedCustomerCheckout(db, 'intent')).resolves.toEqual({ order, isDuplicate: false });
+  expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    scheduledDeliveryAt: new Date(scheduled), scheduledShiftOpensAt: new Date(opening), estimatedDeliveryTime: new Date(scheduled),
+  }) }));
+});

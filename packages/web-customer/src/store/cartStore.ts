@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { GUEST_CART_OWNER, cartOwnerForUser, cartStorageKey, planCartOwnerSwitch } from '../lib/cart-owner';
 import { transactCart } from '../lib/cart-transaction';
+import { createCartIndexedDbLock } from '../lib/cart-indexeddb-lock';
 
 export type CartItemOption = {
   id: string;
@@ -110,8 +111,12 @@ function decodeLegacy(raw: string): CartSnapshot {
 function storage(): Storage | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 }
-function locks(): LockManager | null {
-  try { return typeof navigator === 'undefined' ? null : navigator.locks ?? null; } catch { return null; }
+function locks(): { request<T>(name: string, callback: () => T): Promise<T> } | null {
+  try {
+    if (typeof navigator === 'undefined') return null;
+    if (navigator.locks) return navigator.locks;
+    return typeof indexedDB === 'undefined' ? null : createCartIndexedDbLock(indexedDB);
+  } catch { return null; }
 }
 function ownerCart(registry: Registry, owner: string): CartSnapshot {
   return Object.prototype.hasOwnProperty.call(registry.owners, owner) ? registry.owners[owner] : empty();

@@ -1,10 +1,16 @@
 'use client';
 import { getWingslabApiUrl, getWingslabSocketUrl, getWingslabCustomerUrl, wingslabExternalServicesEnabled, WINGSLAB_BUSINESS,
-  AUTOMATIC_ORDER_DECISIONS_ENABLED, restaurantOrderActionAllowed,
+  restaurantOrderActionAllowed,
   restaurantOrderTargetStatus, CATEGORY_ICON_LIBRARY, CATEGORY_ICON_GROUPS, filterCategoryIcons } from '@sadel/shared';
 import { createOrderSyncGate, createOrderActionFlight, mergeConfirmedOrder, reconcileOrders } from '../lib/order-sync';
 import { OrderHistory } from '../components/sections/OrderHistory';
-import { incomingOrderDisposition } from '../lib/incoming-order-policy';
+import { reviewQueueIds, type ReviewQueueInfo } from '../lib/review-queue';
+import { scheduledPanelReviewMessage, type ScheduledPanelReview } from '../lib/scheduled-panel-review';
+import {
+  mexicoCityDateInputValue,
+  mexicoCityTimeInputValue,
+  mexicoCityWallTimeToDate,
+} from '../lib/mexico-city-time';
 import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
@@ -19,6 +25,7 @@ import { ReassignDriver } from '../components/sections/ReassignDriver';
 import { ReleaseDriver } from '../components/sections/ReleaseDriver';
 import { AssignDriver } from '../components/sections/AssignDriver';
 import { DeliveryAssignmentChoice } from '../components/DeliveryAssignmentChoice';
+import ManualReviewPanel from '../components/ManualReviewPanel';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -225,6 +232,8 @@ type OperatingHourItem = {
 };
 
 type OrderItem = {
+  scheduledReview?: ScheduledPanelReview | null;
+  reviewQueue?: { queued: boolean | null; position: number | null; eligible: boolean | null } | null;
   dailyCounter?: number | null;
   id: string;
   updatedAt?: string;
@@ -438,6 +447,7 @@ type SuccessResponse<T> = {
   success: true;
   data: T;
 };
+type OrdersResponse = SuccessResponse<OrderItem[]> & { reviewQueue?: ReviewQueueInfo | null };
 
 type ToastItem = {
   id: string;
@@ -1088,7 +1098,7 @@ export default function Home() {
   const [refreshingOrders, setRefreshingOrders] = useState(false);
   const refreshOrdersFlightRef = useRef(false);
   const ordersLoadFlightRef = useRef<Promise<boolean> | null>(null);
-  const ordersRequestFlightRef = useRef<Promise<SuccessResponse<OrderItem[]>> | null>(null);
+  const ordersRequestFlightRef = useRef<Promise<OrdersResponse> | null>(null);
   const dashboardLoadInFlightRef = useRef(false);
   const ordersSyncGateRef = useRef(createOrderSyncGate());
   const orderActionFlightRef = useRef(createOrderActionFlight());
@@ -2001,16 +2011,16 @@ export default function Home() {
   const apiRequestRef = useRef(apiRequest);
   apiRequestRef.current = apiRequest;
 
-  const fetchOrders = useCallback((): Promise<SuccessResponse<OrderItem[]>> => {
+  const fetchOrders = useCallback((): Promise<OrdersResponse> => {
     if (ordersRequestFlightRef.current) return ordersRequestFlightRef.current;
-    let sharedRequest: Promise<SuccessResponse<OrderItem[]>>;
+    let sharedRequest: Promise<OrdersResponse>;
     // El controlador debe ser nuevo en cada intento y cubrir también la lectura
     // del cuerpo. Solo se reintenta este GET, nunca acciones sobre pedidos.
     const attempt = async () => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
       try {
-        return await apiRequestRef.current<SuccessResponse<OrderItem[]>>({
+        return await apiRequestRef.current<OrdersResponse>({
           apiBase,
           path: '/restaurant-panel/pedidos',
           token,
@@ -2471,7 +2481,7 @@ export default function Home() {
   const queuedPendingOrders = queuedPendingOrderIds
     .map((orderId) => pendingIncomingOrderMap.get(orderId))
     .filter((order): order is OrderItem => Boolean(order));
-  const activeIncomingOrder = queuedPendingOrders[0] || null;
+  const activeIncomingOrder = incomingOrderQueue[0] ? pendingIncomingOrderMap.get(incomingOrderQueue[0]) || null : null;
   useEffect(() => {
     setConfirmIncomingRejectId(null);
   }, [activeIncomingOrder?.id]);
@@ -2499,7 +2509,7 @@ export default function Home() {
     document.addEventListener('visibilitychange', start);
     return () => { active = false; window.clearInterval(retry); document.removeEventListener('visibilitychange', start); };
   }, [apiBase, token, incomingId]);
-  const waitingIncomingOrders = queuedPendingOrders.slice(1);
+  const waitingIncomingOrders = queuedPendingOrders.filter(order => order.id !== activeIncomingOrder?.id);
   const acceptancePromptOrder =
     (acceptancePromptOrderId ? orders.find((order) => order.id === acceptancePromptOrderId) : null) || null;
   const handoverPromptOrder =
@@ -2707,6 +2717,7 @@ export default function Home() {
           }
           if (ordersSyncGateRef.current.current(ordersTicket)) {
             setOrders(current => reconcileOrders(current, data.data));
+            setIncomingOrderQueue(reviewQueueIds(data.reviewQueue, data.data));
             data.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
             setOrderSyncError('');
           }
@@ -2741,9 +2752,7 @@ export default function Home() {
       setProfile(profileData.data);
       setProfileLoadState('ready');
       if (ordersSyncGateRef.current.current(ordersTicket)) {
-        setOrders(current => ordersSyncGateRef.current.current(ordersTicket) ? reconcileOrders(current, ordersData.data) : current);
-        ordersData.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
-        setOrderSyncError('');
+        // La instantánea de pedidos y cola ya se aplicó al resolver fetchOrders.
       }
       // Detectar llegadas de repartidor desde datos de la API
       {
@@ -2812,6 +2821,7 @@ export default function Home() {
       setProfile(null);
       setProfileLoadState('error');
       if (dashboardOrdersFailed && ordersSyncGateRef.current.current(ordersTicket)) {
+        setIncomingOrderQueue([]);
         setOrderSyncError('No se pudieron sincronizar los pedidos. Se conservan los últimos datos confirmados.');
       }
       setProducts([]);
@@ -2854,6 +2864,7 @@ export default function Home() {
         if (!ordersData.success || !Array.isArray(ordersData.data)) throw new Error('Respuesta de pedidos no válida.');
         if (!ordersSyncGateRef.current.current(ticket)) return false;
         setOrders(current => ordersSyncGateRef.current.current(ticket) ? reconcileOrders(current, ordersData.data) : current);
+        setIncomingOrderQueue(reviewQueueIds(ordersData.reviewQueue, ordersData.data));
         ordersData.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
         setOrderSyncError('');
         const arrived: Record<string, true> = {};
@@ -2862,6 +2873,7 @@ export default function Home() {
         return true;
       } catch (requestError) {
         if (ordersSyncGateRef.current.current(ticket)) {
+          setIncomingOrderQueue([]);
           const reason = getRequestErrorMessage(requestError, 'No hubo respuesta del servidor.');
           setOrderSyncError(`No se pudieron sincronizar los pedidos: ${reason} Se muestran los últimos datos confirmados. Intentaremos actualizar de nuevo automáticamente.`);
         }
@@ -3003,6 +3015,14 @@ export default function Home() {
   loadDashboardCurrentRef.current = loadDashboard;
   const loadOrdersOnlyCurrentRef = useRef(loadOrdersOnly);
   loadOrdersOnlyCurrentRef.current = loadOrdersOnly;
+  const refreshReviewQueueAfterEvent = async () => {
+    ordersSyncGateRef.current.invalidate();
+    setIncomingOrderQueue([]);
+    // Un GET iniciado antes del evento puede traer una instantánea anterior.
+    const inFlight = ordersLoadFlightRef.current || ordersRequestFlightRef.current;
+    if (inFlight) await inFlight.catch(() => undefined);
+    await loadOrdersOnly();
+  };
   const playIncomingAlertCurrentRef = useRef(playIncomingOrderAlert);
   playIncomingAlertCurrentRef.current = playIncomingOrderAlert;
   const playOverdueAlertCurrentRef = useRef(playOverdueAlert);
@@ -3026,7 +3046,7 @@ export default function Home() {
     }
     // Al conectar/reconectar solo se refrescan pedidos: el perfil y el catálogo
     // no necesitan una carga completa por cada reconexión del socket.
-    void loadOrdersOnly();
+    void refreshReviewQueueAfterEvent();
   };
 
   handleLiveEventRef.current = (eventName: any, payload: any) => {
@@ -3036,6 +3056,9 @@ export default function Home() {
     const liveEventKey = buildLiveEventKey(eventName, payload);
 
     if (seenLiveEventKeysRef.current.has(liveEventKey)) {
+      if (['order:created', 'order:queue-next', 'order:accepted', 'order:rejected'].includes(eventName)) {
+        void refreshReviewQueueAfterEvent();
+      }
       if (process.env.NODE_ENV !== 'production') {
         debugLog('[Socket] Evento duplicado ignorado. Key:', liveEventKey);
       }
@@ -3048,10 +3071,10 @@ export default function Home() {
       if (first) seenLiveEventKeysRef.current.delete(first);
     }
 
-    if (['order:accepted', 'order:rejected', 'order:preparing', 'order:ready', 'order:delivery-assigned', 'order:in-transit', 'order:delivered', 'order:driver-arrived'].includes(eventName)) {
+    if (['order:queue-next', 'order:accepted', 'order:rejected', 'order:preparing', 'order:ready', 'order:delivery-assigned', 'order:in-transit', 'order:delivered', 'order:driver-arrived'].includes(eventName)) {
       // Another tab of this restaurant committed the change: re-read the
       // authoritative list instead of trusting a partial payload.
-      void loadOrdersOnly();
+      void refreshReviewQueueAfterEvent();
       return;
     }
 
@@ -3062,9 +3085,7 @@ export default function Home() {
       // Una consulta ya iniciada puede haber tomado su instantánea antes del
       // pedido. Esperarla y volver a consultar evita perder el aviso hasta el
       // siguiente sondeo de respaldo.
-      const inFlight = ordersLoadFlightRef.current;
-      if (inFlight) void inFlight.then(() => loadOrdersOnly());
-      else void loadOrdersOnly();
+      void refreshReviewQueueAfterEvent();
     }
 
     if (eventName === 'order:driver-arrived-restaurant' && payload.orderId) {
@@ -3252,6 +3273,15 @@ export default function Home() {
       void loadOrdersOnlyCurrentRef.current();
     });
 
+    // Un pedido programado aparece en la lista de inmediato, pero NO entra en
+    // la cola de revisión hasta que el backend lo libera al abrir el negocio.
+    socket.on('order:scheduled', (payload: { dailyCounter?: number | null } | undefined) => {
+      pushToast('info', 'Pedido programado 📅', Number.isSafeInteger(payload?.dailyCounter) && (payload?.dailyCounter ?? 0) > 0
+        ? `Pedido #${payload!.dailyCounter} programado. Aparecerá en tu lista de pedidos.`
+        : 'Tienes un nuevo pedido programado. Aparecerá en tu lista de pedidos.');
+      void loadOrdersOnlyCurrentRef.current();
+    });
+
 
     // Zombie socket detection: si no se reciben eventos en 90s, refrescar datos
     let lastEventTime = Date.now();
@@ -3346,66 +3376,6 @@ export default function Home() {
       reset();
     };
   }, []);
-
-  useEffect(() => {
-    if (!pendingIncomingOrders.length) {
-      if (incomingOrderQueue.length > 0) {
-        setIncomingOrderQueue([]);
-      }
-      return;
-    }
-
-    const sortedQueue = [...incomingOrderQueue]
-      .filter((orderId) => pendingIncomingOrderMap.has(orderId))
-      .sort((left, right) => {
-        const leftOrder = pendingIncomingOrderMap.get(left);
-        const rightOrder = pendingIncomingOrderMap.get(right);
-        return new Date(leftOrder?.createdAt || 0).getTime() - new Date(rightOrder?.createdAt || 0).getTime() || (left < right ? -1 : left > right ? 1 : 0);
-      });
-
-    if (sortedQueue.length !== incomingOrderQueue.length || sortedQueue.some((orderId, index) => orderId !== incomingOrderQueue[index])) {
-      setIncomingOrderQueue(sortedQueue);
-    }
-  }, [incomingOrderQueue, pendingIncomingOrderMap, pendingIncomingOrders.length]);
-
-  useEffect(() => {
-    if (!orders.length) {
-      return;
-    }
-
-    const now = Date.now();
-    const pendingOrders = pendingIncomingOrders;
-
-    for (const order of pendingOrders) {
-      const createdAtMs = new Date(order.createdAt).getTime();
-      const isStoreOrder = profile?.businessType && profile.businessType !== 'RESTAURANT';
-      const decisionWindow = isStoreOrder ? 8 * 60 * 1000 : 2 * 60 * 1000;
-      const expiresAtMs = createdAtMs + decisionWindow;
-
-      const disposition = incomingOrderDisposition({
-        resolved: resolvedIncomingOrderIdsRef.current.includes(order.id),
-        prompted: promptedIncomingOrderIdsRef.current.includes(order.id),
-        automaticDecisions: AUTOMATIC_ORDER_DECISIONS_ENABLED,
-        expiresAt: expiresAtMs,
-        now,
-      });
-      if (disposition === 'reject') {
-        if (!autoRejectingOrderIdsRef.current.includes(order.id)) {
-          autoRejectingOrderIdsRef.current = [...autoRejectingOrderIdsRef.current.slice(-29), order.id];
-          resolvedIncomingOrderIdsRef.current = [...resolvedIncomingOrderIdsRef.current.slice(-79), order.id];
-          setIncomingOrderQueue((current) => current.filter((queuedId) => queuedId !== order.id));
-          void runOrderActionRef.current(order.id, 'reject', { silentSuccess: true, preserveFailedAction: false });
-        }
-        continue;
-      }
-
-      if (disposition === 'ignore') continue;
-
-      promptedIncomingOrderIdsRef.current = [...promptedIncomingOrderIdsRef.current.slice(-79), order.id];
-      setIncomingOrderQueue((current) => (current.includes(order.id) ? current : [...current, order.id]));
-
-    }
-  }, [orders, pendingIncomingOrders, profile?.businessType]);
 
   const activeIncomingOrderId = activeIncomingOrder?.id;
   useEffect(() => {
@@ -3579,8 +3549,10 @@ export default function Home() {
     const preparationTimeMinutes = options?.preparationTimeMinutes;
     const scheduledDeliveryAt = options?.scheduledDeliveryAt;
 
-    resolvedIncomingOrderIdsRef.current = [...resolvedIncomingOrderIdsRef.current.slice(-79), orderId];
-    setIncomingOrderQueue((current) => current.filter((queuedId) => queuedId !== orderId));
+    if (actionKey === 'accept' || actionKey === 'reject') {
+      ordersSyncGateRef.current.invalidate();
+      setIncomingOrderQueue([]);
+    }
 
     // Optimistic UI: al solicitar apoyo, el panel de "esperando respuesta" debe
     // aparecer de inmediato (el evento de socket puede tardar o no llegar).
@@ -3728,7 +3700,7 @@ export default function Home() {
         });
       }
 
-      await loadOrdersOnly();
+      await refreshReviewQueueAfterEvent();
       if (actionKey === 'accept') {
         setAcceptancePromptOrderId(null);
       } else if (actionKey === 'handover') {
@@ -3739,7 +3711,7 @@ export default function Home() {
         silentSuccess && actionKey === 'reject'
           ? 'El pedido vencido se rechazo automaticamente.'
           : actionKey === 'accept'
-            ? `Pedido aceptado. Preparacion estimada: ${preparationTimeMinutes ?? 15} min.`
+            ? options?.customerScheduled ? 'Pedido programado aceptado con la hora solicitada por el cliente.' : `Pedido aceptado. Preparacion estimada: ${preparationTimeMinutes ?? 15} min.`
             : action.successMessage
       );
       setLastFailedAction(null);
@@ -3750,7 +3722,7 @@ export default function Home() {
         silentSuccess && actionKey === 'reject'
           ? 'Se rechazo automaticamente un pedido pendiente al vencer los 2 minutos.'
           : actionKey === 'accept'
-            ? `El cliente ya verá una entrega estimada con ${preparationTimeMinutes ?? 15} min de preparacion.`
+            ? options?.customerScheduled ? 'Se conservó la hora solicitada por el cliente.' : `El cliente ya verá una entrega estimada con ${preparationTimeMinutes ?? 15} min de preparacion.`
             : action.successMessage
       );
       return true;
@@ -3816,7 +3788,7 @@ export default function Home() {
       }
       promptedIncomingOrderIdsRef.current = promptedIncomingOrderIdsRef.current.filter((id) => id !== orderId);
       resolvedIncomingOrderIdsRef.current = resolvedIncomingOrderIdsRef.current.filter((id) => id !== orderId);
-      setIncomingOrderQueue((current) => (current.includes(orderId) ? current : [orderId, ...current]));
+      void refreshReviewQueueAfterEvent();
       pushToast(
         'error',
         isTransientRequestError(requestError) ? 'Fallo transitorio' : `Fallo al ${action.label.toLowerCase()}`,
@@ -5705,9 +5677,9 @@ export default function Home() {
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-600"></span>
                     </span>
                     <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-red-700">
-                      {activeIncomingOrder.scheduledDeliveryAt && !activeIncomingOrder.scheduledDeliveryCustomerAcceptedAt ? 'Pedido programado' : 'Nuevo pedido'}
+                      {activeIncomingOrder.scheduledDeliveryAt ? 'Pedido programado' : 'Nuevo pedido'}
                     </p>
-                    {activeIncomingOrder.scheduledDeliveryAt && !activeIncomingOrder.scheduledDeliveryCustomerAcceptedAt && (
+                    {activeIncomingOrder.scheduledDeliveryAt && (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
                         Hora solicitada: {new Date(activeIncomingOrder.scheduledDeliveryAt).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                       </span>
@@ -6156,16 +6128,20 @@ export default function Home() {
       ) : null}
 
       {activeIncomingOrder && confirmIncomingRejectId === activeIncomingOrder.id && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 py-5" role="dialog" aria-modal="true" aria-labelledby="confirm-incoming-reject-title" aria-describedby="confirm-incoming-reject-description">
-          <div className="w-full max-w-sm rounded-[24px] bg-white p-5 shadow-2xl sm:p-6">
-            <h2 id="confirm-incoming-reject-title" className="text-lg font-extrabold text-neutral-950">¿Rechazar este pedido?</h2>
-            <p id="confirm-incoming-reject-description" className="mt-2 text-sm leading-6 text-neutral-600">El cliente será informado del rechazo. Confirma si deseas continuar.</p>
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-incoming-reject-title" aria-describedby="confirm-incoming-reject-description" onKeyDown={event => { if (event.key === 'Escape' && !activeActionKey) setConfirmIncomingRejectId(null); }}>
+          <div className="w-full max-w-sm rounded-[28px] border border-black/5 bg-white p-6 shadow-[0_28px_90px_rgba(15,15,15,0.3)] dark:border-neutral-700 dark:bg-neutral-900">
+            <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-[20px] border border-red-100 bg-red-50 text-[#bb0a0e] shadow-[0_8px_24px_rgba(187,10,14,0.10)] dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+              <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <p className="text-center text-[10px] font-extrabold uppercase tracking-[0.15em] text-[#bb0a0e] dark:text-red-300">Confirmación de pedido</p>
+            <h2 id="confirm-incoming-reject-title" className="mt-2 text-center text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">¿Rechazar este pedido?</h2>
+            <p id="confirm-incoming-reject-description" className="mt-2 text-center text-sm leading-6 text-neutral-600 dark:text-neutral-300">El cliente será informado del rechazo. Confirma si deseas continuar.</p>
             <div className="mt-5 flex gap-2">
-              <button type="button" autoFocus onClick={() => setConfirmIncomingRejectId(null)} className="min-h-12 flex-1 rounded-2xl border border-neutral-300 px-3 text-sm font-bold text-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700">Volver</button>
+              <button type="button" autoFocus onClick={() => setConfirmIncomingRejectId(null)} className="min-h-12 flex-1 rounded-2xl border border-neutral-300 bg-white px-3 text-sm font-bold text-neutral-700 transition hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700">Volver</button>
               <button type="button" disabled={Boolean(activeActionKey)} onClick={() => {
                 setConfirmIncomingRejectId(null);
                 void runOrderAction(activeIncomingOrder.id, 'reject');
-              }} className="min-h-12 flex-1 rounded-2xl bg-red-700 px-3 text-sm font-bold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50">Sí, rechazar</button>
+              }} className="min-h-12 flex-1 rounded-2xl bg-[#bb0a0e] px-3 text-sm font-bold text-white transition hover:bg-[#a2080c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50">Sí, rechazar</button>
             </div>
           </div>
         </div>
@@ -6468,7 +6444,7 @@ export default function Home() {
                     }
                   }}
                   disabled={Boolean(activeActionKey) || Boolean(handoverPromptOrder.handoverPin && handoverPinInput.length < 4)}
-                  className="rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-emerald-300"
+                  className="rounded-full bg-[#bb0a0e] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a2080c] disabled:cursor-not-allowed disabled:bg-red-300"
                 >
                   {activeActionKey === `${handoverPromptOrder.id}:handover` ? 'Procesando...' : 'Confirmar entrega'}
                 </button>
@@ -6631,7 +6607,7 @@ export default function Home() {
                       setActiveActionKey(null);
                     }
                   }}
-                  className="rounded-full bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-emerald-300"
+                  className="rounded-full bg-[#bb0a0e] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a2080c] disabled:cursor-not-allowed disabled:bg-red-300"
                 >
                   {activeActionKey === `${pickupConfirmOrder.id}:marcarRecogido`
                     ? 'Procesando...'
@@ -6654,7 +6630,7 @@ export default function Home() {
         >
           <div className="w-full max-w-[620px] rounded-[24px] bg-white shadow-[0_28px_90px_rgba(15,15,15,0.34)]">
             <div className="border-b border-black/10 px-5 py-4 sm:px-6">
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-sky-600">Aceptar pedido</p>
+              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-[#bb0a0e]">Aceptar pedido</p>
               <h3 id="accept-order-title" className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-neutral-950">
                 Define el tiempo estimado de preparación
               </h3>
@@ -6672,8 +6648,8 @@ export default function Home() {
                     type="button"
                     onClick={() => setSelectedPreparationTime(preset.value)}
                     className={`grid gap-1 border px-4 py-4 text-left transition ${selectedPreparationTime === preset.value
-                      ? 'border-sky-500 bg-sky-50'
-                      : 'border-black/10 bg-white hover:border-sky-200 hover:bg-sky-50/50'
+                      ? 'border-[#bb0a0e] bg-red-50'
+                      : 'border-black/10 bg-white hover:border-red-200 hover:bg-red-50/50'
                       }`}
                   >
                     <span className="text-base font-semibold text-neutral-950">{preset.label}</span>
@@ -6713,7 +6689,7 @@ export default function Home() {
                     });
                   }}
                   disabled={Boolean(activeActionKey)}
-                  className="rounded-full bg-sky-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-sky-300"
+                  className="rounded-full bg-[#bb0a0e] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a2080c] disabled:cursor-not-allowed disabled:bg-red-300"
                 >
                   {activeActionKey === `${acceptancePromptOrder.id}:accept`
                     ? 'Confirmando aceptacion...'
@@ -6725,25 +6701,21 @@ export default function Home() {
         </div>
       ) : null}
       {showSaveSuccessModal ? (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto p-4" role="dialog" aria-modal="true" aria-labelledby="save-success-title" aria-describedby="save-success-description" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setShowSaveSuccessModal(false); } }}>
-          <div
-            className="fixed inset-0 bg-neutral-950/55 backdrop-blur-sm"
-            onClick={() => setShowSaveSuccessModal(false)}
-          />
-          <div className="relative my-auto w-full max-w-[400px] overflow-hidden rounded-[28px] border border-white/80 bg-white p-6 text-center shadow-[0_28px_90px_rgba(15,15,15,0.3)] sm:p-8 dark:border-neutral-700 dark:bg-neutral-900">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-emerald-50/80 to-transparent dark:from-emerald-950/30" />
-            <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[22px] border border-emerald-100 bg-white text-emerald-600 shadow-[0_8px_24px_rgba(5,150,105,0.12)] ring-8 ring-emerald-50/80 dark:border-emerald-800/60 dark:bg-neutral-900 dark:text-emerald-400 dark:ring-emerald-950/40">
+        <div className="wl-confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="save-success-title" aria-describedby="save-success-description" onClick={event => { if (event.target === event.currentTarget) setShowSaveSuccessModal(false); }} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setShowSaveSuccessModal(false); } }}>
+          <div className="wl-confirm-card" onClick={event => event.stopPropagation()}>
+            <div className="wl-confirm-check" aria-hidden="true">
               <Check className="h-8 w-8" strokeWidth={2.5} aria-hidden="true" />
             </div>
-            <h3 id="save-success-title" className="relative mt-7 text-xl font-bold tracking-tight text-neutral-900 dark:text-white">Cambios guardados</h3>
-            <p id="save-success-description" className="relative mx-auto mt-2 max-w-[280px] text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+            <p className="wl-confirm-eyebrow">Configuración del restaurante</p>
+            <h3 id="save-success-title" className="wl-confirm-title">Cambios guardados</h3>
+            <p id="save-success-description" className="wl-confirm-description">
               Tus cambios se guardaron correctamente.
             </p>
             <button
               type="button"
               autoFocus
               onClick={() => setShowSaveSuccessModal(false)}
-              className="relative mt-7 min-h-12 w-full rounded-2xl bg-neutral-900 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-neutral-300 active:scale-[0.98] dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:ring-neutral-600"
+              className="wl-confirm-primary"
             >
               Entendido
             </button>
@@ -6751,16 +6723,10 @@ export default function Home() {
         </div>
       ) : null}
       {statusToast ? (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={() => setStatusToast(null)} />
-          <div className="relative w-full max-w-sm rounded-[32px] bg-white p-7 text-center shadow-[0_28px_90px_rgba(15,15,15,0.34)] border border-black/5 animate-in zoom-in-95 fade-in duration-300">
-            <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ring-8 ${
-              statusToast.type === 'open' ? 'bg-sky-50 text-sky-500 ring-sky-50/50' :
-              statusToast.type === 'close' ? 'bg-neutral-100 text-neutral-500 ring-neutral-100/50' :
-              statusToast.type === 'pause' ? 'bg-amber-50 text-amber-500 ring-amber-50/50' :
-              'bg-emerald-50 text-emerald-500 ring-emerald-50/50'
-            }`}>
-              <svg className="h-8 w-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <div className="wl-confirm-overlay" role="status" aria-live="polite" onClick={() => setStatusToast(null)}>
+          <div className="wl-confirm-card" onClick={event => event.stopPropagation()}>
+            <span className="wl-confirm-check" aria-hidden="true">
+              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 {statusToast.type === 'open' ? (
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 ) : statusToast.type === 'close' ? (
@@ -6771,9 +6737,10 @@ export default function Home() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
                 )}
               </svg>
-            </div>
-            <h3 className="mt-5 text-xl font-bold tracking-tight text-neutral-900">{statusToast.title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-neutral-500">{statusToast.description}</p>
+            </span>
+            <p className="wl-confirm-eyebrow">Estado del negocio</p>
+            <h3 className="wl-confirm-title">{statusToast.title}</h3>
+            <p className="wl-confirm-description">{statusToast.description}</p>
           </div>
         </div>
       ) : null}
@@ -7411,20 +7378,6 @@ export default function Home() {
                       <div className="sm:col-span-2 mt-2">
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
                           <div className="flex-1 space-y-4">
-                            <Field
-                              label="URL de Fotografía"
-                              value={productDraft.image}
-                              onChange={(value) => {
-                                setProductImageValidationError('');
-                                setProductDraft((current) => ({
-                                  ...current,
-                                  image: value,
-                                  images: current.images.length > 0 ? [value, ...current.images.slice(1)] : [value],
-                                }));
-                              }}
-                              placeholder="https://ejemplo.com/imagen.jpg"
-                              inputMode="url"
-                            />
                             {productImageValidationError ? (
                               <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
                                 {productImageValidationError}
@@ -9287,6 +9240,7 @@ export default function Home() {
                 ) : null}
 
                 {(activeSection === 'settings' || (activeSection === 'store' && !profile && !loading)) ? (
+                  <>
                   <SettingsSection
                     profile={profile}
                     setProfile={setProfile}
@@ -9335,6 +9289,8 @@ export default function Home() {
                     TextAreaField={TextAreaField}
                     ToggleField={ToggleField}
                   />
+                    <ManualReviewPanel apiBase={apiBase} token={token || ''} />
+                  </>
                 ) : null}
               </div>
             </div>
@@ -9342,8 +9298,14 @@ export default function Home() {
 
             {selectedOrderForEtaExtension ? (() => {
               const isStore = profile?.businessType && profile.businessType !== 'RESTAURANT';
-              const remainingMs = getPreparationRemainingMs(selectedOrderForEtaExtension, kitchenClockNow);
-              const isUrgent = isPreparationTimeUrgent(selectedOrderForEtaExtension, kitchenClockNow);
+              const isScheduledOrder = Boolean(selectedOrderForEtaExtension.scheduledDeliveryAt);
+              const scheduledRemainingMs = isScheduledOrder
+                ? new Date(selectedOrderForEtaExtension.scheduledDeliveryAt!).getTime() - kitchenClockNow
+                : null;
+              const remainingMs = isScheduledOrder
+                ? scheduledRemainingMs
+                : getPreparationRemainingMs(selectedOrderForEtaExtension, kitchenClockNow);
+              const isUrgent = typeof remainingMs === 'number' && remainingMs <= 2 * 60 * 1000;
               const orderLabel = (selectedOrderForEtaExtension as any).dailyCounter
                 ? `#${String((selectedOrderForEtaExtension as any).dailyCounter).padStart(2, '0')}`
                 : selectedOrderForEtaExtension.orderReference.slice(-6);
@@ -9364,9 +9326,13 @@ export default function Home() {
                     <div className="wl-eta-header">
                       <span className="wl-eta-icon"><Clock aria-hidden="true" /></span>
                       <div className="wl-eta-heading">
-                        <p>{isStore ? 'Entrega programada' : 'Tiempo de preparación'}</p>
+                        <p>{isStore || isScheduledOrder ? 'Entrega programada' : 'Tiempo de preparación'}</p>
                         <h3 id="extend-eta-title">
-                          {isStore ? `Reprogramar entrega ${orderLabel}` : `Agregar tiempo a ${orderLabel}`}
+                          {isStore
+                            ? `Reprogramar entrega ${orderLabel}`
+                            : isScheduledOrder
+                              ? `Retrasar entrega ${orderLabel}`
+                              : `Agregar tiempo a ${orderLabel}`}
                         </h3>
                       </div>
                       <button
@@ -9382,11 +9348,17 @@ export default function Home() {
                     <div className={`wl-eta-status ${isUrgent && !isStore ? 'is-urgent' : ''}`}>
                       {!isStore && (
                         <>
-                          <p className="wl-eta-status-label">Tiempo restante</p>
-                          <p className="wl-eta-countdown">
-                            <CountdownText order={selectedOrderForEtaExtension} />
+                          <p className="wl-eta-status-label">
+                            {isScheduledOrder ? 'Tiempo hasta la entrega acordada' : 'Tiempo restante'}
                           </p>
-                          {typeof remainingMs === 'number' && remainingMs <= 2 * 60 * 1000 && remainingMs > 0 ? (
+                          <p className="wl-eta-countdown">
+                            {isScheduledOrder && typeof remainingMs === 'number'
+                              ? remainingMs <= 0
+                                ? `Entrega atrasada hace ${Math.max(1, Math.floor(Math.abs(remainingMs) / 60000))} min`
+                                : `${Math.max(1, Math.ceil(remainingMs / 60000))} min para la entrega`
+                              : <CountdownText order={selectedOrderForEtaExtension} />}
+                          </p>
+                          {!isScheduledOrder && typeof remainingMs === 'number' && remainingMs <= 2 * 60 * 1000 && remainingMs > 0 ? (
                             <p className="wl-eta-warning">El tiempo está por agotarse. Agrega minutos si cocina lo necesita.</p>
                           ) : null}
                         </>
@@ -9399,7 +9371,7 @@ export default function Home() {
                               <label className="text-[10px] font-bold uppercase tracking-wider opacity-70">Nueva fecha</label>
                               <input
                                 type="date"
-                                value={rescheduleDate || (selectedOrderForEtaExtension.estimatedDeliveryTime ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime).toISOString().split('T')[0] : '')}
+                                value={rescheduleDate || (selectedOrderForEtaExtension.estimatedDeliveryTime ? mexicoCityDateInputValue(new Date(selectedOrderForEtaExtension.estimatedDeliveryTime)) : '')}
                                 onChange={(e) => setRescheduleDate(e.target.value)}
                                 className="mt-1 w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-900 outline-none transition focus:border-black/20"
                               />
@@ -9408,7 +9380,7 @@ export default function Home() {
                               <label className="text-[10px] font-bold uppercase tracking-wider opacity-70">Nueva hora</label>
                               <input
                                 type="time"
-                                value={rescheduleTime || (selectedOrderForEtaExtension.estimatedDeliveryTime ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime).toTimeString().slice(0, 5) : '')}
+                                value={rescheduleTime || (selectedOrderForEtaExtension.estimatedDeliveryTime ? mexicoCityTimeInputValue(new Date(selectedOrderForEtaExtension.estimatedDeliveryTime)) : '')}
                                 onChange={(e) => setRescheduleTime(e.target.value)}
                                 className="mt-1 w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-900 outline-none transition focus:border-black/20"
                               />
@@ -9418,11 +9390,14 @@ export default function Home() {
                             type="button"
                             disabled={activeActionKey === `${selectedOrderForEtaExtension.id}:reprogram`}
                             onClick={async () => {
-                              const defaultDate = selectedOrderForEtaExtension.estimatedDeliveryTime ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
-                              const defaultTime = selectedOrderForEtaExtension.estimatedDeliveryTime ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime).toTimeString().slice(0, 5) : new Date().toTimeString().slice(0, 5);
+                              const eta = selectedOrderForEtaExtension.estimatedDeliveryTime
+                                ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime)
+                                : new Date();
+                              const defaultDate = mexicoCityDateInputValue(eta);
+                              const defaultTime = mexicoCityTimeInputValue(eta);
                               const dateStr = rescheduleDate || defaultDate;
                               const timeStr = rescheduleTime || defaultTime;
-                              const newDateTime = new Date(`${dateStr}T${timeStr}`);
+                              const newDateTime = mexicoCityWallTimeToDate(dateStr, timeStr);
                               const currentEta = selectedOrderForEtaExtension.estimatedDeliveryTime ? new Date(selectedOrderForEtaExtension.estimatedDeliveryTime).getTime() : Date.now();
                               if (Math.abs(newDateTime.getTime() - currentEta) < 60000) {
                                 setSelectedOrderForEtaExtension(null);
@@ -9441,7 +9416,7 @@ export default function Home() {
                                   fallbackMessage: 'No se pudo reprogramar la entrega.',
                                 });
                                 await loadOrdersOnly();
-                                pushToast('success', 'Entrega reprogramada', `Nueva entrega programada para ${newDateTime.toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}.`);
+                                pushToast('success', 'Entrega reprogramada', `Nueva entrega programada para ${newDateTime.toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'short', timeStyle: 'short' })}.`);
                                 setRescheduleDate('');
                                 setRescheduleTime('');
                                 setSelectedOrderForEtaExtension(null);
@@ -9459,13 +9434,14 @@ export default function Home() {
                         </div>
                       ) : (
                         <p className="wl-eta-estimate">
-                          Hora estimada para el cliente: <strong>{formatShortTime(selectedOrderForEtaExtension.estimatedDeliveryTime)}</strong>
+                          {isScheduledOrder ? 'Entrega acordada: ' : 'Hora estimada para el cliente: '}
+                          <strong>{formatDate(selectedOrderForEtaExtension.scheduledDeliveryAt || selectedOrderForEtaExtension.estimatedDeliveryTime || selectedOrderForEtaExtension.createdAt)}</strong>
                           {selectedOrderForEtaExtension.etaExtendedMinutes ? ` · +${selectedOrderForEtaExtension.etaExtendedMinutes} min acumulados` : ''}
                         </p>
                       )}
                     </div>
 
-                    <div className="wl-eta-options-heading"><strong>Agregar tiempo</strong><span>Se aplica al elegir una opción</span></div>
+                    <div className="wl-eta-options-heading"><strong>{isScheduledOrder ? 'Retrasar entrega' : 'Agregar tiempo'}</strong><span>Elige cuánto añadir</span></div>
                     <div className="wl-eta-options">
                       {[5, 10, 15, 20].map((minutes) => (
                         <button
@@ -9489,7 +9465,9 @@ export default function Home() {
                     </div>
 
                     <p className="wl-eta-note">
-                      El cliente verá la nueva hora estimada y se registrará el ajuste en el seguimiento del pedido.
+                      {isScheduledOrder
+                        ? 'La nueva hora acordada se actualizará para el cliente y se registrará en el seguimiento.'
+                        : 'El cliente verá la nueva hora estimada y se registrará el ajuste en el seguimiento del pedido.'}
                     </p>
                   </div>
                 </div>
@@ -10655,7 +10633,7 @@ function getRestaurantActions(
 ): Array<keyof typeof restaurantActionMap> {
   const status = order.status;
   if (status === 'PENDING') {
-    return ['accept'];
+    return ['accept', 'reject'];
   }
 
   if (status === 'CONFIRMED') {
@@ -10941,17 +10919,6 @@ function isPrepCountdownRelevant(order: OrderItem, nowMs: number) {
   return new Date(order.scheduledDeliveryAt).getTime() - nowMs <= prepMs + 30 * 60 * 1000;
 }
 
-function formatShortTime(date?: string | null) {
-  if (!date) {
-    return 'Calculando';
-  }
-
-  return new Intl.DateTimeFormat('es-MX', {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(date));
-}
-
 function calculateEstimatedArrivalPreview(
   preparationTimeMinutes: PreparationPresetMinutes,
   deliveryWindowMinutes: number
@@ -11216,11 +11183,15 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
   const { state: orderAssignments, refresh: refreshAssignments, previousAssignments } = useOrderAssignments(apiBase, token, !!profile?.hasOwnDelivery && ordersView === 'current');
   const [choiceOrderId, setChoiceOrderId] = useState<string | null>(null);
   const [assignOrderId, setAssignOrderId] = useState<string | null>(null);
+  const [rejectPromptOrderId, setRejectPromptOrderId] = useState<string | null>(null);
   const [checkingQr, setCheckingQr] = useState(false);
   const qrFlight = useRef(false);
   const choiceEpoch = useRef(0);
   const choiceOrder = periodOrders.find((order: OrderItem) => order.id === choiceOrderId) || (selectedOrderForTicket?.id === choiceOrderId ? selectedOrderForTicket : null);
   const assignOrder = periodOrders.find((order: OrderItem) => order.id === assignOrderId) || (selectedOrderForTicket?.id === assignOrderId ? selectedOrderForTicket : null);
+  const rejectPromptOrder = periodOrders.find((order: OrderItem) => order.id === rejectPromptOrderId)
+    || visibleOrders.find((order: OrderItem) => order.id === rejectPromptOrderId)
+    || (selectedOrderForTicket?.id === rejectPromptOrderId ? selectedOrderForTicket : null);
   const { uncertainAssignments, setUncertainAssignments, onGenerateAssignmentQr, onRefreshAssignmentOrders } = props;
   const [reassign, setReassign] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
   const [release, setRelease] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
@@ -11348,6 +11319,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       <div className="wl-orders-list space-y-2">
                         {(selectedOrderForTicket && !visibleOrders.some((order: OrderItem) => order.id === selectedOrderForTicket.id) ? [...visibleOrders, selectedOrderForTicket] : visibleOrders).map((order: OrderItem) => {
                           const detailOnly = order === selectedOrderForTicket && !visibleOrders.some((entry: OrderItem) => entry.id === order.id);
+                          const scheduledReviewMessage = order.status === 'PENDING' ? scheduledPanelReviewMessage(order.scheduledReview) : null;
                           const isHelper = order.restaurantId !== profile?.id;
                           const hasOwnDelivery = order.restaurant?.hasOwnDelivery ?? profile?.hasOwnDelivery ?? false;
                           const isSupported = order.notes?.includes('[ApoyoId:');
@@ -11389,7 +11361,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                             : summaryAssignment ? `Repartidor: ${summaryAssignment.driverName}`
                             : hasOwnDelivery && !isHelper && !order.supportRestaurantId && !order.driver && orderAssignments.state === 'ready' && ['PREPARING', 'READY'].includes(order.status) ? 'Sin repartidor asignado'
                             : null;
-                          const prepCountdown = (profile?.businessType === 'RESTAURANT' || (order.preparationTimeMinutes && order.preparationTimeMinutes > 1)) && ['CONFIRMED', 'PREPARING'].includes(order.status) && isPrepCountdownRelevant(order, kitchenClockNow) && (() => {
+                          const prepCountdown = !order.scheduledDeliveryAt && (profile?.businessType === 'RESTAURANT' || (order.preparationTimeMinutes && order.preparationTimeMinutes > 1)) && ['CONFIRMED', 'PREPARING'].includes(order.status) && isPrepCountdownRelevant(order, kitchenClockNow) && (() => {
                             const remainingMs = getPreparationRemainingMs(order, kitchenClockNow);
                             if (remainingMs !== null && remainingMs <= 0) return null;
                             return (
@@ -11430,7 +11402,8 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   <span className="wl-order-summary-primary"><span className="wl-order-summary-top"><strong className="wl-order-number">{order.dailyCounter ? `#${String(order.dailyCounter).padStart(2, '0')}` : 'Número no disponible'}</strong><StatusBadge status={order.status} /></span><span className="wl-order-summary-date"><Clock aria-hidden="true" />{summaryDate}</span></span>
                                   <span className="wl-order-summary-person"><strong><User aria-hidden="true" />{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong><span><span className={`wl-order-fulfillment ${order.fulfillmentType === 'PICKUP' ? 'is-pickup' : ''}`}>{order.fulfillmentType === 'PICKUP' ? 'Pick up' : order.fulfillmentType === 'DELIVERY' ? 'Envío' : 'Tipo no disponible'}</span><span>{productCount} {productCount === 1 ? 'producto' : 'productos'}</span></span>{deliveryLabel && <span className="wl-order-summary-driver"><Bike aria-hidden="true" />{deliveryLabel}</span>}</span>
                                   <span className="wl-order-summary-billing"><strong><span className="sr-only">Total: </span>{formatCurrency(order.totalAmount)}</strong><span className="wl-order-payment">{paymentSummary}</span></span>
-                                  <span className="wl-order-summary-time">{preparationActive && hasDeadline ? (order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />Programado: {formatDate(order.scheduledDeliveryAt)}</span> : <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span>) : null}{isLate && order.scheduledDeliveryAt && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}{(order as any).cancellationRequestedAt && !(order as any).cancelledBy && preparationActive && <span className="wl-order-summary-alert">Cancelación solicitada</span>}</span>
+                                  {scheduledReviewMessage && <span className="wl-order-summary-alert">Programado: revisión manual necesaria</span>}
+                                  <span className="wl-order-summary-time">{order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />{order.fulfillmentType === 'PICKUP' ? 'Recogida programada' : 'Entrega programada'}: {formatDate(order.scheduledDeliveryAt)}</span> : preparationActive && hasDeadline ? <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span> : null}{isLate && order.scheduledDeliveryAt && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}{(order as any).cancellationRequestedAt && !(order as any).cancelledBy && preparationActive && <span className="wl-order-summary-alert">Cancelación solicitada</span>}</span>
                                   <span className="wl-order-expand"><ArrowRight aria-hidden="true" /><span className="sr-only">Abrir detalle del pedido</span></span>
                                 </button>}
                                 {orderModalId === order.id && <div className="wl-comanda-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedOrderForTicket(null); }}>
@@ -11450,6 +11423,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   </div>
                                   <div className="wl-comanda-content">
                                     {activeTicketTab === 'chat' ? renderTicketChat(order) : <>
+                                    {scheduledReviewMessage && <p role="status" className="m-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">{scheduledReviewMessage}</p>}
                                     <TicketReading order={order} prepCountdown={prepCountdown} />
                                     {hasOwnDelivery && order.fulfillmentType !== 'PICKUP' && !order.driver && !order.supportRestaurant?.name && ['PREPARING', 'READY', 'IN_TRANSIT'].includes(order.status) && token && (
                                       <TicketDeliveryAssignment result={assignment.result} retry={assignment.retry}
@@ -11645,23 +11619,33 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                           event.stopPropagation();
                                           setSelectedOrderForEtaExtension(order);
                                         }}
-                                        className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-500 px-3 py-2.5 text-white shadow-[0_8px_20px_rgba(225,29,72,0.2)] animate-pulse transition hover:bg-rose-600 active:scale-95"
+                                        className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-left text-rose-900 shadow-sm transition hover:border-rose-300 hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 active:scale-[0.99] dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-100 dark:hover:bg-rose-950/50"
                                       >
                                         <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                                        <div className="flex flex-col items-center">
-                                          <span className="text-xs font-black uppercase tracking-wider text-center">Pedido rezagado</span>
-                                          <span className="text-[10px] font-bold opacity-90">Atrasado {overdueMinutes} min · Toca para reprogramar</span>
-                                        </div>
+                                         <div className="flex min-w-0 flex-1 flex-col">
+                                           <span className="text-xs font-extrabold">Retraso de entrega</span>
+                                           <span className="mt-0.5 text-[11px] font-medium opacity-80">Atrasado {overdueMinutes} min · Ajustar horario</span>
+                                         </div>
+                                         <span className="shrink-0 rounded-lg bg-rose-600 px-3 py-2 text-[11px] font-bold text-white shadow-sm dark:bg-rose-500">Revisar</span>
 </button>
                                      );
                                    }
                                    if (validStatus && order.scheduledDeliveryAt && !isDelayed) {
                                      const scheduledTime = new Date(order.scheduledDeliveryAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
                                      return (
-                                       <div className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-sky-100 bg-sky-50/70 px-3 py-2.5 text-xs font-semibold text-sky-800">
-                                         <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-                                         <span>{order.fulfillmentType === 'PICKUP' ? 'Recogida programada' : 'Entrega programada'} · {scheduledTime}</span>
-                                       </div>
+                                        <button
+                                          type="button"
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            setSelectedOrderForEtaExtension(order);
+                                          }}
+                                          aria-label={`Modificar la entrega programada para ${scheduledTime}`}
+                                          title="Toca para agregar tiempo o reprogramar"
+                                          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-sky-100 bg-sky-50/70 px-3 py-2.5 text-xs font-semibold text-sky-800 transition hover:border-sky-200 hover:bg-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 active:scale-[0.99] dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200 dark:hover:bg-sky-950/50"
+                                        >
+                                          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
+                                          <span>{order.fulfillmentType === 'PICKUP' ? 'Recogida programada' : 'Entrega programada'} · {scheduledTime} · Ajustar</span>
+                                        </button>
                                      );
                                    }
                                    return null;
@@ -11944,7 +11928,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   {!isHelper && hasOwnDelivery && order.restaurantId === profile?.id && (canAssignDriver(order, orderAssignments, uncertainAssignments[order.id]) || (orderAssignments.state === 'loading' && previousAssignments && canAssignDriver(order, { state: 'ready', assignments: previousAssignments }, uncertainAssignments[order.id]))) && (
                                     <button type="button" onClick={() => setChoiceOrderId(order.id)} disabled={orderAssignments.state !== 'ready'} className="wl-order-action-assign min-h-11 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Asignar reparto</button>
                                   )}
-                                  {!hasOwnDelivery && ((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && order.status === 'READY' && !order.driver) && (
+                                  {!hasOwnDelivery && ((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && order.status === 'READY' && !order.driver && !order.deliveredByRestaurant) && (
                                     <button
                                       type="button"
                                       onClick={() => void runOrderAction(order.id, 'asumirReparto')}
@@ -11954,7 +11938,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                       {activeActionKey === `${order.id}:asumirReparto` ? 'Procesando...' : 'Generar QR de reparto'}
                                     </button>
                                   )}
-                                  {order.status === 'IN_TRANSIT' && !isHelper && !order.supportRestaurantId && (hasOwnDelivery || !order.driver) && (
+                                  {['READY', 'IN_TRANSIT'].includes(order.status) && order.deliveredByRestaurant && !isHelper && !order.supportRestaurantId && (hasOwnDelivery || !order.driver) && (
                                     <button
                                       type="button"
                                       onClick={async () => {
@@ -12029,7 +12013,9 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   {/* Botones de Accion (solo para pedidos propios; las entregas de apoyo usan el QR) */}
                                   {!isHelper && authorizedActionButtons.length > 0 ? (
                                     <div className="wl-order-detail-action-group">
-                                      {authorizedActionButtons.map((actionKey) => {
+                                      {[...authorizedActionButtons].sort((a, b) =>
+                                        a === 'accept' && b === 'reject' ? 1 : a === 'reject' && b === 'accept' ? -1 : 0
+                                      ).map((actionKey) => {
                                         const action = restaurantActionMap[actionKey];
                                         const isBusy = activeActionKey === `${order.id}:${actionKey}`;
                                         const tone =
@@ -12047,6 +12033,8 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                             onClick={() => {
                                               if (actionKey === 'accept') {
                                                 openAcceptOrderPrompt(order.id);
+                                              } else if (actionKey === 'reject') {
+                                                setRejectPromptOrderId(order.id);
                                               } else if (actionKey === 'handover') {
                                                 setHandoverPromptOrderId(order.id);
                                               } else if (actionKey === 'delivered') {
@@ -12086,6 +12074,32 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       </>
                     )}
                     </>}
-                  </section>
+                    {rejectPromptOrder && (
+                      <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="reject-order-title" aria-describedby="reject-order-description">
+                        <div className="w-full max-w-sm rounded-[28px] border border-black/5 bg-white p-6 shadow-[0_28px_90px_rgba(15,15,15,0.3)] dark:border-neutral-700 dark:bg-neutral-900">
+                          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-[20px] border border-red-100 bg-red-50 text-[#bb0a0e] shadow-[0_8px_24px_rgba(187,10,14,0.10)] dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                            <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+                          </div>
+                          <p className="text-center text-[10px] font-extrabold uppercase tracking-[0.15em] text-[#bb0a0e] dark:text-red-300">Confirmación de pedido</p>
+                          <h2 id="reject-order-title" className="mt-2 text-center text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">¿Rechazar {rejectPromptOrder.dailyCounter ? `el pedido #${rejectPromptOrder.dailyCounter}` : 'este pedido'}?</h2>
+                          <p id="reject-order-description" className="mt-2 text-center text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+                            {rejectPromptOrder.paymentMethod === 'CREDIT_CARD' && rejectPromptOrder.paymentStatus === 'COMPLETED'
+                              ? 'Se notificará al cliente y se encolará el reembolso del pago con tarjeta.'
+                              : 'Se notificará al cliente y el pedido quedará rechazado.'}
+                          </p>
+                          <div className="mt-5 flex gap-2">
+                            <button type="button" autoFocus onClick={() => setRejectPromptOrderId(null)} disabled={Boolean(activeActionKey)} className="min-h-12 flex-1 rounded-2xl border border-neutral-300 bg-white px-3 text-sm font-bold text-neutral-700 transition hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700">Volver</button>
+                            <button type="button" disabled={Boolean(activeActionKey)} onClick={() => {
+                              const orderId = rejectPromptOrder.id;
+                              setRejectPromptOrderId(null);
+                              void runOrderAction(orderId, 'reject');
+                            }} className="min-h-12 flex-1 rounded-2xl bg-[#bb0a0e] px-3 text-sm font-bold text-white transition hover:bg-[#a2080c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:opacity-50">
+                              {activeActionKey === `${rejectPromptOrder.id}:reject` ? 'Rechazando...' : 'Sí, rechazar'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                   </section>
   );
 });

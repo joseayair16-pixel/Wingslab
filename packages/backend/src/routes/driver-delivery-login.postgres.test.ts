@@ -119,30 +119,43 @@ describe('isolated PostgreSQL QR account HTTP integration', () => {
     expect((await req('POST', `${base}/claim`, other, { token })).statusCode).toBe(409);
     expect((await req('GET', `/public/delivery-ticket/${token}`, '')).statusCode).toBe(404);
     expect((await req('POST', `/public/delivery-ticket/${token}/llegue-restaurante`, '', {})).statusCode).toBe(404);
-    expect((await req('GET', `${base}/orders`)).json().data).toEqual([{ id: 'cash' }]);
+    const listedOrders = await req('GET', `${base}/orders`);
+    expect(listedOrders.statusCode).toBe(200);
+    expect(listedOrders.json().data).toEqual([{ id: 'cash', claimVersion: expect.any(String) }]);
+    expect(listedOrders.json().data[0].claimVersion).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
     const detail = await req('GET', `${base}/orders/cash`);
     expect(detail.statusCode).toBe(200);
     expect(detail.body).not.toMatch(/deliveryPin|handoverPin|pickupPin|1234|5678|9012/);
     expect((await req('GET', `${base}/orders/cash`, other)).statusCode).toBe(404);
-    expect((await req('POST', `${base}/orders/cash/start`, other, {})).statusCode).toBe(404);
-    const action = (name: string, payload: object = {}) => req('POST', `${base}/orders/cash/${name}`, auth, payload);
-    expect((await action('deliver', { cashReceived: true })).statusCode).toBe(409);
-    expect((await action('start')).statusCode).toBe(200);
-    expect((await action('location', { coords: [91, 1] })).statusCode).toBe(400);
-    expect((await action('location', { coords: [19.1, -99.1] })).statusCode).toBe(200);
+    const observedClaimVersion = listedOrders.json().data[0].claimVersion;
+    expect((await req('POST', `${base}/orders/cash/start`, other, { claimVersion: observedClaimVersion })).statusCode).toBe(404);
+    const cashAction = (name: string, payload: object = {}) =>
+      req('POST', `${base}/orders/cash/${name}`, auth, { claimVersion: observedClaimVersion, ...payload });
+    expect((await cashAction('deliver', { cashReceived: true })).statusCode).toBe(409);
+    expect((await cashAction('start')).statusCode).toBe(200);
+    expect((await cashAction('location', { coords: [91, 1] })).statusCode).toBe(400);
+    expect((await cashAction('location', { coords: [19.1, -99.1] })).statusCode).toBe(200);
     expect((await db.order.findUniqueOrThrow({ where: { id: 'cash' } })).lastDriverLatitude).toBe(19.1);
-    expect((await action('deliver', { cashReceived: true })).statusCode).toBe(409);
-    expect((await action('arrive')).statusCode).toBe(200);
-    expect((await action('deliver')).statusCode).toBe(400);
-    expect((await action('deliver', { cashReceived: true })).statusCode).toBe(200);
+    expect((await cashAction('deliver', { cashReceived: true })).statusCode).toBe(409);
+    expect((await cashAction('arrive')).statusCode).toBe(200);
+    expect((await cashAction('deliver')).statusCode).toBe(400);
+    expect((await cashAction('deliver', { cashReceived: true })).statusCode).toBe(200);
     expect(await db.$queryRaw`SELECT "actorUserId", "actorType"::text FROM "DeliveryConfirmationAudit" WHERE "orderId" = 'cash'`).toMatchObject([
       { actorUserId: 'driver1', actorType: 'AUTHENTICATED_DRIVER' }]);
     expect((await db.order.findUniqueOrThrow({ where: { id: 'cash' } })).paymentStatus).toBe('COMPLETED');
     expect(await db.deliveryToken.count({ where: { orderId: 'cash' } })).toBe(0);
-    expect((await action('deliver', { cashReceived: true })).statusCode).not.toBe(200);
+    expect((await cashAction('deliver', { cashReceived: true })).statusCode).not.toBe(200);
     expect(await db.$queryRaw`SELECT "orderId" FROM "DeliveryConfirmationAudit" WHERE "orderId" = 'cash'`).toHaveLength(1);
     expect((await req('POST', `${base}/claim`, auth, { token: token2 })).statusCode).toBe(200);
-    const cardAction = (name: string, payload: object = {}) => req('POST', `${base}/orders/card/${name}`, auth, payload);
+    const cardOrders = (await req('GET', `${base}/orders`)).json().data as Array<{ id: string; claimVersion: string }>;
+    const cardClaimVersion = cardOrders.find(order => order.id === 'card')?.claimVersion;
+    expect(cardClaimVersion).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    const cardAction = (name: string, payload: object = {}) =>
+      req('POST', `${base}/orders/card/${name}`, auth, { claimVersion: cardClaimVersion, ...payload });
     expect((await cardAction('start')).statusCode).toBe(200);
     expect((await cardAction('arrive')).statusCode).toBe(200);
     expect((await cardAction('deliver', { pin: '0000' })).statusCode).toBe(400);

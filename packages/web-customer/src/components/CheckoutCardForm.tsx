@@ -45,7 +45,7 @@ type Props = {
   savedCardsAvailable?: boolean;
 };
 type IntentStatus = { id: string; state: string; amountCents: number; expiresAt: string; declineReason?: string };
-type PaymentNotice = { kind: 'DECLINED' | 'EXPIRED'; code?: string };
+type PaymentNotice = { kind: 'DECLINED' | 'EXPIRED' | 'MANUAL_REVIEW'; code?: string };
 
 /** Safe, fixed copy. The provider's raw status_detail is never displayed or persisted here. */
 const DECLINE_COPY: Record<string, { title: string; body: string; hint: string }> = {
@@ -173,6 +173,15 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
     setPaymentNotice({ kind: 'EXPIRED' });
   }, []);
 
+  const showManualReview = useCallback(() => {
+    setPendingConfirmation(false);
+    intentRef.current = null;
+    setIntent(null);
+    setChallenge(null);
+    setMessage('');
+    setPaymentNotice({ kind: 'MANUAL_REVIEW' });
+  }, []);
+
   useEffect(() => {
     if (!challenge) return;
     const controller = new AbortController();
@@ -195,13 +204,14 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
         }
         if (status.state === 'DECLINED') { showDecline(status.declineReason); return; }
         if (status.state === 'EXPIRED') { showExpired(); return; }
+        if (status.state === 'MANUAL_REVIEW') { showManualReview(); return; }
       } catch { /* A failed status read is not a declined payment. */ }
       if (controller.signal.aborted) return;
       timer = setTimeout(check, Math.max(0, Math.min(5000, deadline - Date.now())));
     };
     timer = setTimeout(check, 5000);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [challenge, request, showDecline, showExpired]);
+  }, [challenge, request, showDecline, showExpired, showManualReview]);
 
   const settle = useCallback(async (current: IntentStatus) => {
     const deadline = Date.now() + 20_000;
@@ -213,10 +223,11 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
       if (status.state === 'VERIFIED' || status.state === 'ORDER_CREATED') { callbacksRef.current.onVerified(status.state); return; }
       if (status.state === 'DECLINED') { showDecline(status.declineReason); return; }
       if (status.state === 'EXPIRED') { showExpired(); return; }
+      if (status.state === 'MANUAL_REVIEW') { showManualReview(); return; }
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
     setPendingConfirmation(true);
-  }, [request, showDecline, showExpired]);
+  }, [request, showDecline, showExpired, showManualReview]);
 
   const submitToken = useCallback(async (data: CardFormData) => {
     const current = intentRef.current;
@@ -259,6 +270,7 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
       if (result.state === 'VERIFIED' || result.state === 'ORDER_CREATED') { callbacksRef.current.onVerified(result.state); return; }
       if (result.state === 'DECLINED') { showDecline(result.declineReason); return; }
       if (result.state === 'EXPIRED') { showExpired(); return; }
+      if (result.state === 'MANUAL_REVIEW') { showManualReview(); return; }
       await settle(result);
     } catch (error) {
       // A lost response may follow a successful charge, even on network or 5xx
@@ -271,7 +283,7 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
     } finally {
       setBusy(false);
     }
-  }, [request, settle, showDecline, showExpired, savedCard]);
+  }, [request, settle, showDecline, showExpired, showManualReview, savedCard]);
 
   useEffect(() => {
     if (!intent || !sdkReady || !window.MercadoPago) return;
@@ -558,23 +570,31 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
               <CreditCard className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
             </div>
             <h4 id="wl-card-notice-title" className="text-center text-lg font-bold tracking-tight text-neutral-900 dark:text-white">
-              {paymentNotice.kind === 'EXPIRED' ? 'Tiempo de pago agotado' : declineCopy(paymentNotice.code).title}
+              {paymentNotice.kind === 'MANUAL_REVIEW' ? 'Pago en revisión'
+                : paymentNotice.kind === 'EXPIRED' ? 'Tiempo de pago agotado'
+                  : declineCopy(paymentNotice.code).title}
             </h4>
             <p id="wl-card-notice-body" className="mt-3 text-center text-sm leading-relaxed text-neutral-600 dark:text-zinc-300">
-              {paymentNotice.kind === 'EXPIRED'
-                ? 'El tiempo para completar el pago terminó. Vuelve al checkout para iniciar uno nuevo.'
-                : declineCopy(paymentNotice.code).body}
+              {paymentNotice.kind === 'MANUAL_REVIEW'
+                ? 'Tu pago fue acreditado, pero la hora programada ya pasó. No se creó un pedido y el pago quedó registrado para revisión manual.'
+                : paymentNotice.kind === 'EXPIRED'
+                  ? 'El tiempo para completar el pago terminó. Vuelve al checkout para iniciar uno nuevo.'
+                  : declineCopy(paymentNotice.code).body}
             </p>
             <p className="mt-2 text-center text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">
-              {paymentNotice.kind === 'EXPIRED'
-                ? 'No se realizó ningún cobro.'
-                : declineCopy(paymentNotice.code).hint}
+              {paymentNotice.kind === 'MANUAL_REVIEW'
+                ? 'No vuelvas a pagar: tu pago ya quedó registrado.'
+                : paymentNotice.kind === 'EXPIRED'
+                  ? 'No se realizó ningún cobro.'
+                  : declineCopy(paymentNotice.code).hint}
             </p>
             <button type="button" onClick={() => setPaymentNotice(null)} className="mt-6 w-full rounded-full bg-[var(--accent)] px-4 py-3.5 text-sm font-bold text-white transition active:scale-[0.98]">
               Entendido
             </button>
             <p className="mt-3 text-center text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
-              Revisa tus pedidos antes de volver a pagar. No se realizó ningún cobro.
+              {paymentNotice.kind === 'MANUAL_REVIEW'
+                ? 'Conserva el comprobante de pago. No vuelvas a pagar este pedido.'
+                : 'Revisa tus pedidos antes de volver a pagar. No se realizó ningún cobro.'}
             </p>
           </section>
         </div>

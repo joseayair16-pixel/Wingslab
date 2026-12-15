@@ -60,12 +60,10 @@ describe('extendOrderPreparationTime — pedido programado', () => {
     expect(tx.order.update).toHaveBeenCalledTimes(1);
     const data = tx.order.update.mock.calls[0][0].data;
 
-    // La hora acordada debe desplazarse hacia adelante (no quedarse fija en el
-    // pasado, que era la causa del "rezagado" residual).
-    expect(data.scheduledDeliveryAt).toBeDefined();
-    expect(data.scheduledDeliveryAt.getTime()).toBeGreaterThan(
-      order.scheduledDeliveryAt.getTime()
-    );
+    // La cita se desplaza exactamente lo elegido, sin añadir retraso ni trayecto.
+    expect(data.scheduledDeliveryAt.getTime() - order.scheduledDeliveryAt.getTime()).toBe(10 * 60_000);
+    expect(data.etaExtendedMinutes).toBe(10);
+    expect(data.preparationTimeMinutes).toBe(order.preparationTimeMinutes + 10);
     // La ETA debe coincidir con la nueva hora acordada.
     expect(data.estimatedDeliveryTime.getTime()).toBe(data.scheduledDeliveryAt.getTime());
     // El estado de rezagado debe limpiarse.
@@ -73,6 +71,38 @@ describe('extendOrderPreparationTime — pedido programado', () => {
     expect(data.overdueAlertedAt).toBeNull();
     // El recordatorio previo se recalcula con la nueva hora.
     expect(data.scheduledReminderSentAt).toBeNull();
+  });
+
+  it('si la hora programada ya venció, suma exactamente los minutos elegidos a la hora acordada', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-14T10:00:00.000Z'));
+    try {
+      const order = makeScheduledOrder({
+        scheduledDeliveryAt: new Date('2026-12-14T09:50:00.000Z'),
+        estimatedDeliveryTime: new Date('2026-12-14T09:50:00.000Z'),
+        preparationDeadlineAt: new Date('2026-12-14T09:20:00.000Z'),
+      });
+      order.overdueAlertLevel = 2;
+      order.overdueAlertedAt = new Date('2026-12-14T09:55:00.000Z');
+      const { prisma, tx } = mockPrisma(order);
+
+      await extendOrderPreparationTime({
+        prisma,
+        restaurantUserId: 'rest-user-1',
+        orderId: order.id,
+        additionalMinutes: 5,
+      });
+
+      const data = tx.order.update.mock.calls[0][0].data;
+      expect(data.scheduledDeliveryAt.toISOString()).toBe('2026-12-14T09:55:00.000Z');
+      expect(data.estimatedDeliveryTime.toISOString()).toBe('2026-12-14T09:55:00.000Z');
+      expect(data.etaExtendedMinutes).toBe(5);
+      expect(data.preparationTimeMinutes).toBe(order.preparationTimeMinutes + 5);
+      expect(data.preparationDeadlineAt.getTime()).toBeLessThan(data.scheduledDeliveryAt.getTime());
+      expect(data.overdueAlertLevel).toBe(2);
+      expect(data.overdueAlertedAt).toEqual(order.overdueAlertedAt);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('sin fecha programada no toca scheduledDeliveryAt', async () => {

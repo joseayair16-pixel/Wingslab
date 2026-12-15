@@ -1,8 +1,17 @@
 import { OrderStatus, PaymentStatus, Prisma, PrismaClient } from '@prisma/client';
-import { PAYMENT_METHODS, PaymentMethod, type SupportedPaymentMethod } from '@sadel/shared';
+import {
+  PAYMENT_METHODS,
+  PaymentMethod,
+  isAllowedScheduledDay,
+  isAtLeastMinutesAfterShiftOpen,
+  isOnScheduledMinuteInterval,
+  isWithinScheduledBusinessHours,
+  type SupportedPaymentMethod,
+} from '@sadel/shared';
 import { AppError } from '../errors/app-error';
 import { assertRestaurantId, RESTAURANT_ID } from '../config/single-restaurant';
 import { ORDER_DECISION_ELIGIBLE } from './order-decision-window';
+import { scheduledShiftOpening } from './scheduled-shift';
 
 export function validateOptionSelection(groups: Array<{ id: string; name: string; minSelection: number; maxSelection: number; options: Array<{ id: string; isAvailable: boolean }> }>, selectedIds: string[]) {
   if (new Set(selectedIds).size !== selectedIds.length) throw new AppError(400, 'INVALID_OPTION_SELECTION', 'No puedes seleccionar una misma opción más de una vez.');
@@ -205,6 +214,8 @@ const paidSnapshotSchema = z.object({
   latitude: z.number().optional(), longitude: z.number().optional(), notes: z.string().optional(),
   subtotal: z.number(), taxAmount: z.number(), serviceFee: z.number(), deliveryFee: z.number(),
   deliveryDistanceKm: z.number().nullish(), promoDiscountAmount: z.number(), etaMs: z.number().nonnegative(),
+  scheduledDeliveryAt: z.string().datetime().optional(),
+  scheduledShiftOpensAt: z.string().datetime().optional(),
   promoCode: z.string().nullable().optional(), discountBreakdown: z.string().nullable().optional(),
   loyaltyReservation: z.object({ cardId: z.string(), discountCents: z.literal(0) }).optional(),
   items: z.array(z.object({ productId: z.string(), quantity: z.number().int().positive(), title: z.string().optional(), unitPrice: z.number(),
@@ -226,7 +237,7 @@ async function nextDailyOrderNumber(tx: Prisma.TransactionClient, restaurantId: 
 
 /** Convert an accredited reservation without charging or decrementing inventory again. */
 export async function finalizeVerifiedCustomerCheckout(prisma: PrismaClient, intentId: string) {
-  return prisma.$transaction(async tx => {
+  const result = await prisma.$transaction(async tx => {
     const initialIntent = await tx.checkoutPaymentIntent.findUniqueOrThrow({ where: { id: intentId }, select: { customerId: true } });
     await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))::text', `order-create:${initialIntent.customerId}`);
     const claimed = await tx.checkoutPaymentIntent.updateMany({
@@ -239,8 +250,18 @@ export async function finalizeVerifiedCustomerCheckout(prisma: PrismaClient, int
       return { order: await tx.order.findUniqueOrThrow({ where: { clientOrderKey }, select: customerCreatedOrderSelect }), isDuplicate: true };
     }
     const intent = await tx.checkoutPaymentIntent.findUniqueOrThrow({ where: { id: intentId } });
-    const { items, etaMs, loyaltyReservation, ...snapshot } = paidSnapshotSchema.parse(intent.snapshot);
-    const estimatedDeliveryTime = new Date(Date.now() + etaMs);
+    const { items, etaMs, loyaltyReservation, scheduledDeliveryAt, scheduledShiftOpensAt, ...snapshot } = paidSnapshotSchema.parse(intent.snapshot);
+    const scheduledFor = scheduledDeliveryAt ? new Date(scheduledDeliveryAt) : null;
+    if (scheduledFor && (!Number.isFinite(scheduledFor.getTime()) || scheduledFor.getTime() <= Date.now())) {
+      // El pago quedó acreditado pero la hora acordada ya pasó. No se crea un
+      // pedido operativo: queda para revisión manual sin volver a cobrar.
+      await tx.checkoutPaymentIntent.update({
+        where: { id: intentId },
+        data: { state: 'MANUAL_REVIEW', declineReason: 'SCHEDULED_TIME_ELAPSED' },
+      });
+      return { manualReview: true as const };
+    }
+    const estimatedDeliveryTime = scheduledFor ?? new Date(Date.now() + etaMs);
     const dailyCounter = await nextDailyOrderNumber(tx, intent.restaurantId);
     const order = await tx.order.create({
       data: {
@@ -248,7 +269,10 @@ export async function finalizeVerifiedCustomerCheckout(prisma: PrismaClient, int
         orderReference: generateOrderReference(), dailyCounter, clientOrderKey, totalAmount: intent.amountCents / 100,
         status: OrderStatus.PENDING, paymentMethod: PaymentMethod.CREDIT_CARD, paymentStatus: PaymentStatus.COMPLETED,
         pickupPin: snapshot.fulfillmentType === 'PICKUP' ? generateDeliveryPin() : null,
-        estimatedDeliveryTime, pickupReadyAt: snapshot.fulfillmentType === 'PICKUP' ? estimatedDeliveryTime : null,
+        estimatedDeliveryTime,
+        ...(scheduledFor ? { scheduledDeliveryAt: scheduledFor } : {}),
+        scheduledShiftOpensAt: scheduledFor && scheduledShiftOpensAt ? new Date(scheduledShiftOpensAt) : null,
+        pickupReadyAt: snapshot.fulfillmentType === 'PICKUP' ? estimatedDeliveryTime : null,
         items: { create: items.map(({ options, title: _title, ...item }) => ({ ...item,
           options: { create: options.map(({ id, name, price }) => ({ optionId: id, name, price })) },
         })) },
@@ -261,8 +285,12 @@ export async function finalizeVerifiedCustomerCheckout(prisma: PrismaClient, int
       data: { orderId: order.id, restaurantId: intent.restaurantId, orderCreatedAt: order.createdAt },
     });
     await tx.customer.update({ where: { id: intent.customerId }, data: { totalOrders: { increment: 1 } } });
-    return { order, isDuplicate: false };
+    return { order, isDuplicate: false as const };
   });
+  if ('manualReview' in result) {
+    throw new AppError(409, 'CHECKOUT_SCHEDULE_EXPIRED', 'La hora programada ya pasó. Tu pago quedó registrado para revisión manual.');
+  }
+  return result;
 }
 
 export async function createOrderForCustomer(params: OrderServiceParams) {
@@ -526,6 +554,7 @@ async function processCustomerOrder({
   }
 
   const requestedSchedule = input.scheduledDeliveryAt ? new Date(input.scheduledDeliveryAt) : null;
+  let shiftOpensAt: Date | null = null;
   if (requestedSchedule) {
     if (!Number.isFinite(requestedSchedule.getTime()) || requestedSchedule.getTime() < Date.now() + 15 * 60_000 ||
         requestedSchedule.getTime() > Date.now() + 14 * 24 * 60 * 60_000) {
@@ -537,33 +566,21 @@ async function processCustomerOrder({
     if (!restaurant.operatingHours?.length) {
       throw new AppError(409, 'SCHEDULE_NOT_CONFIGURED', 'El restaurante no tiene un horario configurado para aceptar pedidos programados.');
     }
-    {
-      const dateParts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Mexico_City',
-        weekday: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).formatToParts(requestedSchedule);
-      const values = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
-      const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-      const requestedDay = weekdays[values.weekday];
-      const requestedMinute = Number(values.hour) * 60 + Number(values.minute);
-      const parseMinutes = (time: string) => {
-        const [hours, minutes] = time.split(':').map(Number);
-        return hours * 60 + minutes;
-      };
-      const inConfiguredHours = restaurant.operatingHours.some(shift => {
-        if (shift.isClosed) return false;
-        const open = parseMinutes(shift.openTime);
-        const close = parseMinutes(shift.closeTime);
-        if (close > open) return shift.dayOfWeek === requestedDay && requestedMinute >= open && requestedMinute < close;
-        return (shift.dayOfWeek === requestedDay && requestedMinute >= open) ||
-          (shift.dayOfWeek === (requestedDay + 6) % 7 && requestedMinute < close);
-      });
-      if (!inConfiguredHours) {
-        throw new AppError(400, 'SCHEDULE_OUTSIDE_BUSINESS_HOURS', 'La hora elegida debe estar dentro del horario de atención.');
-      }
+    if (!isWithinScheduledBusinessHours(requestedSchedule, restaurant.operatingHours)) {
+      throw new AppError(400, 'SCHEDULE_OUTSIDE_BUSINESS_HOURS', 'La hora elegida debe estar dentro del horario de atención.');
+    }
+    if (!isAtLeastMinutesAfterShiftOpen(requestedSchedule, restaurant.operatingHours, 30)) {
+      throw new AppError(400, 'SCHEDULE_TOO_CLOSE_TO_OPENING', 'La hora programada debe ser al menos 30 minutos después de la apertura.');
+    }
+    if (!isOnScheduledMinuteInterval(requestedSchedule, 10)) {
+      throw new AppError(400, 'SCHEDULE_INVALID_MINUTE_INTERVAL', 'Elige minutos en intervalos de 10.');
+    }
+    if (!isAllowedScheduledDay(requestedSchedule, restaurant.operatingHours)) {
+      throw new AppError(400, 'SCHEDULE_DAY_NOT_ALLOWED', 'Solo puedes programar para hoy o el próximo día de apertura.');
+    }
+    shiftOpensAt = scheduledShiftOpening(requestedSchedule, restaurant.operatingHours);
+    if (!shiftOpensAt) {
+      throw new AppError(400, 'SCHEDULE_OUTSIDE_BUSINESS_HOURS', 'No se pudo determinar la apertura del turno elegido.');
     }
   }
 
@@ -1211,6 +1228,8 @@ async function processCustomerOrder({
           ...(loyalty?.eligible ? { loyaltyReservation: { cardId: loyalty.cardId, discountCents: 0 } } : {}),
           discountBreakdown: Object.keys(discountBreakdown).length ? JSON.stringify(discountBreakdown) : null,
           etaMs: Math.max(0, estimatedDeliveryTime.getTime() - Date.now()),
+          ...(requestedSchedule ? { scheduledDeliveryAt: requestedSchedule.toISOString() } : {}),
+          ...(shiftOpensAt ? { scheduledShiftOpensAt: shiftOpensAt.toISOString() } : {}),
         })) as Prisma.InputJsonObject;
         const intent = await reserveCheckoutPaymentInTransaction(tx, {
           customerId: customer.id, restaurantId: restaurant.id, requestKey: reservationKey, fingerprint: reservationFingerprint, amountCents, snapshot,
@@ -1257,6 +1276,7 @@ async function processCustomerOrder({
           paymentStatus: PaymentStatus.PENDING,
           estimatedDeliveryTime,
           scheduledDeliveryAt: requestedSchedule,
+          scheduledShiftOpensAt: shiftOpensAt,
           notes: input.notes,
           deliveryPreference: customer.deliveryPreference,
           items: {

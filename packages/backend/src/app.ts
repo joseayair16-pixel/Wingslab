@@ -41,6 +41,7 @@ import { reconcileSubmittedCheckoutPayments, sweepExpiredCheckoutPayments } from
 import { settleVerifiedCheckoutPayment } from './services/checkout-settlement.service';
 import { dispatchCheckoutKitchenOutbox } from './services/checkout-kitchen-outbox';
 import { processCheckoutRefundOutbox } from './services/checkout-refund-outbox';
+import { processManualReviewRefundOutbox } from './services/checkout-manual-review-refund-outbox';
 import { startOrderRingJob } from './jobs/order-ring.job';
 import { requestLifecycleLogLevel } from './utils/request-logging';
 
@@ -308,6 +309,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         });
         await processCheckoutRefundOutbox(prisma, process.env.WINGSLAB_MP_SANDBOX_ACCESS_TOKEN, (err, orderId) => {
           fastify.log.error({ err, orderId }, 'No se pudo confirmar un reembolso de tarjeta; se reintentará');
+        });
+        await processManualReviewRefundOutbox(prisma, process.env.WINGSLAB_MP_SANDBOX_ACCESS_TOKEN, (err, intentId) => {
+          fastify.log.error({ err, intentId }, 'No se pudo confirmar un reembolso en revisión manual; se reintentará');
         });
       }).catch(err => {
         fastify.log.error({ err }, 'No se pudieron procesar entregas de pedidos pagados');

@@ -52,10 +52,7 @@ mkdir "$scratch/migrations"
 cp packages/backend/prisma/schema.prisma "$scratch/schema.prisma"
 cp packages/backend/prisma/migrations/migration_lock.toml "$scratch/migrations/"
 for migration in packages/backend/prisma/migrations/*/; do
-  case "$(basename "$migration")" in
-    202611*|20261202000000_qr_delivery_claim|20261203000000_user_email_nullable|20261205000000_delivery_confirmation_audit|20261207000000_qr_claim_version|20261208000000_qr_claim_reassignment|20261209000000_qr_reassignment_audit|20261210000000_driver_account_sessions|20261211000000_driver_session_token_history|20261212000000_driver_history_index|20261213000000_delivery_release_audit|20261214000000_delivery_account_only_barrier)
-      cp -R "${migration%/}" "$scratch/migrations/" ;;
-  esac
+  cp -R "${migration%/}" "$scratch/migrations/"
 done
 cd "$scratch"
 env -i PATH="$PATH" HOME="$scratch" CHECKPOINT_DISABLE=1 WINGSLAB_DATABASE_URL="$database" \

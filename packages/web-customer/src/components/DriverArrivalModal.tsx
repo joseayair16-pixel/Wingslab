@@ -181,7 +181,9 @@ export default function DriverArrivalModal() {
     const getSocketToken = () => isSocketSession() ? readStoredSession('sadel.customer').token || '' : '';
     const socket = io(getWingslabSocketUrl(), {
       path: '/socket.io',
-      transports: ['websocket', 'polling'],
+      // Iniciar con polling y elevar a WebSocket: el backend admite el handshake
+      // HTTP aunque algunos proxies/dev setups no permitan el upgrade directo.
+      transports: ['polling', 'websocket'],
       autoConnect: true,
       reconnection: true,
       auth: { token: getSocketToken() },

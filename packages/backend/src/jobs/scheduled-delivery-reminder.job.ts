@@ -6,6 +6,7 @@ import { sendPushNotification } from '../services/notification.service';
 import { emitNotification } from '../services/socket.service';
 import { logger } from '../utils/logger';
 import { getBusinessRef } from '../utils/restaurant';
+import { restaurantOrderLabel } from '../services/restaurant-order-label';
 
 const REMINDER_WINDOW_MIN = 15;
 const PUSH_ICON_URL = process.env.PUSH_ICON_URL || '/icon.png';
@@ -70,8 +71,8 @@ export function startScheduledDeliveryReminderJob(fastify: FastifyInstance) {
           await sendPushNotification(order.restaurant.userId, {
             title: isPickup ? '🛍️ Recogida programada en 15 min' : '⏰ Entrega programada en 15 min',
             body: isPickup
-              ? `Pedido ${orderRef}: un cliente pasará a recoger a las ${timeLabel}. Tenlo listo o reprograma si es necesario.`
-              : `Pedido ${orderRef}: tienes una entrega acordada a las ${timeLabel}. Prepáralo o reprograma si es necesario.`,
+              ? `${restaurantOrderLabel(order.dailyCounter)}: un cliente pasará a recoger a las ${timeLabel}. Tenlo listo o reprograma si es necesario.`
+              : `${restaurantOrderLabel(order.dailyCounter)}: tienes una entrega acordada a las ${timeLabel}. Prepáralo o reprograma si es necesario.`,
             icon: PUSH_ICON_URL,
             badge: PUSH_ICON_URL,
             tag: `scheduled-reminder-${order.id}`,
@@ -92,6 +93,7 @@ export function startScheduledDeliveryReminderJob(fastify: FastifyInstance) {
             {
               orderId: order.id,
               orderReference: orderRef,
+              dailyCounter: order.dailyCounter,
               scheduledAt: order.scheduledDeliveryAt,
               minutesLeft: REMINDER_WINDOW_MIN,
               fulfillmentType: order.fulfillmentType,

@@ -295,7 +295,8 @@ export default function CustomerAccount() {
     const getSocketToken = () => readStoredSession(storageKey).token || token;
     const socket = io(getWingslabSocketUrl(), {
       auth: { token: getSocketToken() },
-      transports: ['websocket', 'polling'],
+      // Polling inicial con upgrade a WebSocket si la red lo permite.
+      transports: ['polling', 'websocket'],
       reconnection: true,
     });
     const handleReconnectAttempt = () => { socket.auth = { token: getSocketToken() }; };

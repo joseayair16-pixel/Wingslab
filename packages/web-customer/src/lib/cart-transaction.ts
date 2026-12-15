@@ -15,7 +15,7 @@ export type CartTransactionDecision<T, R> =
   | { write: false; result: R };
 
 type CartLockManager = {
-  request<T>(name: string, callback: () => T | PromiseLike<T>): Promise<T>;
+  request<T>(name: string, callback: () => T): Promise<T>;
 };
 
 /**

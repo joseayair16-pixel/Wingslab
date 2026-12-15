@@ -28,6 +28,9 @@ import { appEvents } from '../utils/events';
 import { calculateOrderEta, estimateDeliveryTravelMinutes } from '../utils/order-eta';
 import { sendPushNotification } from './notification.service';
 import { emitNotification } from './socket.service';
+import { SCHEDULED_RELEASED } from './scheduled-release-marker';
+import { recordScheduledEffects } from './scheduled-effect-outbox';
+import { readOperationalWindow } from './restaurant-operational-history';
 import {
   DriverCandidate,
   scoreDriverCandidate,
@@ -51,6 +54,7 @@ type RestaurantOrderActionParams = WorkflowParams & {
   acceptImmediately?: boolean;
   cancellationReason?: string | null;
   cancelledBy?: string | null;
+  scheduledNoOpenGuard?: { restaurantId: string; now: Date };
 };
 
 type AssignDriverParams = WorkflowParams & {
@@ -106,28 +110,52 @@ const restaurantStatusTransitions: Record<OrderStatus, OrderStatus[]> = {
 
 const QUEUE_ACTIVE_TTL = 15 * 60; // 15 min TTL for active-since keys (safety cleanup)
 
+// Keep the current head in review even when an older scheduled order is released.
+// Only its score is moved; waiting orders retain their creation-time ordering.
+const ENQUEUE_QUEUE_SCRIPT = `-- wingslab:queue-enqueue
+local head = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+local existing = redis.call('ZSCORE', KEYS[1], ARGV[1])
+local inserted = 0
+if not existing then
+  local score = tonumber(ARGV[2])
+  if #head > 0 and score <= tonumber(head[2]) then
+    redis.call('ZADD', KEYS[1], score - 1, head[1])
+  end
+  inserted = redis.call('ZADD', KEYS[1], 'NX', score, ARGV[1])
+  if #head == 0 then
+    redis.call('SET', KEYS[2] .. ARGV[1], ARGV[3], 'EX', ARGV[4])
+  end
+end
+return {redis.call('ZRANK', KEYS[1], ARGV[1]) + 1, redis.call('ZCARD', KEYS[1]), inserted}`;
+
+const DEQUEUE_QUEUE_SCRIPT = `-- wingslab:queue-dequeue
+local head = redis.call('ZRANGE', KEYS[1], 0, 0)
+local removed = redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('DEL', KEYS[2] .. ARGV[1])
+local next = ''
+if removed == 1 and head[1] == ARGV[1] then
+  local first = redis.call('ZRANGE', KEYS[1], 0, 0)
+  if #first > 0 then
+    next = first[1]
+    redis.call('SET', KEYS[2] .. next, ARGV[2], 'EX', ARGV[3])
+  end
+end
+return {next, redis.call('ZCARD', KEYS[1])}`;
+
 export async function enqueueRestaurantOrder(
   restaurantId: string,
   orderId: string,
   createdAt: Date,
-  options: { throwOnError?: boolean } = {},
-): Promise<{ position: number; queueLength: number }> {
+  options: { throwOnError?: boolean; onlyIfAbsent?: boolean } = {},
+): Promise<{ position: number; queueLength: number; inserted?: boolean }> {
   try {
     const redis = getRedis();
     const key = `restaurant:queue:${restaurantId}`;
-    await redis.zadd(key, createdAt.getTime(), orderId);
-    const queueLength = await redis.zcard(key);
-    const position = await redis.zrank(key, orderId);
-    // If this is the only order in queue, mark it as active now
-    if (position === 0) {
-      await redis.set(
-        `restaurant:queue:active:${orderId}`,
-        Date.now().toString(),
-        'EX',
-        QUEUE_ACTIVE_TTL
-      );
-    }
-    return { position: position !== null ? position + 1 : queueLength, queueLength };
+    const [position, queueLength, inserted] = await redis.eval(
+      ENQUEUE_QUEUE_SCRIPT, 2, key, 'restaurant:queue:active:',
+      orderId, createdAt.getTime(), Date.now(), QUEUE_ACTIVE_TTL,
+    ) as [number, number, number];
+    return { position, queueLength, inserted: inserted > 0 };
   } catch (err) {
     logger.error('[OrderQueue] Failed to enqueue order', { restaurantId, orderId, err });
     if (options.throwOnError) throw err;
@@ -137,29 +165,22 @@ export async function enqueueRestaurantOrder(
 
 export async function dequeueRestaurantOrder(
   restaurantId: string,
-  orderId: string
+  orderId: string,
+  // Durable workers must distinguish an unavailable Redis from a successful
+  // no-op; existing callers retain the historical best-effort behavior.
+  options: { throwOnError?: boolean } = {},
 ): Promise<{ nextOrderId: string | null; queueLength: number }> {
   try {
     const redis = getRedis();
     const key = `restaurant:queue:${restaurantId}`;
-    await redis.zrem(key, orderId);
-    await redis.del(`restaurant:queue:active:${orderId}`);
-    const queueLength = await redis.zcard(key);
-    // Activate the next order in queue (if any)
-    const nextOrder = await redis.zrange(key, 0, 0);
-    if (nextOrder.length > 0) {
-      const nextOrderId = nextOrder[0];
-      await redis.set(
-        `restaurant:queue:active:${nextOrderId}`,
-        Date.now().toString(),
-        'EX',
-        QUEUE_ACTIVE_TTL
-      );
-      return { nextOrderId, queueLength };
-    }
-    return { nextOrderId: null, queueLength };
+    const [nextOrderId, queueLength] = await redis.eval(
+      DEQUEUE_QUEUE_SCRIPT, 2, key, 'restaurant:queue:active:',
+      orderId, Date.now(), QUEUE_ACTIVE_TTL,
+    ) as [string, number];
+    return { nextOrderId: nextOrderId || null, queueLength };
   } catch (err) {
     logger.error('[OrderQueue] Failed to dequeue order', { restaurantId, orderId, err });
+    if (options.throwOnError) throw err;
     return { nextOrderId: null, queueLength: 0 };
   }
 }
@@ -392,9 +413,59 @@ export async function updateOrderStatusByRestaurant({
   acceptImmediately = false,
   cancellationReason,
   cancelledBy,
+  scheduledNoOpenGuard,
 }: RestaurantOrderActionParams) {
   const updatedOrder = await prisma.$transaction(async (tx) => {
+    const mayAccept = nextStatus === OrderStatus.CONFIRMED ||
+      (acceptImmediately && nextStatus === OrderStatus.PREPARING);
+    if (scheduledNoOpenGuard) {
+      if (nextStatus !== OrderStatus.REJECTED) {
+        throw createDomainError(409, 'SCHEDULED_NO_OPEN_INELIGIBLE', 'Acción automática no válida.');
+      }
+      // Same lock order must be used by scheduled release: Restaurant, then Order.
+      const restaurants = await tx.$queryRaw<Array<{ isAcceptingOrders: boolean; isPaused: boolean }>>`
+        SELECT "isAcceptingOrders", "isPaused" FROM "Restaurant"
+        WHERE id = ${scheduledNoOpenGuard.restaurantId} AND "userId" = ${restaurantUserId}
+        FOR UPDATE
+      `;
+      if (!restaurants.length) {
+        throw createDomainError(409, 'SCHEDULED_NO_OPEN_INELIGIBLE', 'Negocio no disponible.');
+      }
+    } else if (mayAccept) {
+      // Match the automatic rejection/release lock order, including the advisory
+      // order lock below. Scope the restaurant to the requesting owner.
+      await tx.$queryRaw`
+        SELECT r.id FROM "Restaurant" r JOIN "Order" o ON o."restaurantId" = r.id
+        WHERE o.id = ${orderId} AND r."userId" = ${restaurantUserId}
+        FOR UPDATE OF r
+      `;
+    }
     await lockOwnDeliveryOrder(tx, orderId);
+    if (mayAccept) {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+    }
+    if (scheduledNoOpenGuard) {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+      const eligible = await tx.$queryRaw<Array<{ id: string; scheduledShiftOpensAt: Date }>>`
+        SELECT o.id, o."scheduledShiftOpensAt" FROM "Order" o
+        WHERE o.id = ${orderId} AND o."restaurantId" = ${scheduledNoOpenGuard.restaurantId}
+          AND o.status = 'PENDING' AND o."scheduledDeliveryAt" IS NOT NULL
+          AND o."scheduledShiftOpensAt" <= ${new Date(scheduledNoOpenGuard.now.getTime() - 15 * 60_000)}
+          AND NOT EXISTS (
+            SELECT 1 FROM "OrderTracking" t
+            WHERE t."orderId" = o.id AND t.notes = ${SCHEDULED_RELEASED}
+          )
+      `;
+      if (!eligible.length) {
+        throw createDomainError(409, 'SCHEDULED_NO_OPEN_INELIGIBLE', 'El pedido ya no cumple las condiciones.');
+      }
+      const opening = eligible[0].scheduledShiftOpensAt;
+      const deadline = new Date(opening.getTime() + 15 * 60_000);
+      const history = await readOperationalWindow(tx, scheduledNoOpenGuard.restaurantId, opening, deadline);
+      if (!history.covered || history.wasOpen) {
+        throw createDomainError(409, 'SCHEDULED_NO_OPEN_INELIGIBLE', 'La apertura fue o pudo haber sido atendida a tiempo.');
+      }
+    }
     const order = await tx.order.findFirst({
       where: { id: orderId, restaurant: { userId: restaurantUserId } },
       select: { ...restaurantScopedOrderSelect, clientOrderKey: true },
@@ -436,6 +507,22 @@ export async function updateOrderStatusByRestaurant({
       throw createDomainError(409, 'SCHEDULE_NOT_CONFIRMED', 'Espera a que el cliente confirme el horario.');
     }
     if (isInitialAcceptance) {
+      if (order.scheduledDeliveryAt && order.scheduledShiftOpensAt) {
+        const opening = order.scheduledShiftOpensAt;
+        const deadline = new Date(opening.getTime() + 15 * 60_000);
+        if (Date.now() >= deadline.getTime()) {
+          const released = await tx.orderTracking.findFirst({
+            where: { orderId, notes: SCHEDULED_RELEASED }, select: { id: true },
+          });
+          if (!released) {
+            const history = await readOperationalWindow(tx, order.restaurantId, opening, deadline);
+            if (history.covered && !history.wasOpen) {
+              throw createDomainError(409, 'SCHEDULED_NO_OPEN_EXPIRED',
+                'El plazo de apertura para este pedido programado venció.');
+            }
+          }
+        }
+      }
       const started = await tx.orderTracking.findFirst({ where: { orderId, status: 'PENDING', notes: ORDER_DECISION_STARTED }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
       if (started && Date.now() >= started.createdAt.getTime() + ORDER_DECISION_WINDOW_MS) {
         throw createDomainError(
@@ -593,6 +680,15 @@ export async function updateOrderStatusByRestaurant({
       await restoreStockForOrder(tx, order.id);
     }
 
+    if (order.status === OrderStatus.PENDING && order.scheduledDeliveryAt) {
+      await recordScheduledEffects(tx, order.id, 'REJECT', [
+        { channel: 'QUEUE', payload: {} },
+        ...(scheduledNoOpenGuard ? [
+          { channel: 'SOCKET' as const, payload: {} },
+          { channel: 'PUSH' as const, payload: {} },
+        ] : []),
+      ]);
+    }
     return updated;
   });
 
@@ -1049,35 +1145,36 @@ export async function extendOrderPreparationTime({
     ? new Date(order.preparationDeadlineAt)
     : new Date();
   const now = new Date();
-
-  // Si el pedido ya está vencido, usamos el momento actual como base
-  const effectiveDeadline = currentDeadline < now ? now : currentDeadline;
+  const hasScheduledDelivery = Boolean(order.scheduledDeliveryAt);
   const currentEta = new Date(order.estimatedDeliveryTime);
 
-  const nextDeadline = new Date(effectiveDeadline.getTime() + additionalMinutes * 60 * 1000);
-
-  // Calculamos el tiempo real que se está desplazando la fecha límite original
-  const actualAddedMs = nextDeadline.getTime() - currentDeadline.getTime();
-  const actualAddedMinutes = Math.round(actualAddedMs / 60000);
-
-  const nextEta = new Date(currentEta.getTime() + actualAddedMs);
-
-  // Pedido programado (entrega/recogida en una hora acordada): al agregar tiempo
-  // la hora acordada también debe desplazarse, o seguiría apareciendo "rezagado"
-  // aunque el restaurante ya extendió el plazo. Se recalcula el deadline de
-  // preparación igual que al aceptar el pedido (hora - trayecto estimado).
-  const hasScheduledDelivery = Boolean(order.scheduledDeliveryAt);
+  // En pedidos programados se desplaza la hora acordada exactamente los minutos
+  // elegidos. No se usa "ahora" como base aunque ya haya vencido: eso sumaría
+  // también todo el retraso previo y cambiaría la cita por más de lo solicitado.
   const travelMinutes = hasScheduledDelivery
     ? order.fulfillmentType === 'PICKUP'
       ? 0
       : estimateDeliveryTravelMinutes(order.restaurant, order)
     : 0;
   const nextScheduledDeliveryAt = hasScheduledDelivery
-    ? new Date(new Date(order.scheduledDeliveryAt!).getTime() + actualAddedMs)
+    ? new Date(new Date(order.scheduledDeliveryAt!).getTime() + additionalMinutes * 60_000)
     : null;
+  const effectiveDeadline = currentDeadline < now ? now : currentDeadline;
+  const nextDeadline = new Date(effectiveDeadline.getTime() + additionalMinutes * 60_000);
+  const actualAddedMs = nextScheduledDeliveryAt
+    ? additionalMinutes * 60_000
+    : nextDeadline.getTime() - currentDeadline.getTime();
+  const actualAddedMinutes = nextScheduledDeliveryAt
+    ? additionalMinutes
+    : Math.round(actualAddedMs / 60000);
+  const nextEta = new Date(currentEta.getTime() + actualAddedMs);
   const nextScheduledDeadline = nextScheduledDeliveryAt
     ? new Date(nextScheduledDeliveryAt.getTime() - travelMinutes * 60 * 1000)
     : null;
+  const updatedEta = nextScheduledDeliveryAt ?? nextEta;
+  const scheduledTimeStillOverdue = Boolean(
+    nextScheduledDeliveryAt && nextScheduledDeliveryAt.getTime() <= now.getTime()
+  );
 
   const updatedOrder = await prisma.$transaction(async (tx) => {
     const updated = await tx.order.update({
@@ -1090,8 +1187,8 @@ export async function extendOrderPreparationTime({
         ...(nextScheduledDeliveryAt
           ? { scheduledDeliveryAt: nextScheduledDeliveryAt }
           : {}),
-        overdueAlertLevel: 0,
-        overdueAlertedAt: null,
+        overdueAlertLevel: scheduledTimeStillOverdue ? order.overdueAlertLevel : 0,
+        overdueAlertedAt: scheduledTimeStillOverdue ? order.overdueAlertedAt : null,
         scheduledReminderSentAt: null,
       },
       select: restaurantOrderWorkflowSelect,
@@ -1101,7 +1198,7 @@ export async function extendOrderPreparationTime({
       data: {
         orderId: order.id,
         status: order.status,
-        notes: `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agrego ${additionalMinutes} min al tiempo de preparacion. Nueva ETA: ${nextEta.toISOString()}.`,
+        notes: `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agrego ${additionalMinutes} min al tiempo de preparacion. Nueva ETA: ${updatedEta.toISOString()}.`,
       },
     });
 

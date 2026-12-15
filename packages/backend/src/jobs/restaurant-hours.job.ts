@@ -6,8 +6,13 @@ import { getRedis } from '../config/redis';
 import { emitNotification } from '../services/socket.service';
 import { sendPushNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
-import { enqueueRestaurantOrder } from '../services/order-workflow.service';
 import { getMexicoCityTimeInfo, getMexicoDateKey } from './restaurant-hours-time';
+import { randomUUID } from 'node:crypto';
+import { readOperationalWindow } from '../services/restaurant-operational-history';
+import { SCHEDULED_RELEASED } from '../services/scheduled-release-marker';
+import { recordScheduledEffects } from '../services/scheduled-effect-outbox';
+import { rejectScheduledOrdersForLateOpening } from '../services/scheduled-no-open';
+import { startScheduledEffectWorker } from './scheduled-effect.job';
 
 function timeToMins(timeStr: string): number {
   const [h, m] = timeStr.split(':').map(Number);
@@ -53,7 +58,79 @@ function findRealOpenWindow(
   return null;
 }
 
+export async function releaseScheduledOrders(fastify: FastifyInstance, restaurant: { id: string; userId: string }) {
+  const redis = getRedis();
+  const lockKey = `restaurant:scheduled-release-lock:${restaurant.id}`;
+  const token = randomUUID();
+  if (await redis.set(lockKey, token, 'EX', 120, 'NX') !== 'OK') return;
+  try {
+  // Include legacy rows solely to report them; their intended shift is unknowable.
+  const candidates = await prisma.$queryRaw<Array<{ id: string; scheduledShiftOpensAt: Date | null }>>`
+    SELECT id, "scheduledShiftOpensAt" FROM "Order"
+    WHERE "restaurantId" = ${restaurant.id} AND status = 'PENDING'
+      AND "scheduledDeliveryAt" IS NOT NULL
+    ORDER BY "createdAt", id
+  `;
+  for (const candidate of candidates) {
+    if (!candidate.scheduledShiftOpensAt) {
+      logger.warn('[RestaurantHoursJob] Pedido programado legacy sin apertura de turno; requiere revisión', { orderId: candidate.id, restaurantId: restaurant.id });
+      continue;
+    }
+    const order = await prisma.$transaction(async tx => {
+      // The rejection guard uses this same order: Restaurant, then Order.
+      const restaurants = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "Restaurant" WHERE id = ${restaurant.id} AND status = 'ACTIVE'
+          AND "isAcceptingOrders" = true AND "isPaused" = false FOR UPDATE
+      `;
+      if (!restaurants.length) return null;
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${candidate.id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<Array<{ scheduledShiftOpensAt: Date | null }>>`
+        SELECT "scheduledShiftOpensAt" FROM "Order" WHERE id = ${candidate.id}
+          AND "restaurantId" = ${restaurant.id} AND status = 'PENDING'
+          AND "scheduledDeliveryAt" IS NOT NULL
+      `;
+      const opening = rows[0]?.scheduledShiftOpensAt;
+      const now = new Date();
+      if (!opening || opening > now) return null;
+      const current = await tx.order.findFirst({
+        where: { id: candidate.id, restaurantId: restaurant.id, status: 'PENDING', scheduledDeliveryAt: { not: null } },
+        select: {
+          id: true, orderReference: true, createdAt: true, scheduledDeliveryAt: true,
+          totalAmount: true, paymentMethod: true,
+          customer: { select: { user: { select: { name: true, lastName: true } } } },
+        },
+      });
+      if (!current) return null;
+      const marker = await tx.orderTracking.findFirst({ where: { orderId: current.id, notes: SCHEDULED_RELEASED }, select: { id: true } });
+      if (!marker) {
+        const deadline = new Date(opening.getTime() + 15 * 60_000);
+        if (now >= deadline) {
+          const history = await readOperationalWindow(tx, restaurant.id, opening, deadline);
+          if (!history.covered) {
+            logger.warn('[RestaurantHoursJob] Historial de apertura desconocido; pedido requiere revisión', { orderId: current.id, restaurantId: restaurant.id });
+            return null;
+          }
+          if (!history.wasOpen) return null;
+        }
+        // Durable intent: marked PENDING orders are retried on subsequent runs.
+        await tx.orderTracking.create({ data: { orderId: current.id, status: 'PENDING', notes: SCHEDULED_RELEASED } });
+      }
+      await recordScheduledEffects(tx, current.id, 'RELEASE', [
+        { channel: 'QUEUE', payload: {} },
+        { channel: 'SOCKET', payload: {} },
+        { channel: 'PUSH', payload: {} },
+      ]);
+      return current;
+    });
+    if (!order) continue;
+  }
+  } finally {
+    await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", 1, lockKey, token);
+  }
+}
+
 export function startRestaurantHoursJob(fastify: FastifyInstance) {
+  startScheduledEffectWorker(fastify);
   cron.schedule('0 * * * * *', async () => {
     try {
       const restaurants = await prisma.restaurant.findMany({
@@ -76,7 +153,14 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
       const redis = getRedis();
 
       for (const restaurant of restaurants) {
-        if (!restaurant.operatingHours || restaurant.operatingHours.length === 0) continue;
+        try {
+        if (restaurant.isAcceptingOrders && !restaurant.isPaused) {
+          await releaseScheduledOrders(fastify, restaurant);
+        }
+        if (!restaurant.operatingHours || restaurant.operatingHours.length === 0) {
+          await rejectScheduledOrdersForLateOpening(prisma, restaurant);
+          continue;
+        }
 
         let bestSchedule = null;
         let bestShiftMins = 0;
@@ -153,7 +237,10 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
           }
         }
 
-        if (!bestSchedule) continue;
+        if (!bestSchedule) {
+          await rejectScheduledOrdersForLateOpening(prisma, restaurant);
+          continue;
+        }
 
         const openMins = timeToMins(bestSchedule.openTime);
         let closeMins = timeToMins(bestSchedule.closeTime);
@@ -185,6 +272,7 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
 
               if (opened.count > 0) {
                 restaurant.isAcceptingOrders = true;
+                await releaseScheduledOrders(fastify, restaurant);
                 logger.info(`[RestaurantHoursJob] Restaurante ${restaurant.id} (${restaurant.name}): Apertura automática.`);
                 emitNotification(fastify.io, restaurant.userId, 'RESTAURANT', 'restaurant:auto_opened', {});
                 await sendPushNotification(restaurant.userId, {
@@ -198,55 +286,7 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
           }
         }
 
-        // Customer-scheduled orders stay out of the review queue and timeout
-        // clock until the shop is accepting orders. Redis membership makes
-        // this release idempotent across job ticks/restarts.
-        if (restaurant.isAcceptingOrders && !restaurant.isPaused) {
-          const scheduledOrders = await prisma.order.findMany({
-            where: {
-              restaurantId: restaurant.id,
-              status: 'PENDING',
-              scheduledDeliveryAt: { not: null },
-            },
-            select: {
-              id: true,
-              orderReference: true,
-              createdAt: true,
-              scheduledDeliveryAt: true,
-              totalAmount: true,
-              paymentMethod: true,
-              customer: { select: { user: { select: { name: true, lastName: true } } } },
-            },
-            take: 50,
-            orderBy: { createdAt: 'asc' },
-          });
-          for (const order of scheduledOrders) {
-            const queueKey = `restaurant:queue:${restaurant.id}`;
-            const alreadyQueued = await redis.zscore(queueKey, order.id);
-            if (alreadyQueued !== null) continue;
-            const position = await enqueueRestaurantOrder(restaurant.id, order.id, order.createdAt, { throwOnError: true });
-            emitNotification(fastify.io, restaurant.userId, 'RESTAURANT', 'order:created', {
-              orderId: order.id,
-              orderReference: order.orderReference,
-              totalAmount: order.totalAmount,
-              paymentMethod: order.paymentMethod,
-              customerName: [order.customer.user.name, order.customer.user.lastName].filter(Boolean).join(' ').trim() || 'Cliente SaDeL',
-              queuePosition: position.position,
-              queueLength: position.queueLength,
-              isScheduledByCustomer: true,
-              scheduledDeliveryAt: order.scheduledDeliveryAt,
-            }, { requestId: `scheduled-release-${order.id}`, orderId: order.id });
-            void sendPushNotification(restaurant.userId, {
-              title: 'Pedido programado para revisar',
-              body: `Pedido ${order.orderReference} — el cliente indicó ${order.scheduledDeliveryAt?.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}.`,
-              icon: '/app-icon-192.png',
-              badge: '/badge.png',
-              requireInteraction: true,
-              tag: `new-order-${order.id}`,
-              data: { orderId: order.id, event: 'order:created', url: `/?orderId=${order.id}` },
-            }).catch(error => logger.error('[RestaurantHoursJob] Falló push de pedido programado', { orderId: order.id, error }));
-          }
-        }
+        await rejectScheduledOrdersForLateOpening(prisma, restaurant);
 
         // 1. Apertura Asistida (solo si la tienda no tiene apertura automática)
         if (!restaurant.isAcceptingOrders && !restaurant.autoOpenEnabled) {
@@ -341,6 +381,9 @@ export function startRestaurantHoursJob(fastify: FastifyInstance) {
               }
             }
           }
+        }
+        } catch (error) {
+          logger.error('[RestaurantHoursJob] Error procesando restaurante; se reintentará', { restaurantId: restaurant.id, error });
         }
       }
     } catch (error) {

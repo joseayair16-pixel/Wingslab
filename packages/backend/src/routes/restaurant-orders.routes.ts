@@ -7,6 +7,8 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { prisma } from '../config/database';
+import { readReviewQueue } from '../services/review-queue';
+import { scheduledPanelReviews } from '../services/scheduled-panel-review';
 import { sendAppError } from '../errors/http';
 import { authenticate, authorize, getAuthenticatedUser } from '../middleware/auth';
 import { requireRestaurantOperable } from './restaurant-panel.routes';
@@ -166,9 +168,33 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
         );
       }
 
+      let queueIds: string[] | null = null;
+      if (myRestaurant) {
+        try {
+          queueIds = await readReviewQueue(myRestaurant.id, prisma.order);
+        } catch (error) {
+          request.log.warn({ err: error }, 'Cola de revisión no disponible');
+        }
+      }
+      const positions = new Map((queueIds ?? []).map((id, index) => [id, index + 1]));
+      const scheduledReviews = myRestaurant ? await scheduledPanelReviews(prisma, myRestaurant.id, items) : new Map();
       return reply.send({
         success: true,
-        data: items.map(restaurantOrderResponse),
+        reviewQueue: { available: queueIds !== null, headOrderId: queueIds?.[0] ?? null },
+        data: items.map(order => {
+          const ownPending = order.restaurantId === myRestaurant?.id && order.status === OrderStatus.PENDING;
+          const position = ownPending ? positions.get(order.id) ?? null : null;
+          const { scheduledShiftOpensAt: _opening, ...publicOrder } = order;
+          return {
+            ...restaurantOrderResponse(publicOrder),
+            scheduledReview: scheduledReviews.get(order.id) ?? null,
+            reviewQueue: {
+              queued: queueIds === null && ownPending ? null : position !== null,
+              position,
+              eligible: queueIds === null && ownPending ? null : position === 1,
+            },
+          };
+        }),
       });
     });
 
@@ -177,12 +203,22 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
       const user = getAuthenticatedUser(request);
       const started = await prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`order-review:${user.sub}`}))`;
-        const head = await tx.order.findFirst({ where: { status: 'PENDING', restaurant: { userId: user.sub } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
-        if (head?.id !== id) return null;
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} FOR UPDATE`;
+        const order = await tx.order.findFirst({ where: { id, status: 'PENDING', restaurant: { userId: user.sub } }, select: { restaurantId: true } });
+        if (!order) return null;
+        let head: string | undefined;
+        try {
+          [head] = await readReviewQueue(order.restaurantId, tx.order);
+        } catch (error) {
+          request.log.warn({ err: error }, 'Cola de revisión no disponible');
+          return 'unavailable' as const;
+        }
+        if (head !== id) return null;
         if (!await tx.orderTracking.findFirst({ where: { orderId: id, notes: ORDER_DECISION_ELIGIBLE }, select: { id: true } })) return { createdAt: null };
         const existing = await tx.orderTracking.findFirst({ where: { orderId: id, notes: ORDER_DECISION_STARTED, status: 'PENDING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
         return existing ?? tx.orderTracking.create({ data: { orderId: id, status: 'PENDING', notes: ORDER_DECISION_STARTED }, select: { createdAt: true } });
       });
+      if (started === 'unavailable') return reply.status(503).send({ success: false, error: { code: 'REVIEW_QUEUE_UNAVAILABLE', message: 'La cola de revisión no está disponible. Intenta nuevamente.' } });
       if (!started) return reply.status(409).send({ success: false, error: { code: 'NOT_QUEUE_HEAD', message: 'Este pedido ya no está al frente de la cola.' } });
       const serverNow = Date.now();
       return reply.send({ success: true, data: { expiresAt: started.createdAt ? started.createdAt.getTime() + ORDER_DECISION_WINDOW_MS : null, serverNow } });
@@ -787,6 +823,14 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           orderId: params.data.id,
           additionalMinutes: parsedBody.data.additionalMinutes,
         });
+        const isScheduledOrder = Boolean(order.scheduledDeliveryAt);
+        const nextTimeLabel = order.scheduledDeliveryAt
+          ? new Intl.DateTimeFormat('es-MX', {
+              timeZone: 'America/Mexico_City',
+              hour: '2-digit',
+              minute: '2-digit',
+            }).format(new Date(order.scheduledDeliveryAt))
+          : null;
 
         emitNotification(
           fastify.io,
@@ -797,6 +841,7 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             orderId: params.data.id,
             status: order.status,
             estimatedDeliveryTime: order.estimatedDeliveryTime,
+            scheduledDeliveryAt: order.scheduledDeliveryAt,
             additionalMinutes: parsedBody.data.additionalMinutes,
           },
           {
@@ -806,8 +851,10 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
         );
 
         await sendPushNotification(order.customer.user.id, {
-          title: 'Actualizamos tu hora estimada',
-          body: `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agrego ${parsedBody.data.additionalMinutes} min para preparar bien tu pedido.${order.estimatedDeliveryTime ? ` Nueva ETA: ${new Date(order.estimatedDeliveryTime).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}.` : ''}`,
+          title: isScheduledOrder ? 'Actualizamos tu entrega programada' : 'Actualizamos tu hora estimada',
+          body: isScheduledOrder
+            ? `Tu entrega programada se recorrió ${parsedBody.data.additionalMinutes} min. Nueva hora acordada: ${nextTimeLabel}.`
+            : `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agrego ${parsedBody.data.additionalMinutes} min para preparar bien tu pedido.${order.estimatedDeliveryTime ? ` Nueva ETA: ${new Date(order.estimatedDeliveryTime).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}.` : ''}`,
           data: {
             orderId: order.id,
             event: 'order:eta-updated',

@@ -6,6 +6,10 @@ import officialWordmark from '../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
 import { menuProductQuantity } from '../../../lib/menuQuantity';
+import { featuredPromotion, getMultiBuyInfo, type MultiBuyInfo } from '../../../lib/featured-promotion';
+import { isCardPaymentEnabled } from '../../../lib/card-payment';
+import { scheduledTimeError } from '../../../lib/scheduled-order';
+import { restaurantAvailabilityValidationMessage } from '../../../lib/checkout-validation';
 import { clearLegacyCheckoutProfile, readCheckoutProfile, writeCheckoutProfile } from '../../../lib/checkout-profile-storage';
 import { giftExtrasCents, isGiftSelectionCurrent, loyaltySelectionNeedsReview } from '../../../lib/loyaltyGift';
 import { CustomerNavigation } from '../../../components/CustomerNavigation';
@@ -2098,7 +2102,8 @@ export default function RestaurantPage({
     const getSocketToken = () => readStoredSession(storageKey).token || '';
     const socket = io(getWingslabSocketUrl(), {
       path: '/socket.io',
-      transports: ['websocket', 'polling'],
+      // Polling permite conectarse incluso si el proxy local bloquea el upgrade WS.
+      transports: ['polling', 'websocket'],
       autoConnect: true,
       reconnection: true,
       auth: { token: getSocketToken() },
@@ -3006,8 +3011,8 @@ export default function RestaurantPage({
   const checkoutRewardSnapshotRef = useRef(checkoutRewardSnapshot);
   checkoutRewardSnapshotRef.current = checkoutRewardSnapshot;
   const checkoutValidationMessage = useMemo(() => {
-    return getCheckoutValidationMessage(checkoutForm, cart, restaurant, token, fulfillmentType, promoCodeState === 'valid', loyaltyApplied && !loyaltyQuote?.gift);
-  }, [cart, checkoutForm, restaurant, token, fulfillmentType, promoCodeState, loyaltyApplied, loyaltyQuote]);
+    return getCheckoutValidationMessage(checkoutForm, cart, restaurant, token, fulfillmentType, promoCodeState === 'valid', loyaltyApplied && !loyaltyQuote?.gift, scheduledDeliveryAt);
+  }, [cart, checkoutForm, restaurant, token, fulfillmentType, promoCodeState, loyaltyApplied, loyaltyQuote, scheduledDeliveryAt]);
 
 function triggerHaptic(pattern: number | number[] = 10) {
   if (typeof window !== 'undefined' && navigator.vibrate) {
@@ -3736,12 +3741,21 @@ function triggerHaptic(pattern: number | number[] = 10) {
 
   // This public flag is injected only by the explicit local sandbox config.
   // The backend independently enforces its private sandbox charge gate.
-  const cardEnabled = !scheduledDeliveryAt &&
-    process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX === 'true' &&
-    getAcceptedPaymentMethods(restaurant).includes('CREDIT_CARD');
+  const cardEnabled = isCardPaymentEnabled(
+    process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX,
+    getAcceptedPaymentMethods(restaurant).includes('CREDIT_CARD'),
+  );
 
   async function startCardCheckout() {
     if (!cardEnabled || !token || !sessionUser?.id) return;
+    if (scheduledDeliveryAt) {
+      const scheduleProblem = scheduledTimeError(scheduledDeliveryAt, restaurant?.operatingHours || []);
+      if (scheduleProblem) {
+        setError(scheduleProblem);
+        setCheckoutForm(current => ({ ...current, paymentMethod: null }));
+        return;
+      }
+    }
     const currentCart = useCartStore.getState();
     if (currentCart.error || currentCart.ownerKey !== cartOwnerForUser(sessionUser.id)) {
       setError(currentCart.error || 'Espera a que se actualice el carrito de tu cuenta.');
@@ -3817,6 +3831,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
       })),
       fulfillmentType,
       paymentMethod: 'CREDIT_CARD',
+      ...(scheduledDeliveryAt ? { scheduledDeliveryAt } : {}),
       ...(loyaltyApplied && loyaltyQuote?.cardId ? { loyalty: { cardId: loyaltyQuote.cardId, discountCents: loyaltyQuote.discountCents || 0, expectedTotalCents: Math.round(orderTotal * 100), ...(loyaltyQuote.gift && giftSelection ? { optionIds: giftSelection.options.map(option => option.id), specialInstructions: giftSelection.instructions } : {}) } } : {}),
       locationVerified: !!location,
       ...(location ? { currentLocation: location } : {}),
@@ -4276,27 +4291,33 @@ function triggerHaptic(pattern: number | number[] = 10) {
       )}
       {closedProductPrompt && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-neutral-950/60 px-4 py-6 backdrop-blur-sm"
-          role="dialog" aria-modal="true" aria-labelledby="closed-store-title" aria-describedby="closed-store-description">
-          <section className="w-full max-w-sm overflow-hidden rounded-[28px] border border-white/70 bg-white p-6 shadow-[0_28px_90px_rgba(15,15,15,0.3)] dark:border-zinc-700 dark:bg-zinc-900 sm:p-7">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 ring-8 ring-amber-50/70 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-950/30">
-              <Clock className="h-7 w-7" aria-hidden="true" />
+          role="dialog" aria-modal="true" aria-labelledby="closed-store-title" aria-describedby="closed-store-description"
+          onKeyDown={(event) => { if (event.key === 'Escape') setClosedProductPrompt(null); }}>
+          <section className="relative w-full max-w-sm overflow-hidden rounded-[28px] border border-neutral-100 bg-white px-6 pb-6 pt-7 text-center shadow-[0_28px_90px_rgba(15,15,15,0.3)] dark:border-zinc-700 dark:bg-zinc-900 sm:px-7">
+            <button type="button" aria-label="Cerrar aviso" onClick={() => setClosedProductPrompt(null)} className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full text-neutral-500 transition hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-zinc-300 dark:hover:bg-zinc-800">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[22px] bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300">
+              <Clock className="h-8 w-8" aria-hidden="true" />
             </div>
-            <h2 id="closed-store-title" className="mt-6 text-center text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">La tienda está cerrada</h2>
-            <p id="closed-store-description" className="mt-2 text-center text-sm leading-6 text-neutral-600 dark:text-zinc-300">
-              Puedes seguir explorando y agregar productos. En el carrito podrás elegir la hora aproximada para recibir tu pedido.
+            <p className="mt-5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-red-700 dark:text-red-300">WingsLab</p>
+            <h2 id="closed-store-title" className="mt-1 text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">Estamos cerrados por ahora</h2>
+            <p id="closed-store-description" className="mt-2 text-sm leading-6 text-neutral-600 dark:text-zinc-300">
+              Puedes agregar este producto y elegir un horario para tu pedido en el carrito.
             </p>
             {restaurant?.nextOpenTime && (
-              <p className="mt-4 rounded-2xl border border-amber-100 bg-amber-50/70 px-4 py-3 text-center text-sm font-semibold text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
-                Próxima apertura: {restaurant.nextOpenTime}
-              </p>
+              <div className="mt-5 flex items-center gap-3 rounded-2xl border border-neutral-100 bg-neutral-50 px-4 py-3 text-left dark:border-zinc-700 dark:bg-zinc-800/70">
+                <Clock className="h-5 w-5 shrink-0 text-red-700 dark:text-red-300" aria-hidden="true" />
+                <div><p className="text-xs font-medium text-neutral-500 dark:text-zinc-400">Próxima apertura</p><p className="mt-0.5 text-sm font-bold text-neutral-900 dark:text-white">{restaurant.nextOpenTime}</p></div>
+              </div>
             )}
             <div className="mt-6 grid gap-2">
               <button type="button" autoFocus onClick={() => {
                 const product = closedProductPrompt;
                 setClosedProductPrompt(null);
                 addToCart(product, true);
-              }} className="min-h-12 rounded-2xl bg-neutral-950 px-4 text-sm font-bold text-white transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-neutral-300">
-                Agregar {closedProductPrompt.name}
+              }} className="min-h-12 rounded-2xl bg-red-700 px-4 text-sm font-bold text-white transition hover:bg-red-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-200">
+                Agregar al carrito
               </button>
               <button type="button" onClick={() => setClosedProductPrompt(null)} className="min-h-11 rounded-2xl px-4 text-sm font-semibold text-neutral-600 transition hover:bg-neutral-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
                 Seguir explorando
@@ -5165,6 +5186,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
         onFulfillmentTypeChange={handleFulfillmentChange}
         isRestaurantOpen={restaurant?.isOpen}
         nextOpenTime={restaurant?.nextOpenTime}
+        operatingHours={restaurant?.operatingHours}
         overrideServiceFee={serviceFee}
         overrideDeliveryFee={deliveryFee}
         deliveryFeePending={!restaurant || (restaurant.pricingModel === 'distance' && distanceKm === null && !(restaurant.promoFreeDeliveryThreshold && cartSubtotal - discountAmount >= restaurant.promoFreeDeliveryThreshold))}
@@ -5236,6 +5258,19 @@ function triggerHaptic(pattern: number | number[] = 10) {
                         </span>
                       )}
                     </div>
+                    {scheduledDeliveryAt && (
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-soft-strong)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-strong)]">
+                        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        Programado: {new Date(scheduledDeliveryAt).toLocaleString('es-MX', {
+                          timeZone: 'America/Mexico_City',
+                          weekday: 'short',
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <button
@@ -6728,10 +6763,37 @@ function triggerHaptic(pattern: number | number[] = 10) {
               )}
 
               {!productSearchQuery.trim() && featuredProducts.length > 0 && <section id="wl-featured" className="wl-featured" aria-labelledby="wl-featured-title">
-                <div className="wl-section-heading"><h2 id="wl-featured-title"><Flame aria-hidden="true" />Destacados</h2><button type="button" onClick={() => setMenuTab('promos')}>Ver todos <ChevronRight aria-hidden="true" /></button></div>
-                <div className="wl-featured-track">{featuredProducts.map(product => <button key={product.id} type="button" className="wl-featured-card" disabled={!getProductAvailability(product).available} aria-label={`Agregar ${product.name} desde destacados`} onClick={() => addToCart(product)}>
-                  {product.image && <img src={product.image} alt="" loading="lazy" />}<span><strong>{product.name}</strong><b>{formatCurrency(product.discountPrice ?? product.price)}</b></span>
-                </button>)}</div>
+                <div className="wl-section-heading"><h2 id="wl-featured-title"><Flame aria-hidden="true" />Promociones del día</h2><button type="button" onClick={() => setMenuTab('promos')}>Ver todas <ChevronRight aria-hidden="true" /></button></div>
+                <div className="wl-featured-track">{featuredProducts.map(product => {
+                  const promotion = featuredPromotion(product);
+                  const productItems = cart.filter(item => item.productId === product.id);
+                  const quantity = productItems.reduce((sum, item) => sum + item.quantity, 0);
+                  const available = getProductAvailability(product).available;
+                  return <article key={product.id} className="wl-featured-card">
+                    <span className="wl-featured-image">{product.image && <img src={product.image} alt="" loading="lazy" />}</span>
+                    <span>
+                      {promotion.multi && promotion.badge && <span className="wl-featured-badge">{promotion.badge}</span>}
+                      <strong>{product.name}</strong>
+                      {promotion.hasDiscount && <span className="wl-featured-old-price"><span className="sr-only">Antes </span>{formatCurrency(promotion.normal)}{promotion.unit}</span>}
+                      <b className="wl-featured-new-price"><span className="sr-only">{promotion.hasDiscount ? 'Ahora ' : 'Precio unitario '}</span>{formatCurrency(promotion.current)}{promotion.unit}</b>
+                      {promotion.multi && <small>Promoción al llevar {product.promoBuyQuantity} unidades</small>}
+                      {quantity > 0 ? (
+                        <span className="wl-featured-quantity" aria-label={`${quantity} de ${product.name} en el carrito`}>
+                          <button type="button" aria-label={productItems.length > 1 ? `Abrir carrito para quitar una variante de ${product.name}` : `Quitar uno de ${product.name}`} disabled={!cartFlowReady} onClick={() => {
+                            if (productItems.length > 1) setIsCartOpen(true);
+                            else decreaseQuantityForProduct(product.id);
+                          }}><Minus aria-hidden="true" /></button>
+                          <span aria-live="polite">{quantity}</span>
+                          <button type="button" aria-label={`Agregar otro ${product.name}`} disabled={!available || !cartFlowReady} onClick={() => addToCart(product)}><Plus aria-hidden="true" /></button>
+                        </span>
+                      ) : (
+                        <button type="button" className="wl-featured-add" disabled={!available || !cartFlowReady} onClick={() => addToCart(product)}>
+                          {available && <Plus aria-hidden="true" />} {available ? 'Agregar' : 'Agotado'}
+                        </button>
+                      )}
+                    </span>
+                  </article>;
+                })}</div>
               </section>}
               <div ref={categorySearchRef} className="wl-menu-search">
                 <div className="py-1">
@@ -7863,56 +7925,6 @@ function toMoney(value: number | null | undefined) {
   return value;
 }
 
-type MultiBuyInfo = {
-  isMultiBuy: boolean;
-  buy?: number;
-  pay?: number;
-  basePrice: number;
-  effectiveUnitPrice: number;
-  discountPercent: number;
-  savingsPerGroup: number;
-};
-
-function getMultiBuyInfo(product: {
-  price: number;
-  discountPrice?: number | null;
-  promoType?: 'MULTI_BUY' | null;
-  promoBuyQuantity?: number | null;
-  promoPayQuantity?: number | null;
-  sellBy?: string;
-}): MultiBuyInfo {
-  const basePrice = product.discountPrice ?? product.price;
-  const buy = product.promoBuyQuantity ?? 0;
-  const pay = product.promoPayQuantity ?? 0;
-  const isMultiBuy =
-    product.promoType === 'MULTI_BUY' &&
-    product.sellBy !== 'WEIGHT' &&
-    buy > 0 &&
-    pay > 0 &&
-    pay < buy;
-
-  if (!isMultiBuy) {
-    return {
-      isMultiBuy: false,
-      basePrice,
-      effectiveUnitPrice: basePrice,
-      discountPercent: 0,
-      savingsPerGroup: 0,
-    };
-  }
-
-  const effectiveUnitPrice = (basePrice * pay) / buy;
-  const discountPercent = Math.round((1 - pay / buy) * 100);
-  return {
-    isMultiBuy,
-    buy,
-    pay,
-    basePrice,
-    effectiveUnitPrice,
-    discountPercent,
-    savingsPerGroup: basePrice * (buy - pay),
-  };
-}
 function formatDate(date: string) {
   return new Intl.DateTimeFormat('es-MX', {
     dateStyle: 'medium',
@@ -7941,6 +7953,7 @@ function getCheckoutValidationMessage(
   fulfillmentType: 'DELIVERY' | 'PICKUP',
   hasCoupon: boolean,
   hasCardReward: boolean,
+  scheduledDeliveryAt?: string | null,
 ) {
   if (!token) {
     return 'Inicia sesion como cliente para confirmar pedidos.';
@@ -7950,9 +7963,12 @@ function getCheckoutValidationMessage(
     return 'Selecciona un restaurante antes de pasar al checkout.';
   }
 
-  if (!selectedRestaurant.isOpen) {
-    return 'El restaurante seleccionado no esta disponible para recibir pedidos ahora.';
-  }
+  const availabilityMessage = restaurantAvailabilityValidationMessage(
+    selectedRestaurant.isOpen,
+    scheduledDeliveryAt,
+    selectedRestaurant.operatingHours || [],
+  );
+  if (availabilityMessage) return availabilityMessage;
 
   if (cart.length === 0) {
     return 'Agrega al menos un producto al carrito.';

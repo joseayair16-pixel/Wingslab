@@ -1,18 +1,40 @@
 import cron from 'node-cron';
 import { prisma } from '../config/database';
-import { respondToCancellationRequest } from '../services/order-workflow.service';
+import { respondToCancellationRequest, getRestaurantQueue, dequeueRestaurantOrder, getFirstInQueue, updateOrderStatusByRestaurant } from '../services/order-workflow.service';
 import { emitNotification } from '../services/socket.service';
 import { sendPushNotification } from '../services/notification.service';
-import { startOrderTimeoutJob } from './order-timeout.job';
+import { expireReviewedOrders, startOrderTimeoutJob } from './order-timeout.job';
 
 jest.mock('node-cron', () => ({ __esModule: true, default: { schedule: jest.fn() } }));
 jest.mock('../config/database', () => ({ prisma: { order: { findMany: jest.fn() } } }));
 jest.mock('../services/order-workflow.service', () => ({
   respondToCancellationRequest: jest.fn(),
+  getRestaurantQueue: jest.fn(),
+  dequeueRestaurantOrder: jest.fn(),
+  getFirstInQueue: jest.fn(),
+  updateOrderStatusByRestaurant: jest.fn(),
 }));
 jest.mock('../services/socket.service', () => ({ emitNotification: jest.fn() }));
 jest.mock('../services/notification.service', () => ({ sendPushNotification: jest.fn() }));
 jest.mock('../utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
+
+test('el vencimiento de revisión avisa al comensal y activa el siguiente pedido', async () => {
+  jest.clearAllMocks();
+  (prisma.order.findMany as jest.Mock).mockResolvedValue([
+    { id: 'scheduled', restaurant: { id: 'r', userId: 'owner' }, customer: { userId: 'customer' } },
+  ]);
+  (updateOrderStatusByRestaurant as jest.Mock).mockResolvedValue({});
+  (dequeueRestaurantOrder as jest.Mock).mockResolvedValue({ nextOrderId: 'next', queueLength: 1 });
+  (sendPushNotification as jest.Mock).mockResolvedValue(undefined);
+  await expireReviewedOrders({ io: {} } as any);
+  expect(updateOrderStatusByRestaurant).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'scheduled', nextStatus: 'REJECTED' }));
+  expect(emitNotification).toHaveBeenCalledWith(expect.anything(), 'owner', 'RESTAURANT', 'order:queue-next',
+    { orderId: 'next', queueLength: 1 }, expect.objectContaining({ orderId: 'next' }));
+  expect(sendPushNotification).toHaveBeenCalledWith('customer', expect.objectContaining({
+    data: expect.objectContaining({ orderId: 'scheduled', event: 'order:rejected' }),
+  }));
+  jest.clearAllMocks();
+});
 
 test('cancellation sweep fetches only used fields and preserves the five-minute boundary', async () => {
   const now = new Date('2026-01-01T12:00:00Z');
@@ -43,4 +65,19 @@ test('cancellation sweep fetches only used fields and preserves the five-minute 
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('el barrido conserva programados pendientes y elimina únicamente entradas no pendientes', async () => {
+  (cron.schedule as jest.Mock).mockClear();
+  const findMany = prisma.order.findMany as jest.Mock;
+  findMany.mockReset().mockResolvedValueOnce([{ id: 'normal', createdAt: new Date(), restaurant: { id: 'r' } }])
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'normal' }, { id: 'programado' }]);
+  (getRestaurantQueue as jest.Mock).mockResolvedValue([{ orderId: 'normal' }, { orderId: 'programado' }, { orderId: 'terminado' }]);
+  (getFirstInQueue as jest.Mock).mockResolvedValue('programado');
+  (dequeueRestaurantOrder as jest.Mock).mockClear();
+  startOrderTimeoutJob({ io: {} } as any);
+  await (cron.schedule as jest.Mock).mock.calls[0][1]();
+  expect(findMany.mock.calls[2][0].where).toEqual({ restaurantId: 'r', status: 'PENDING', id: { in: ['normal', 'programado', 'terminado'] } });
+  expect(dequeueRestaurantOrder).toHaveBeenCalledTimes(1);
+  expect(dequeueRestaurantOrder).toHaveBeenCalledWith('r', 'terminado');
 });

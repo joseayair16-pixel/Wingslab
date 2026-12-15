@@ -11,6 +11,7 @@ import { calendarReportRange } from '../services/report-calendar';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { audienceCount, cancelCampaign, createCampaign, duplicateCampaign, getLoyaltyConfiguration, listCampaigns, prepareCampaign, saveLoyaltyConfiguration, updateCampaign } from '../services/restaurant-marketing.service';
 import { previewInPerson, quoteInPerson, recentVisits, registerInPerson, registerInPersonStamp, voidInPerson } from '../services/loyalty-inperson.service';
+import { listManualReviewPayments, listManualReviewPaymentsPage, manualReviewDecisionSchema, resolveManualReviewPayment } from '../services/checkout-manual-review';
 
 export const restaurantProfileSchema = z.object({
   name: z.string().min(3, 'El nombre es obligatorio.').optional(),
@@ -612,6 +613,69 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       if (!found) return reply.status(404).send({ success: false, error: { code: 'NOT_FOUND', message: 'Reporte no encontrado.' } });
       const data = await prisma.supportTicket.update({ where: { id: found.id }, data: { ...parsed.data, respondedAt: new Date() } });
       return reply.send({ success: true, data });
+    });
+
+    // Bandeja de pagos acreditados fuera de horario: sin pedido operativo.
+    // Contrato: sin paginación (ni cursor ni offset) `data` sigue siendo el array
+    // legacy; con `cursor` → { items, nextCursor }; con `offset` → { items, total, offset, limit }.
+    restaurant.get('/restaurant-panel/pagos-en-revision', async (request, reply) => {
+      const parsed = z.object({
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        cursor: z.string().trim().min(1).max(512).optional(),
+        offset: z.coerce.number().int().min(0).max(100000).optional(),
+      }).safeParse(request.query);
+      if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_QUERY', message: 'Consulta no válida.' } });
+      if (parsed.data.cursor !== undefined && parsed.data.offset !== undefined) {
+        return reply.status(400).send({ success: false, error: { code: 'INVALID_QUERY', message: 'No se pueden combinar cursor y offset.' } });
+      }
+      const user = getAuthenticatedUser(request);
+      const ownedRestaurant = await getOwnedRestaurant(user.sub);
+      if (!ownedRestaurant) return reply.status(404).send({ success: false, error: { code: 'RESTAURANT_NOT_FOUND', message: 'No se encontró el restaurante asociado a este usuario.' } });
+
+      const { cursor, offset, limit } = parsed.data;
+      if (cursor === undefined && offset === undefined && limit === undefined) {
+        // Compatibilidad: `limit` suelto solo acota el array, no cambia su forma.
+        return reply.send({ success: true, data: await listManualReviewPayments(prisma, ownedRestaurant.id, limit ?? 100) });
+      }
+
+      const result = await listManualReviewPaymentsPage(prisma, ownedRestaurant.id, {
+        limit: limit ?? 100, cursor, offset,
+      });
+      if (result.status === 'invalid_cursor') {
+        return reply.status(400).send({ success: false, error: { code: 'INVALID_CURSOR', message: 'El cursor de la bandeja no es válido.' } });
+      }
+      if (offset === undefined) {
+        return reply.send({ success: true, data: { items: result.items, nextCursor: result.nextCursor } });
+      }
+      return reply.send({ success: true, data: {
+        items: result.items, total: result.total, offset: offset ?? 0, limit: limit ?? 100,
+      } });
+    });
+
+    restaurant.post('/restaurant-panel/pagos-en-revision/:id/resolver', {
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    }, async (request, reply) => {
+      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const parsed = z.object({
+        decision: manualReviewDecisionSchema,
+        note: z.string().trim().max(500).optional(),
+      }).strict().safeParse(request.body);
+      if (!params.success || !parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD', message: 'Revisa la decisión y el identificador del pago.' } });
+      const user = getAuthenticatedUser(request);
+      const ownedRestaurant = await getOwnedRestaurant(user.sub);
+      if (!ownedRestaurant) return reply.status(404).send({ success: false, error: { code: 'RESTAURANT_NOT_FOUND', message: 'No se encontró el restaurante asociado a este usuario.' } });
+      const result = await resolveManualReviewPayment(prisma, {
+        intentId: params.data.id,
+        restaurantId: ownedRestaurant.id,
+        decision: parsed.data.decision,
+        actorUserId: user.sub,
+        note: parsed.data.note ?? null,
+        ipAddress: request.ip,
+      });
+      if (result.status === 'not_found') return reply.status(404).send({ success: false, error: { code: 'PAYMENT_REVIEW_NOT_FOUND', message: 'El pago en revisión ya no está disponible.' } });
+      if (result.status === 'conflict') return reply.status(409).send({ success: false, error: { code: 'PAYMENT_REVIEW_CONFLICT', message: 'El pago ya fue resuelto con otra decisión. Actualiza la bandeja.' } });
+      if (result.status === 'refund_unavailable') return reply.status(409).send({ success: false, error: { code: 'MANUAL_REFUND_UNAVAILABLE', message: 'No se encontró el pago del proveedor para reembolsar.' } });
+      return reply.send({ success: true, data: result, alreadyResolved: result.status === 'already_resolved' });
     });
 
     restaurant.get('/restaurant-panel/perfil', async (request, reply) => {

@@ -25,6 +25,7 @@ import { listMercadoPagoCards, type MercadoPagoSavedCard } from '../services/mer
 import { isSavedCardRemoved } from '../services/saved-card-removal.service';
 import { resolveOwnedSavedCard } from '../services/saved-card-policy';
 import { generateDeliveryPin } from '../services/delivery-pin';
+import { restaurantOrderLabel } from '../services/restaurant-order-label';
 
 const orderFields = z.object({
   restaurantId: z.literal(RESTAURANT_ID).default(RESTAURANT_ID),
@@ -80,7 +81,7 @@ function validateOrderAddress(data: Pick<z.output<typeof orderFields>, 'fulfillm
 }
 
 export const createOrderSchema = orderFields.strict().superRefine(validateOrderAddress);
-export const cardReservationSchema = orderFields.omit({ paymentMethod: true, clientOrderKey: true, scheduledDeliveryAt: true }).extend({
+export const cardReservationSchema = orderFields.omit({ paymentMethod: true, clientOrderKey: true }).extend({
   requestKey: z.string().uuid(),
   items: orderFields.shape.items.max(50),
 }).strict().superRefine(validateOrderAddress);
@@ -501,6 +502,23 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
             orderId: order.id,
           }
         );
+
+        if (isCustomerScheduled) {
+          emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:scheduled', {
+            orderId: order.id,
+            orderReference: order.orderReference,
+            dailyCounter: order.dailyCounter,
+            scheduledDeliveryAt: order.scheduledDeliveryAt,
+          }, { requestId: requestContext.requestId, orderId: order.id });
+          void sendPushNotification(order.restaurant.userId, {
+            title: 'Nuevo pedido programado',
+            body: `${restaurantOrderLabel(order.dailyCounter)} programado para ${new Date(order.scheduledDeliveryAt!).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}.`,
+            icon: '/app-icon-192.png',
+            badge: '/badge.png',
+            tag: `scheduled-order-${order.id}`,
+            data: { orderId: order.id, event: 'order:scheduled', url: '/' },
+          }).catch(err => request.log.error({ err, orderId: order.id }, 'Error sending scheduled order push'));
+        }
 
         // Send Push Notification to Restaurant
         const restaurantEarnings = order.subtotal + ((order.restaurant as any)?.hasOwnDelivery ? order.deliveryFee : 0);

@@ -27,12 +27,13 @@ export function startDriverArrivalPolling(
       // Un fallo transitorio no debe detener el sondeo ni producir un rechazo sin manejar.
     } finally {
       inFlight = false;
-      if (stopped || doc.visibilityState !== 'visible') return;
-      if (pending) {
-        pending = false;
-        void run();
-      } else {
-        timer = timers.setTimeout(() => void run(), 30_000);
+      if (!stopped && doc.visibilityState === 'visible') {
+        if (pending) {
+          pending = false;
+          void run();
+        } else {
+          timer = timers.setTimeout(() => void run(), 30_000);
+        }
       }
     }
   };

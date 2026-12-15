@@ -44,4 +44,15 @@ describe('new order payment API contract', () => {
       paymentProofUrl: 'https://example.invalid/proof.jpg',
     }).success).toBe(false);
   });
+
+  it('accepts a scheduled time on the sandbox card reservation contract', () => {
+    const { paymentMethod: _paymentMethod, ...cardOrder } = validOrder;
+    const parsed = cardReservationSchema.safeParse({
+      ...cardOrder,
+      requestKey: '550e8400-e29b-41d4-a716-446655440000',
+      scheduledDeliveryAt: '2026-12-14T14:00:00.000Z',
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.scheduledDeliveryAt).toBe('2026-12-14T14:00:00.000Z');
+  });
 });

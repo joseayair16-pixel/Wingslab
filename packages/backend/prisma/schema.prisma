@@ -160,6 +160,7 @@ model Restaurant {
   storeCategories       RestaurantStoreCategory[]
   deliveryConfirmations DeliveryConfirmationAudit[]
   deliveryReassignments DeliveryReassignmentAudit[]
+  operationalIntervals  RestaurantOperationalInterval[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -167,6 +168,20 @@ model Restaurant {
   @@index([region])
   @@index([status])
   @@index([name])
+}
+
+// Cobertura comienza en startedAt; no se infiere estado anterior a la migración.
+model RestaurantOperationalInterval {
+  id                BigInt           @id @default(autoincrement())
+  restaurantId      String
+  restaurant        Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  startedAt         DateTime         @db.Timestamp(3)
+  endedAt           DateTime?        @db.Timestamp(3)
+  status            RestaurantStatus
+  isAcceptingOrders Boolean
+  isPaused          Boolean
+
+  @@index([restaurantId, startedAt])
 }
 
 enum RestaurantStatus {
@@ -434,11 +449,17 @@ model CheckoutPaymentIntent {
   snapshot         Json
   stock            Json
   state            String    @default("RESERVED")
+  // Resolución de pagos acreditados que quedaron en MANUAL_REVIEW (sin pedido).
+  reviewDecision   String?
+  reviewedAt       DateTime?
+  reviewedBy       String?
+  reviewNote       String?
   expiresAt        DateTime
   createdAt        DateTime  @default(now())
 
   @@unique([customerId, requestKey])
   @@index([state, expiresAt])
+  @@index([restaurantId, state])
 }
 
 model KitchenOrderOutbox {
@@ -456,11 +477,51 @@ model KitchenOrderOutbox {
   @@index([status, nextAttemptAt])
 }
 
+/// One durable, independently retried side effect of a scheduled-order decision.
+model ScheduledEffectOutbox {
+  id            String    @id @default(cuid())
+  orderId       String
+  decision      String
+  channel       String
+  payload       Json
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  leaseUntil    DateTime?
+  lastError     String?
+  deliveredAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([orderId, decision, channel])
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseUntil])
+}
+
 model CheckoutRefundRequest {
   id              String    @id @db.Uuid
   orderId         String    @unique
   intentId        String    @db.Uuid
   providerOrderId String
+  state           String    @default("PENDING")
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @default(now())
+  leaseUntil      DateTime?
+  lastError       String?
+  refundedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([state, nextAttemptAt])
+}
+
+/// Outbox duradero de reembolso total para pagos acreditados en revisión manual.
+/// No depende de un pedido: la clave es el intentId y la de idempotencia es estable.
+model ManualReviewRefund {
+  id              String    @id @default(cuid())
+  intentId        String    @unique @db.Uuid
+  restaurantId    String
+  providerOrderId String
+  /// Same UUID on every retry; derived from the intent so it never changes.
+  idempotencyKey  String    @unique
   state           String    @default("PENDING")
   attempts        Int       @default(0)
   nextAttemptAt   DateTime  @default(now())
@@ -536,6 +597,7 @@ model Order {
 
   estimatedDeliveryTime               DateTime
   scheduledDeliveryAt                 DateTime?
+  scheduledShiftOpensAt               DateTime?
   scheduledDeliveryCustomerAcceptedAt DateTime?
   deliveredByRestaurant               Boolean   @default(false)
   actualDeliveryTime                  DateTime?
