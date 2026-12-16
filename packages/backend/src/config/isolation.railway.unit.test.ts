@@ -6,9 +6,10 @@ const KEYS = [
   'WINGSLAB_EXTERNAL_SERVICES_CONFIRM', 'WINGSLAB_CONFIGURED',
   'WINGSLAB_WEB_PUSH_ENABLED', 'WINGSLAB_WEB_PUSH_PUBLIC_KEY',
   'WINGSLAB_WEB_PUSH_PRIVATE_KEY', 'WINGSLAB_WEB_PUSH_CONTACT',
+  'WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM',
 ] as const;
 
-test('Railway external messaging and Web Push require explicit staging-only opt-ins', () => {
+test('Railway external messaging remains staging-only; production Web Push needs its separate exact opt-in', () => {
   const previous = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
   try {
     Object.assign(process.env, {
@@ -31,6 +32,11 @@ test('Railway external messaging and Web Push require explicit staging-only opt-
     process.env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM = 'staging';
     process.env.WINGSLAB_ENVIRONMENT = 'production';
     expect(externalServicesEnabled()).toBe(false);
+    expect(webPushEnabled()).toBe(false);
+    process.env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM = 'production';
+    expect(externalServicesEnabled()).toBe(false);
+    expect(webPushEnabled()).toBe(true);
+    process.env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM = 'yes';
     expect(webPushEnabled()).toBe(false);
   } finally {
     for (const key of KEYS) {

@@ -8,14 +8,16 @@ export function externalServicesEnabled(env: NodeJS.ProcessEnv = process.env): b
     env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM === 'staging';
 }
 
-/** Web Push is a narrowly scoped opt-in; other external integrations stay blocked. */
+/** Web Push is separately gated; production requires its own exact confirmation. */
 export function webPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const localAuthorization = env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
     env.WINGSLAB_NETWORK_ATTESTED === 'yes';
   const railwayAuthorization = env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
     env.WINGSLAB_PROFILE === 'railway' &&
     env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
-    env.WINGSLAB_ENVIRONMENT === 'staging';
+    (env.WINGSLAB_ENVIRONMENT === 'staging' ||
+      (env.WINGSLAB_ENVIRONMENT === 'production' &&
+        env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM === 'production'));
   return env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
     env.WINGSLAB_CONFIGURED === 'yes' &&
     (localAuthorization || railwayAuthorization) &&

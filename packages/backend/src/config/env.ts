@@ -1,4 +1,5 @@
 import { assertConnection, assertDeploymentOrigin, assertOrigin } from '@sadel/shared';
+import { webPushEnabled as isWebPushEnabled } from './isolation';
 
 export type BackendConfiguration = Readonly<{
   profile: 'host' | 'container' | 'railway'; environment: 'local' | 'staging' | 'production';
@@ -273,17 +274,20 @@ export function loadEnvironment(): void {
     process.env.CLOUDINARY_PUBLIC_FOLDER = process.env.CLOUDINARY_PUBLIC_FOLDER || 'wingslab/public';
     process.env.CLOUDINARY_PRIVATE_FOLDER = process.env.CLOUDINARY_PRIVATE_FOLDER || 'wingslab/private';
 
-    const webPushEnabled = process.env.WINGSLAB_WEB_PUSH_ENABLED === 'true';
+    const webPushRequested = process.env.WINGSLAB_WEB_PUSH_ENABLED === 'true';
     const webPushValues = [
       process.env.WINGSLAB_WEB_PUSH_PUBLIC_KEY,
       process.env.WINGSLAB_WEB_PUSH_PRIVATE_KEY,
       process.env.WINGSLAB_WEB_PUSH_CONTACT,
     ];
-    if (webPushEnabled && (webPushValues.some((value) => !value?.trim()) ||
+    if (webPushRequested && (webPushValues.some((value) => !value?.trim()) ||
         !/^mailto:.+@.+\..+$/.test(process.env.WINGSLAB_WEB_PUSH_CONTACT || ''))) {
       throw new Error('[WingsLab] Railway Web Push requires a complete VAPID key pair and mailto contact.');
     }
-    if (!webPushEnabled && webPushValues.some(Boolean)) {
+    if (webPushRequested && !isWebPushEnabled()) {
+      throw new Error('[WingsLab] Railway Web Push opt-in is not authorized for this environment.');
+    }
+    if (!webPushRequested && webPushValues.some(Boolean)) {
       throw new Error('[WingsLab] Remove unused Railway Web Push credentials or explicitly enable Web Push.');
     }
     const externalEnabled = process.env.WINGSLAB_EXTERNAL_SERVICES_ENABLED === 'true';
