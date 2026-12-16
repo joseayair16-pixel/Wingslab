@@ -4,6 +4,7 @@ const railwayValues = (environment: 'staging' | 'production' = 'staging') => ({
   WINGSLAB_DEPLOYMENT_TARGET: 'railway',
   WINGSLAB_PROFILE: 'railway',
   WINGSLAB_ENVIRONMENT: environment,
+  RAILWAY_ENVIRONMENT_NAME: environment,
   PORT: '8080',
   WINGSLAB_DATABASE_POOL_SIZE: '',
   WINGSLAB_INSTANCE_ID: '00000000-0000-4000-8000-000000000001',
@@ -63,6 +64,17 @@ test('Railway production accepts Web Push only with its separate exact confirmat
   expect(parseBackendConfiguration(values).environment).toBe('production');
   expect(() => parseBackendConfiguration({
     ...values, WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM: 'staging',
+  })).toThrow();
+});
+
+test('a production Railway environment can keep the staging feature profile while separately enabling Web Push', () => {
+  const values: Record<string, string | undefined> = railwayValues();
+  values.RAILWAY_ENVIRONMENT_NAME = 'production';
+  values.WINGSLAB_WEB_PUSH_ENABLED = 'true';
+  values.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM = 'production';
+  expect(parseBackendConfiguration(values).environment).toBe('staging');
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM: undefined,
   })).toThrow();
 });
 

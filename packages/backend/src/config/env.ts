@@ -1,5 +1,5 @@
 import { assertConnection, assertDeploymentOrigin, assertOrigin } from '@sadel/shared';
-import { webPushEnabled as isWebPushEnabled } from './isolation';
+import { railwayProductionWebPushConfirmed, webPushEnabled as isWebPushEnabled } from './isolation';
 
 export type BackendConfiguration = Readonly<{
   profile: 'host' | 'container' | 'railway'; environment: 'local' | 'staging' | 'production';
@@ -152,8 +152,8 @@ function parseRailwayConfiguration(env: Record<string, string | undefined>): Bac
     throw new Error('[WingsLab] External messaging integrations require a separate staging-only opt-in.');
   }
   if (env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
-      environment !== 'staging' &&
-      !(environment === 'production' && env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM === 'production')) {
+      ((env.RAILWAY_ENVIRONMENT_NAME === 'production' && !railwayProductionWebPushConfirmed(env)) ||
+        (env.RAILWAY_ENVIRONMENT_NAME !== 'production' && environment !== 'staging'))) {
     throw new Error('[WingsLab] Production Web Push requires its separate exact confirmation.');
   }
   if (env.WINGSLAB_DRIVER_DELIVERY_ENABLED === 'true' &&

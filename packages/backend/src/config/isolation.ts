@@ -9,15 +9,25 @@ export function externalServicesEnabled(env: NodeJS.ProcessEnv = process.env): b
 }
 
 /** Web Push is separately gated; production requires its own exact confirmation. */
+export function railwayProductionWebPushConfirmed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+    env.WINGSLAB_PROFILE === 'railway' &&
+    env.RAILWAY_ENVIRONMENT_NAME === 'production' &&
+    env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM === 'production';
+}
+
 export function webPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const localAuthorization = env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&
     env.WINGSLAB_NETWORK_ATTESTED === 'yes';
-  const railwayAuthorization = env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+  const railwayProfile = env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
     env.WINGSLAB_PROFILE === 'railway' &&
-    env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
-    (env.WINGSLAB_ENVIRONMENT === 'staging' ||
-      (env.WINGSLAB_ENVIRONMENT === 'production' &&
-        env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM === 'production'));
+    env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway';
+  const railwayStagingAuthorization = railwayProfile &&
+    env.WINGSLAB_ENVIRONMENT === 'staging' &&
+    env.RAILWAY_ENVIRONMENT_NAME !== 'production' &&
+    env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM !== 'production';
+  const railwayAuthorization = (railwayProfile && railwayProductionWebPushConfirmed(env)) ||
+    railwayStagingAuthorization;
   return env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
     env.WINGSLAB_CONFIGURED === 'yes' &&
     (localAuthorization || railwayAuthorization) &&
