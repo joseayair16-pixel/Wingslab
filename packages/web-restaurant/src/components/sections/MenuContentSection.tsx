@@ -4,6 +4,8 @@ import styles from './CampaignContent.module.css';
 
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Eye, Image as ImageIcon, Images, Info, Layers, LayoutPanelTop, Pencil, Plus, Trash2, Users, UserRound } from 'lucide-react';
+import { restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
+import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 
 type Item = {
   id: string; kind: 'modal' | 'banner'; title: string; text: string; imageId: string;
@@ -16,7 +18,8 @@ const action = 'wl-menu-action';
 // Mismo origen: el rewrite /api/* del frontend llega al backend sin CORS/CORP.
 const imageUrl = (imageId: string) => `/api/public/menu-images/${imageId}`;
 
-export function MenuContentSection({ apiBase, token }: { apiBase: string; token: string }) {
+export function MenuContentSection({ apiBase, token, transport: override }: { apiBase: string; token: string; transport?: RestaurantAuthenticatedTransport }) {
+  const transport = useRestaurantAuthenticatedTransport(override);
   const [content, setContent] = useState<Content | null>(null);
   const [kind, setKind] = useState<Item['kind']>('modal');
   const [draft, setDraft] = useState<Item | null>(null);
@@ -33,11 +36,11 @@ export function MenuContentSection({ apiBase, token }: { apiBase: string; token:
   }, [confirmation]);
 
   const request = useCallback(async (path: string, method = 'GET', body?: unknown) => {
-    const response = await fetch(apiBase + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     if (!response.ok) throw Error(result.error?.message || 'No se pudo guardar el contenido.');
     return result.data;
-  }, [apiBase, token]);
+  }, [apiBase, token, transport]);
 
   const load = useCallback(async () => {
     try { setContent(await request('/restaurant-panel/menu-content')); setError(''); }

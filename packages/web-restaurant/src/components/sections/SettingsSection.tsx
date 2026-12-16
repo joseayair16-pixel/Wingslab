@@ -6,7 +6,8 @@ import styles from './SectionSurfaces.module.css';
 import { Info, Settings2, Tag } from 'lucide-react';
 
 import React, { useEffect, useState } from 'react';
-import { requestJson } from '@sadel/shared';
+import { restaurantAuthenticatedJson, restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
+import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 import { fetchSelectedPlaceFields } from '../../lib/places';
 import { hasNativeOrderAlarm, isNativePlatform } from '../../lib/native';
 import { CategoryIcon } from '../CategoryIcon';
@@ -132,6 +133,7 @@ interface SettingsSectionProps {
   socketAttempts: number;
   token: string;
   apiBase: string;
+  transport?: RestaurantAuthenticatedTransport;
   activeSettingsTab: string;
   setActiveSettingsTab: (tab: string) => void;
   settingsTabs: any[];
@@ -184,6 +186,7 @@ export const SettingsSection = React.memo(function SettingsSection({
   socketAttempts,
   token,
   apiBase,
+  transport: override,
   activeSettingsTab,
   setActiveSettingsTab,
   settingsTabs,
@@ -202,6 +205,8 @@ export const SettingsSection = React.memo(function SettingsSection({
   TextAreaField,
   ToggleField,
 }: SettingsSectionProps) {
+  const transport = useRestaurantAuthenticatedTransport(override);
+  const requestJson = <T,>(params: Parameters<typeof restaurantAuthenticatedJson>[1]) => restaurantAuthenticatedJson<T>(transport, params);
   const currentSettingsTab = settingsTabs.find((t: any) => t.key === activeSettingsTab) ?? settingsTabs[0];
   // Diagnóstico de notificaciones push (visible en el bloque Diagnóstico):
   // permite al restaurante verificar y re-activar la suscripción sin tocar el
@@ -306,7 +311,7 @@ export const SettingsSection = React.memo(function SettingsSection({
     }).then(res => {
       setPromoProducts((res.data || []).filter(p => p.isAvailable !== false && !p.deleted && p.sellBy !== 'WEIGHT' && !p.isAdultOnly).map(p => ({ id: p.id, name: p.name })));
     }).catch(() => {});
-  }, [activeSettingsTab, apiBase, token, promoProducts.length]);
+  }, [activeSettingsTab, apiBase, token, transport, promoProducts.length]);
 
   const loadPromoCodes = async () => {
     if (!token) return;
@@ -1329,7 +1334,7 @@ export const SettingsSection = React.memo(function SettingsSection({
                 }}
               >
                 <div className="rounded-[18px] border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800">
-                  Usa una contraseña segura de al menos 6 caracteres. No la compartas con nadie.
+                  Usa una contraseña segura de al menos 8 caracteres. No la compartas con nadie.
                 </div>
                 <Field
                   label="Contraseña actual"
@@ -1342,7 +1347,7 @@ export const SettingsSection = React.memo(function SettingsSection({
                   label="Nueva contraseña"
                   value={newPasswordDraft}
                   onChange={setNewPasswordDraft}
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder="Mínimo 8 caracteres"
                   type="password"
                 />
                 <Field
@@ -1557,9 +1562,8 @@ export const SettingsSection = React.memo(function SettingsSection({
                     <button
                       onClick={async () => {
                         try {
-                          const res = await fetch(`${apiBase}/notifications/test-push`, {
+                          const res = await restaurantAuthenticatedRequest(transport, apiBase, token, '/notifications/test-push', {
                             method: 'POST',
-                            headers: { Authorization: `Bearer ${token}` },
                           });
                           const data = await res.json();
                           pushToast(data.success ? 'success' : 'error', data.success ? 'Notificación enviada' : 'Error', data.message);

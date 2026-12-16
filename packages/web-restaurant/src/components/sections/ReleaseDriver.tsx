@@ -1,6 +1,7 @@
 'use client';
 
-import { ApiRequestError, requestJson } from '@sadel/shared';
+import { ApiRequestError } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { Package, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { releaseConfirmed, type DeliveryAssignment } from '../../lib/driver-assignment';
@@ -12,6 +13,7 @@ export function ReleaseDriver({ apiBase, token, order, observed, canSubmit, onCl
   onConflictRefresh: () => Promise<Record<string, DeliveryAssignment> | null>;
   onUncertain: () => void; onConfirmed: () => void; onUnavailable: () => void;
 }) {
+  const requestJson = useRestaurantRequestJson();
   const dialog = useRef<HTMLDialogElement>(null);
   const flight = useRef(false);
   const receipt = useRef<unknown>(null);

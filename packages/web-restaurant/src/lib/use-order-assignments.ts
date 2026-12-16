@@ -1,10 +1,11 @@
 'use client';
 
-import { requestJson } from '@sadel/shared';
+import { useRestaurantRequestJson } from './restaurant-authenticated-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseAssignments, type AssignmentState, type DeliveryAssignment } from './driver-assignment';
 
 export function useOrderAssignments(apiBase: string, token: string, enabled: boolean) {
+  const requestJson = useRestaurantRequestJson();
   const scope = `${apiBase}\n${token}`;
   const [result, setResult] = useState<{ scope: string; value: AssignmentState }>({ scope: '', value: { state: 'loading' } });
   const [lastReady, setLastReady] = useState<{ scope: string; assignments: Record<string, DeliveryAssignment> } | null>(null);
@@ -24,7 +25,7 @@ export function useOrderAssignments(apiBase: string, token: string, enabled: boo
       if (current === sequence.current) setResult({ scope, value: { state: 'error' } });
       return null;
     }
-  }, [apiBase, token, enabled, scope]);
+  }, [apiBase, token, enabled, scope, requestJson]);
   useEffect(() => {
     if (!enabled || !token) return;
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };

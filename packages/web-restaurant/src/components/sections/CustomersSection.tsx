@@ -4,7 +4,8 @@ import styles from './CustomersLoyalty.module.css';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleAlert, Search, ShieldBan, ShoppingBag, Users, X } from 'lucide-react';
-import { getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 
 type Customer = { id: string; user: { name: string; lastName: string | null; email: string; phone: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; createdAt: string }; orderCount: number; totalSpent: number; lastOrderAt: string | null };
 type CustomerPage = { items: Customer[]; page: number; total: number; totalPages: number };
@@ -16,6 +17,7 @@ const date = (value: string) => new Date(value).toLocaleDateString('es-MX', { da
 const name = (customer: Customer) => [customer.user.name, customer.user.lastName].filter(Boolean).join(' ') || 'Cliente';
 
 export function CustomersSection({ apiBase, token }: { apiBase: string; token: string }) {
+  const requestJson = useRestaurantRequestJson();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [status, setStatus] = useState('all');
@@ -37,7 +39,7 @@ export function CustomersSection({ apiBase, token }: { apiBase: string; token: s
   const [notice, setNotice] = useState('');
   const returnFocus = useRef<HTMLElement | null>(null);
   const detailRef = useRef<HTMLElement | null>(null);
-  const call = useCallback(<T,>(path: string, options?: RequestInit) => requestJson<{ data: T }>({ apiBase, token, path, options, retry: { attempts: 0 }, fallbackMessage: 'No se pudo completar la solicitud.' }), [apiBase, token]);
+  const call = useCallback(<T,>(path: string, options?: RequestInit) => requestJson<{ data: T }>({ apiBase, token, path, options, retry: { attempts: 0 }, fallbackMessage: 'No se pudo completar la solicitud.' }), [apiBase, token, requestJson]);
 
   useEffect(() => { const timer = window.setTimeout(() => { setDebouncedSearch(search.trim()); setPage(1); }, 350); return () => window.clearTimeout(timer); }, [search]);
   useEffect(() => {

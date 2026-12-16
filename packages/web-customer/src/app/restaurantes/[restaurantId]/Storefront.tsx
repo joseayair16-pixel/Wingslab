@@ -6,7 +6,7 @@ import officialWordmark from '../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
 import { menuProductQuantity } from '../../../lib/menuQuantity';
-import { featuredPromotion, getMultiBuyInfo, type MultiBuyInfo } from '../../../lib/featured-promotion';
+import { featuredPromotion, getMultiBuyInfo } from '../../../lib/featured-promotion';
 import { isCardPaymentEnabled } from '../../../lib/card-payment';
 import { scheduledTimeError } from '../../../lib/scheduled-order';
 import { restaurantAvailabilityValidationMessage } from '../../../lib/checkout-validation';

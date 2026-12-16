@@ -28,14 +28,14 @@
     "zustand": "^4.5.7"
   },
   "devDependencies": {
-    "@jest/globals": "^29.7.0",
-    "@types/jest": "^29.5.14",
+    "@jest/globals": "30.5.2",
+    "@types/jest": "30.0.0",
     "@types/node": "^20.10.0",
     "@types/react": "^18.2.45",
     "@types/react-dom": "^18.2.18",
     "autoprefixer": "^10.4.17",
-    "eslint": "^8.56.0",
-    "eslint-config-next": "^14.1.0",
+    "eslint": "8.57.1",
+    "eslint-config-next": "15.5.9",
     "postcss": "^8.4.32",
     "prop-types": "^15.8.1"
   }

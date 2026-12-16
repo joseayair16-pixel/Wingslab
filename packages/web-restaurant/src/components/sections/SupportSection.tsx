@@ -4,6 +4,8 @@ import styles from './SupportSection.module.css';
 
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Clock3, MessageSquareText, RefreshCw, Search, Send, Star } from 'lucide-react';
+import { restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
+import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 
 type Report = { id: string; type: 'APP' | 'ORDER'; subject?: string | null; description: string; orderNumber?: string | null; status: string; response?: string | null; createdAt: string; customer?: { user?: { name: string; lastName?: string | null } } };
 type Review = { id: string; rating: number; comment?: string | null; createdAt: string; customer: { user: { name: string; lastName?: string | null } }; order?: { orderReference: string; dailyCounter?: number | null } | null };
@@ -12,7 +14,8 @@ const labels: Record<string, string> = { PENDING: 'Pendiente', IN_PROGRESS: 'En 
 const date = (value: string) => new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 const name = (user?: { name: string; lastName?: string | null }) => [user?.name, user?.lastName].filter(Boolean).join(' ') || 'Cliente';
 
-export function SupportSection({ apiBase, token }: { apiBase: string; token: string }) {
+export function SupportSection({ apiBase, token, transport: override }: { apiBase: string; token: string; transport?: RestaurantAuthenticatedTransport }) {
+  const transport = useRestaurantAuthenticatedTransport(override);
   const [tab, setTab] = useState<'reports' | 'reviews'>('reports');
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -31,11 +34,11 @@ export function SupportSection({ apiBase, token }: { apiBase: string; token: str
   const [revision, setRevision] = useState(0);
 
   const request = useCallback(async (path: string, options: RequestInit = {}, signal?: AbortSignal) => {
-    const response = await fetch(apiBase + path, { ...options, signal, headers: { Authorization: `Bearer ${token}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}) }, cache: 'no-store' });
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { ...options, signal, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}) }, cache: 'no-store' });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message || 'No se pudo completar la solicitud.');
     return result;
-  }, [apiBase, token]);
+  }, [apiBase, token, transport]);
 
   useEffect(() => { const timer = window.setTimeout(() => { setPage(1); setQuery(search.trim()); }, 350); return () => window.clearTimeout(timer); }, [search]);
   useEffect(() => {

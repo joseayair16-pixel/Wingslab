@@ -742,13 +742,13 @@ function PasswordSetupForm({
   submittingLabel: string;
   onSubmit: () => void;
 }) {
-  const remainingCharacters = Math.max(0, 6 - password.trim().length);
+  const remainingCharacters = Math.max(0, 8 - password.trim().length);
   const meetsMinimum = remainingCharacters === 0;
   const requirementText = meetsMinimum
     ? 'Longitud mínima cumplida'
     : password.length > 0
       ? remainingCharacters === 1 ? 'Falta 1 carácter' : `Faltan ${remainingCharacters} caracteres`
-      : 'Mínimo 6 caracteres';
+      : 'Mínimo 8 caracteres';
 
   return (
     <div className="space-y-5">

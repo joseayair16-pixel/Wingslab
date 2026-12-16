@@ -2,7 +2,8 @@
 import { CalendarDays, Check, Clock3, Copy, Pause, Play, Power, PackageCheck, ReceiptText, Users } from 'lucide-react';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { isActiveOrderStatus, requestJson } from '@sadel/shared';
+import { isActiveOrderStatus } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { useSharedClock } from '../../lib/clock';
 import { AssignDriver } from './AssignDriver';
 import { DeliveryAssignmentChoice } from '../DeliveryAssignmentChoice';
@@ -16,6 +17,7 @@ function incrementRef(ref: { current: number }): void {
 }
 
 function useRestaurantReport(apiBase: string, token: string, query: string) {
+  const requestJson = useRestaurantRequestJson();
   const [result, setResult] = useState<{ data: any; query: string; apiBase: string; token: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -31,7 +33,7 @@ function useRestaurantReport(apiBase: string, token: string, query: string) {
       if (active) setResult({ data: result.data, query, apiBase, token });
     }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'No se pudo cargar el reporte.'); }).finally(() => { clearTimeout(timer); if (active) setLoading(false); });
     return () => { active = false; clearTimeout(timer); };
-  }, [apiBase, token, query, attempt]);
+  }, [apiBase, token, query, attempt, requestJson]);
   const currentResult = result?.apiBase === apiBase && result.token === token ? result : null;
   return { data: currentResult?.query === query ? currentResult.data : null, error, loading: loading || (!!currentResult && currentResult.query !== query && !error), retry: () => setAttempt(value => value + 1) };
 }
@@ -82,6 +84,7 @@ export const DashboardSection = React.memo(function DashboardSection({
   getRestaurantCollectionAmount, getCustomerOrigin,
   onGenerateAssignmentQr, qrBusy, uncertainAssignments, setUncertainAssignments,
 }: DashboardSectionProps) {
+  const requestJson = useRestaurantRequestJson();
   const [weekOffset, setWeekOffset] = useState(0);
   const [copyCount, setCopyCount] = useState(0);
   const [assignOrderId, setAssignOrderId] = useState<string | null>(null);
@@ -108,7 +111,7 @@ export const DashboardSection = React.memo(function DashboardSection({
       if (sequence === assignmentSequence.current) setAssignmentResult({ scope, value: { state: 'error' } });
       return null;
     }
-  }, [apiBase, token, scope]);
+  }, [apiBase, token, scope, requestJson]);
   const capability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery, loadAssignments, onRefreshOrders);
   const releaseCapability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery, loadAssignments, onRefreshOrders, 'release');
   const reassignEnabled = capability.enabled;

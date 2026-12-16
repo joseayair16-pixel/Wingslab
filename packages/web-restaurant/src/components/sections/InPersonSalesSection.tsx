@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, Check, Gift, ScanLine, X } from 'lucide-react';
-import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import styles from './SectionSurfaces.module.css';
 
 type Preview = {
@@ -38,6 +39,7 @@ const expiryCodes = ['LOYALTY_CODE_INVALID', 'VISIT_ALREADY_VOIDED', 'LOYALTY_PR
 const isSale = (visit: Visit) => !!visit.paymentMethod || visit.totalCents !== null || visit.amountCents > 0;
 
 export function InPersonSalesSection({ apiBase, token }: { apiBase: string; token: string }) {
+  const requestJson = useRestaurantRequestJson();
   const [code, setCode] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,7 +57,7 @@ export function InPersonSalesSection({ apiBase, token }: { apiBase: string; toke
 
   const call = useCallback(<T,>(path: string, options?: RequestInit) => requestJson<{ data: T }>({
     apiBase, token, path, options, retry: { attempts: 0 }, fallbackMessage: 'No se pudo completar la operación.',
-  }), [apiBase, token]);
+  }), [apiBase, token, requestJson]);
 
   useEffect(() => {
     let active = true;

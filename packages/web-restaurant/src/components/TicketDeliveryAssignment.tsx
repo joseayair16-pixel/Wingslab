@@ -1,6 +1,6 @@
 'use client';
 
-import { requestJson } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../lib/restaurant-authenticated-context';
 import { Bike, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { parseAssignments, type DeliveryAssignment } from '../lib/driver-assignment';
@@ -9,6 +9,7 @@ export type TicketAssignmentResult = { state: 'loading' } | { state: 'error' } |
 
 /** QR claims are authoritative; legacy order.driver does not represent account assignments. */
 export function useTicketDeliveryAssignment(apiBase: string, token: string, orderId: string | null) {
+  const requestJson = useRestaurantRequestJson();
   const [result, setResult] = useState<{ scope: string; value: TicketAssignmentResult }>({ scope: '', value: { state: 'loading' } });
   const [attempt, setAttempt] = useState(0);
   const scope = `${apiBase}\n${token}\n${orderId ?? ''}`;
@@ -37,7 +38,7 @@ export function useTicketDeliveryAssignment(apiBase: string, token: string, orde
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [apiBase, token, orderId, attempt, scope]);
+  }, [apiBase, token, orderId, attempt, scope, requestJson]);
   return { result: result.scope === scope ? result.value : { state: 'loading' } as TicketAssignmentResult, retry: () => setAttempt(value => value + 1) };
 }
 

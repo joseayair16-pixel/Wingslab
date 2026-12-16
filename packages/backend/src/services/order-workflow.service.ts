@@ -1859,21 +1859,26 @@ export async function handoverOrderFromRestaurant({
       const newAttempts = (order.handoverPinAttempts || 0) + 1;
 
       if (newAttempts >= 3) {
-        const newPin = Math.floor(1000 + Math.random() * 9000).toString();
-        await prisma.order.update({
-          where: { id: order.id },
+        const newPin = generateDeliveryPin();
+        const reset = await prisma.order.updateMany({
+          where: {
+            id: order.id,
+            handoverPin: order.handoverPin,
+            handoverPinAttempts: order.handoverPinAttempts || 0,
+          },
           data: {
             handoverPin: newPin,
             handoverPinAttempts: 0,
             handoverPinUpdatedAt: new Date(),
           },
         });
+        if (reset.count !== 1) {
+          throw createDomainError(409, 'ORDER_STATE_CHANGED', 'El pedido cambió mientras se verificaba el PIN. Intenta de nuevo.');
+        }
 
         logger.warn('Handover PIN exhausted, new PIN generated', {
           orderId: order.id,
           restaurantUserId,
-          oldPin: order.handoverPin,
-          newPin,
         });
 
         throw createDomainError(
@@ -1883,10 +1888,17 @@ export async function handoverOrderFromRestaurant({
         );
       }
 
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { handoverPinAttempts: newAttempts },
+      const attempt = await prisma.order.updateMany({
+        where: {
+          id: order.id,
+          handoverPin: order.handoverPin,
+          handoverPinAttempts: order.handoverPinAttempts || 0,
+        },
+        data: { handoverPinAttempts: { increment: 1 } },
       });
+      if (attempt.count !== 1) {
+        throw createDomainError(409, 'ORDER_STATE_CHANGED', 'El pedido cambió mientras se verificaba el PIN. Intenta de nuevo.');
+      }
 
       throw createDomainError(403, 'INVALID_PIN', `PIN incorrecto. Intento ${newAttempts}/3.`);
     }

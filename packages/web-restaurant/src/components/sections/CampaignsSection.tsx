@@ -3,12 +3,15 @@
 import styles from './CampaignContent.module.css';
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Copy, Eye, FileText, Info, Layers, Megaphone, Plus, Search, Tag, Users } from 'lucide-react';
+import { restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
+import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 
 type Campaign = { id: string; title: string; body: string; segment: 'subscribed'|'new'|'frequent'|'inactive'; targetUrl: string; promoCode: string|null; status: string; scheduledAt: string|null; recipientCount: number|null; blockedReason: string|null; createdAt: string; metrics: { sent:number; failed:number; opened:number|null; conversions:number|null; measurement:string } };
 const segments = [{id:'subscribed',label:'Todos los clientes con permiso'}, {id:'new',label:'Nuevos (primera compra en 30 días)'}, {id:'frequent',label:'Frecuentes (3+ compras en 90 días)'}, {id:'inactive',label:'Inactivos (sin comprar en 30 días)'}] as const;
-export function CampaignsSection({ apiBase, token }: { apiBase:string; token:string }) {
+export function CampaignsSection({ apiBase, token, transport: override }: { apiBase:string; token:string; transport?: RestaurantAuthenticatedTransport }) {
+  const transport = useRestaurantAuthenticatedTransport(override);
   const [items,setItems]=useState<Campaign[]>([]),[editing,setEditing]=useState<string|null>(null),[title,setTitle]=useState(''),[body,setBody]=useState(''),[segment,setSegment]=useState<Campaign['segment']>('subscribed'),[audience,setAudience]=useState<number|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false),[search,setSearch]=useState(''),[statusFilter,setStatusFilter]=useState('all'),[dateFilter,setDateFilter]=useState('all'),[audienceError,setAudienceError]=useState(false),[listLoading,setListLoading]=useState(true);
-  const request=useCallback(async(path:string,method='GET',payload?:unknown)=>{const r=await fetch(apiBase+path,{method,headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},...(payload?{body:JSON.stringify(payload)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error?.message||'No se pudo completar la acción.');return j.data;},[apiBase,token]);
+  const request=useCallback(async(path:string,method='GET',payload?:unknown)=>{const r=await restaurantAuthenticatedRequest(transport,apiBase,token,path,{method,headers:{'Content-Type':'application/json'},...(payload?{body:JSON.stringify(payload)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error?.message||'No se pudo completar la acción.');return j.data;},[apiBase,token,transport]);
   const load=useCallback(async()=>{try{setItems(await request('/restaurant-panel/campanas'));}catch(e:any){setError(e.message);}finally{setListLoading(false);}},[request]);
   useEffect(()=>{void load();},[load]);
   useEffect(()=>{let alive=true;setAudience(null);setAudienceError(false);void request('/restaurant-panel/campanas/preview','POST',{segment}).then(d=>{if(alive)setAudience(d.eligibleRecipients)}).catch(()=>{if(alive)setAudienceError(true)});return()=>{alive=false}},[segment,request]);

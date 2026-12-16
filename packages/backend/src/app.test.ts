@@ -110,6 +110,27 @@ describe('app integration', () => {
     expect(response.body).toBe('');
   });
 
+  it('rechaza un origen CORS no autorizado sin responder 500 ni conceder acceso', async () => {
+    const previous = process.env.CORS_ORIGIN;
+    process.env.CORS_ORIGIN = 'https://wingslab-comensal.amplify.app,https://wingslab-restaurante.amplify.app';
+    try {
+      const response = await app.inject({
+        method: 'OPTIONS',
+        url: '/health',
+        headers: {
+          origin: 'https://untrusted.example',
+          'access-control-request-method': 'GET',
+        },
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.CORS_ORIGIN;
+      else process.env.CORS_ORIGIN = previous;
+    }
+  });
+
   it('prepara registro para confirmar el teléfono por Firebase SMS', async () => {
     jest.spyOn(prisma.user, 'findFirst').mockResolvedValue(null);
     const response = await app.inject({

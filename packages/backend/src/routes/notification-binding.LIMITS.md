@@ -58,3 +58,33 @@ no autoriza por sí sola a una sesión antigua a adquirir una revisión nueva.
 Las asociaciones antiguas deben permanecer intactas hasta una transición
 explícita. Una actualización gradual sin bloquear registros legacy para los
 identificadores protegidos no puede garantizar fencing.
+
+## Preparación aislada para restaurante (no activa)
+
+`restaurant-push-v2.service.ts` proporciona una API interna para FCM, no una
+ruta HTTP. Comprueba la sesión y el rol persistidos bajo bloqueo mediante el
+fence, y modifica la asociación dentro de la misma transacción. El `bindingId`
+es el UUID de operación; el reintento idéntico no vuelve a mutar. El borrado
+está limitado al dueño autenticado y deja tombstone. El llamador debe obtener
+la identidad exclusivamente de una sesión autenticada; no acepta identidad
+desde el cuerpo. No soporta Web Push.
+
+`restaurant-push-v2-pending.ts` es solo un coordinador con adaptador inyectado,
+no una implementación durable: requiere persistencia transaccional real y
+exclusión mutua entre pestañas y workers, incluso durante el envío. Deben
+persistirse operación y revisión antes de enviar, y guardar atómicamente la
+revisión confirmada al retirar la operación. Un conflicto o cambio de sesión
+no autoriza rebase ni se descarta. Resolver handover, pérdida de almacenamiento,
+revocación sin conexión y recuperación de operaciones de sesiones anteriores
+requiere diseño adicional; el coordinador no garantiza esas propiedades por sí
+solo.
+
+Antes de montar cualquier endpoint es imprescindible aplicar las migraciones
+`20261216000000_push_binding_generation` y `20261217000000_push_registration_fence`
+mediante despliegue coordinado; bloquear atómicamente **todas** las escrituras
+y borrados legacy para recursos protegidos, incluidos `unpair` y clientes
+antiguos; y diseñar autorización de traspaso que impida a una sesión obsoleta
+adquirir una revisión nueva. La revisión de conflicto es información, no
+autorización. Integrar cliente, autenticación, pruebas reales de concurrencia y
+adopción de apps/workers antes de activar. Las rutas actuales siguen inseguras
+frente a registros tardíos; esta preparación no protege recursos en producción.

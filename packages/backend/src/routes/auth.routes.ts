@@ -191,12 +191,12 @@ const loginSchema = z.object({
     .min(8, 'El telefono es obligatorio.')
     .transform(normalizePhone)
     .refine((value) => value.length === 10, 'El telefono debe tener 10 digitos.'),
-  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.'),
+  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.').max(128),
 });
 
 const customerLoginSchema = z.object({
   phone: z.string().regex(/^\d{10}$/, 'Ingresa un teléfono de 10 dígitos.'),
-  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.'),
+  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.').max(128),
 });
 
 async function authenticateUserByRole(params: {
@@ -1047,10 +1047,12 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
   });
 
   const resetPasswordSchema = z.object({
-    newPassword: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.'),
+    newPassword: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres.').max(128),
   });
 
-  fastify.post('/auth/reset-password', async (request, reply) => {
+  fastify.post('/auth/reset-password', {
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
     const parsed = resetPasswordSchema.safeParse(request.body);
 
     if (!parsed.success) {
@@ -1125,10 +1127,12 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
   });
 
   const completeRegisterSchema = z.object({
-    password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.'),
+    password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres.').max(128),
   });
 
-  fastify.post('/auth/complete-register', async (request, reply) => {
+  fastify.post('/auth/complete-register', {
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
     const parsed = completeRegisterSchema.safeParse(request.body);
 
     if (!parsed.success) {

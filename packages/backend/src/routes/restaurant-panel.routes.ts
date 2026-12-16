@@ -260,8 +260,8 @@ const operationalStatusSchema = z.object({
 
 const changePasswordSchema = z
   .object({
-    currentPassword: z.string().min(6, 'La contraseña actual debe tener al menos 6 caracteres.'),
-    newPassword: z.string().min(6, 'La nueva contraseña debe tener al menos 6 caracteres.'),
+    currentPassword: z.string().min(1, 'La contraseña actual es obligatoria.').max(128),
+    newPassword: z.string().min(8, 'La nueva contraseña debe tener al menos 8 caracteres.').max(128),
   })
   .refine((data) => data.currentPassword !== data.newPassword, {
     message: 'La nueva contraseña debe ser diferente a la actual.',
@@ -1911,7 +1911,9 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       });
     });
 
-    restaurant.patch('/restaurant-panel/password', async (request, reply) => {
+    restaurant.patch('/restaurant-panel/password', {
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+    }, async (request, reply) => {
       const parsed = parseBody(changePasswordSchema.safeParse(request.body));
 
       if ('error' in parsed) {

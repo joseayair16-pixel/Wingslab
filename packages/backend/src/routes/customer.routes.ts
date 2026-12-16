@@ -33,8 +33,8 @@ const updatePreferencesSchema = z.object({
 });
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(6),
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8, 'La nueva contraseña debe tener al menos 8 caracteres.').max(128),
 });
 
 function isPasswordHash(password: string): boolean {
@@ -746,7 +746,9 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       });
     });
 
-    customerPanel.patch('/customer/profile/password', async (request, reply) => {
+    customerPanel.patch('/customer/profile/password', {
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+    }, async (request, reply) => {
       const parsed = changePasswordSchema.safeParse(request.body);
 
       if (!parsed.success) {

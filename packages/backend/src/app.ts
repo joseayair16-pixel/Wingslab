@@ -139,8 +139,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        // The API serves JSON, not executable HTML; keep this policy strict.
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'"],
         imgSrc: ["'self'", "data:", "blob:", "https:"],
         connectSrc: process.env.WINGSLAB_PROFILE === 'railway'
           ? ["'self'", ...configuredCorsOrigins()]
@@ -162,7 +163,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       } else if (allowedOrigins.includes(origin)) {
         cb(null, true);
       } else {
-        cb(new Error('Origin not allowed by CORS'), false);
+        // An untrusted browser origin should receive no CORS permission, not
+        // turn a normal rejected preflight into an unhandled 500 response.
+        cb(null, false);
       }
     },
     credentials: true,

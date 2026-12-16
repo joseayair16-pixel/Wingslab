@@ -35,6 +35,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AuthResponse,
   AuthUser,
+  ApiRequestError,
   clearStoredSession,
   logoutStoredSession,
   getRequestErrorMessage,
@@ -43,7 +44,7 @@ import {
   persistApiBase,
   persistStoredSession,
   readStoredSession,
-  requestJson,
+  requestJson as legacyRequestJson,
   uploadMediaAsset,
   convertImageFileToDataUrl,
   preloadOnFirstInteraction,
@@ -74,6 +75,12 @@ import { printThermalText } from '../lib/native';
 import dynamic from 'next/dynamic';
 import { SaDelLoader } from '../components/SaDelLoader';
 import { DashboardSection } from '../components/sections/DashboardSection';
+import { createRestaurantSessionV2Store } from '../../../shared/src/restaurant-session-v2-store';
+import { createRestaurantSessionV2Ui, type RestaurantSessionV2View } from '../lib/restaurant-session-v2-ui';
+import { createRestaurantSessionV2Socket } from '../lib/restaurant-session-v2-socket';
+import { attachRestaurantSessionV2UiSocket } from '../lib/restaurant-session-v2-ui-socket';
+import { RestaurantAuthenticatedTransportProvider, useRestaurantAuthenticatedTransport, useRestaurantRequestJson } from '../lib/restaurant-authenticated-context';
+import { restaurantAuthenticatedJson, restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../lib/restaurant-authenticated-request';
 
 // Las secciones pesadas se cargan al abrirlas. El dashboard inicial no se toca.
 const CampaignsSection = dynamic(
@@ -1034,11 +1041,119 @@ function incrementRef(ref: { current: number }): void {
   ref.current += 1;
 }
 
+// Solo una compilación explícita habilita la pantalla aislada de validación.
+const restaurantSessionV2Enabled = process.env.NEXT_PUBLIC_RESTAURANT_SESSION_V2 === 'true';
+// Panel V2 listo para prueba controlada. Requiere el flag de compilación
+// NEXT_PUBLIC_RESTAURANT_SESSION_V2=true; la ruta legacy sigue siendo la
+// predeterminada. Push V2 debe permanecer desactivado hasta aplicar la
+// migración 20261217000000_push_registration_fence y cerrar su protocolo.
+const restaurantSessionV2PanelReady = true;
+
 export default function Home() {
+  return restaurantSessionV2Enabled ? <RestaurantSessionV2Validation /> : <LegacyHome />;
+}
+
+function RestaurantSessionV2Validation() {
+  const uiRef = useRef<ReturnType<typeof createRestaurantSessionV2Ui> | null>(null);
+  const storeRef = useRef<ReturnType<typeof createRestaurantSessionV2Store> | null>(null);
+  const [session, setSession] = useState<RestaurantSessionV2View | null>(null);
+  const [ready, setReady] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const boundTransport = useMemo(
+    () => session && uiRef.current ? uiRef.current.forGeneration(session.generation) : undefined,
+    [session?.generation, ready],
+  );
+
+  useEffect(() => {
+    let unsubscribe = () => {};
+    let onStorage: ((event: StorageEvent) => void) | undefined;
+    try {
+      const store = createRestaurantSessionV2Store({
+        storage: window.localStorage, locks: navigator.locks, crypto: window.crypto,
+      });
+      const ui = createRestaurantSessionV2Ui({ apiBase: defaultApiBase, store, fetch: window.fetch.bind(window) });
+      uiRef.current = ui;
+      storeRef.current = store;
+      unsubscribe = ui.subscribe(setSession);
+      onStorage = event => {
+        try { ui.onStorage(event); }
+        catch { setUnavailable(true); }
+      };
+      window.addEventListener('storage', onStorage);
+      ui.synchronize();
+    } catch {
+      setUnavailable(true);
+    } finally {
+      setReady(true);
+    }
+    return () => {
+      unsubscribe();
+      if (onStorage) window.removeEventListener('storage', onStorage);
+      uiRef.current = null;
+      storeRef.current = null;
+    };
+  }, []);
+
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ui = uiRef.current;
+    if (!ui || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await ui.login(phone.trim(), password.trim());
+      if (result) setPassword('');
+      else setError('No se pudo completar el inicio de sesión.');
+    } catch {
+      setError('No se pudo iniciar sesión.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!ready) return <main>Cargando…</main>;
+  if (unavailable || (session && !restaurantSessionV2PanelReady)) {
+    return <main role="status">Modo de validación no disponible</main>;
+  }
+  if (session && uiRef.current && storeRef.current && boundTransport) {
+    return (
+      <RestaurantAuthenticatedTransportProvider value={boundTransport}>
+        <LegacyHome key={session.generation} v2={{ ui: uiRef.current, store: storeRef.current, session }} />
+      </RestaurantAuthenticatedTransportProvider>
+    );
+  }
+  return (
+    <main>
+      <h1>Inicio de sesión de restaurante</h1>
+      <form onSubmit={login}>
+        <label>Teléfono <input type="tel" value={phone} onChange={event => setPhone(event.target.value)} required /></label>
+        <label>Contraseña <input type="password" value={password} onChange={event => setPassword(event.target.value)} required /></label>
+        <button type="submit" disabled={busy}>{busy ? 'Ingresando…' : 'Iniciar sesión'}</button>
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </main>
+  );
+}
+
+function LegacyHome({ v2 }: { v2?: { ui: ReturnType<typeof createRestaurantSessionV2Ui>; store: ReturnType<typeof createRestaurantSessionV2Store>; session: RestaurantSessionV2View } } = {}) {
+  const requestJson = useRestaurantRequestJson();
+  const authenticatedTransport = useRestaurantAuthenticatedTransport();
+  const captureSessionGuard = () => {
+    if (!v2) return () => true;
+    const generation = v2.session.generation;
+    return () => {
+      try { return v2.ui.isCurrent(generation); }
+      catch { return false; }
+    };
+  };
   const [apiBase, setApiBase] = useState(defaultApiBase);
-  const [token, setToken] = useState('');
+  const [token, setToken] = useState(v2?.session.token || '');
   const [refreshToken, setRefreshToken] = useState('');
-  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [checkingAuth, setCheckingAuth] = useState(!v2);
   const settingsMapRef = useRef<any>(null);
   const settingsMarkerRef = useRef<any>(null);
   const settingsGeocodeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1049,7 +1164,7 @@ export default function Home() {
   const [isSearchingAddress, setIsSearchingAddress] = useState(false);
   const [showPromoModal, setShowPromoModal] = useState(false);
   const [promoImageUrl, setPromoImageUrl] = useState('');
-  const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
+  const [sessionUser, setSessionUser] = useState<AuthUser | null>(() => v2 ? v2.session.usuario as unknown as AuthUser : null);
   // Imagen de bienvenida configurable por administración; si no hay, se usa la foto local.
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -1572,13 +1687,13 @@ export default function Home() {
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const data = await requestJson<{
+        const data = await legacyRequestJson<{
           success: boolean;
           data: {
             restaurantPromoModalEnabled?: boolean;
             restaurantPromoModalImage?: string;
           };
-        }>({ apiBase, path: '/settings', token });
+        }>({ apiBase, path: '/settings', ...(v2 ? {} : { token }) });
         if (data.success) {
           if (data.data.restaurantPromoModalEnabled && data.data.restaurantPromoModalImage && isWingslabImage(data.data.restaurantPromoModalImage)) {
             setPromoImageUrl(data.data.restaurantPromoModalImage);
@@ -1621,8 +1736,8 @@ export default function Home() {
   }, [apiBase, token]);
 
   useEffect(() => {
-    const savedSession = readStoredSession(storageKey);
-    if (savedSession.user) {
+    const savedSession = v2 ? null : readStoredSession(storageKey);
+    if (savedSession?.user) {
       setSessionUser(savedSession.user);
       setToken(savedSession.token || '');
       if (savedSession.refreshToken) setRefreshToken(savedSession.refreshToken);
@@ -1654,18 +1769,24 @@ export default function Home() {
       }
     }
 
-    if (savedSession.apiBase && savedSession.apiBase.startsWith('/')) {
+    if (savedSession?.apiBase && savedSession.apiBase.startsWith('/')) {
       setApiBase(savedSession.apiBase);
     }
 
-    if (savedSession.token) {
+    if (savedSession?.token) {
       setToken(savedSession.token);
     }
 
-    if (savedSession.user) {
+    if (savedSession?.user) {
       setSessionUser(savedSession.user);
     }
   }, []);
+
+  useEffect(() => {
+    if (!v2) return;
+    setToken(v2.session.token);
+    setSessionUser(v2.session.usuario as unknown as AuthUser);
+  }, [v2?.session]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !checkingAuth) {
@@ -1747,7 +1868,7 @@ export default function Home() {
       // para que el restaurante no se quede sin avisos de pedidos. Sin esto la
       // notificación solo volvía tras reabrir la app manualmente.
       if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED') {
-        const storedToken = readStoredSession(storageKey).token;
+        const storedToken = v2 ? v2.ui.read()?.token : readStoredSession(storageKey).token;
         if (storedToken && subscribeToPushRef.current) {
           void subscribeToPushRef.current(storedToken);
         }
@@ -1967,7 +2088,6 @@ export default function Home() {
   }
 
   function buildRefreshConfig() {
-    if (!refreshToken) return undefined;
     const expectedUserId = sessionUser?.id;
     return {
       storageKey,
@@ -1975,18 +2095,14 @@ export default function Home() {
       isCurrent: (accessToken: string, expectedRefreshToken: string | null | undefined) => {
         const stored = readStoredSession(storageKey);
         return Boolean(expectedUserId && stored.user?.id === expectedUserId &&
-          stored.token === accessToken && stored.refreshToken === expectedRefreshToken);
+          stored.token === accessToken && stored.refreshToken === (expectedRefreshToken || null));
       },
       onRefreshed: (accessToken: string, newRefreshToken: string) => {
+        const stored = readStoredSession(storageKey);
+        if (stored.user?.id !== expectedUserId || stored.token !== accessToken ||
+            stored.refreshToken !== newRefreshToken) return;
         setToken(accessToken);
         setRefreshToken(newRefreshToken);
-        persistStoredSession({
-          storageKey,
-          apiBase,
-          token: accessToken,
-          refreshToken: newRefreshToken,
-          user: sessionUser!,
-        });
       },
       onRefreshFailed: () => {
         clearSession('Tu sesión expiró. Vuelve a iniciar sesión.');
@@ -2049,6 +2165,15 @@ export default function Home() {
     if (typeof window === 'undefined') {
       return { ok: false, reason: 'NOT_SUPPORTED' };
     }
+    const generation = v2?.session.generation;
+    const isSessionCurrent = generation && v2 ? () => v2.ui.isCurrent(generation) : undefined;
+    if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
+    const v2PushRequest = v2 && isSessionCurrent ? async (path: string, init: RequestInit) => {
+      if (!isSessionCurrent()) throw new Error('La sesión cambió antes del registro push');
+      const response = await v2.ui.request(path, init);
+      if (!isSessionCurrent()) throw new Error('La sesión cambió durante el registro push');
+      return response;
+    } : undefined;
 
     // App nativa (WebView Capacitor): no hay serviceWorker ni Notification web,
     // se usa FCM con el permiso y el token del plugin.
@@ -2060,7 +2185,7 @@ export default function Home() {
       if (permission !== 'granted') {
         return { ok: false, reason: permission === 'unavailable' ? 'NOT_SUPPORTED' : 'DENIED' };
       }
-      const result = await registerNativePush(apiBase, tokenToUse);
+      const result = await registerNativePush(apiBase, tokenToUse, isSessionCurrent, v2PushRequest);
       if (!result.ok) {
         console.error('[Push] FCM registration failed:', result.reason);
         return { ok: false, reason: 'SUBSCRIBE_FAILED' };
@@ -2135,26 +2260,32 @@ export default function Home() {
         const subJson: any = existingSub.toJSON();
         const existingKey = subJson && typeof subJson === 'object' ? subJson.keys?.p256dh : undefined;
         if (!existingKey) {
+          if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
           try {
             await existingSub.unsubscribe();
           } catch { /* noop */ }
         } else {
-          const subResponse = await fetch(`${apiBase}/notifications/subscribe`, {
+          const pushInit: RequestInit = {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${tokenToUse}`
             },
             body: JSON.stringify(existingSub)
-          });
+          };
+          const subResponse = v2PushRequest
+            ? await v2PushRequest('/notifications/subscribe', pushInit)
+            : await fetch(`${apiBase}/notifications/subscribe`, pushInit);
           if (subResponse.ok) {
             const result = await subResponse.json();
-            if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: existingSub.endpoint, authToken: tokenToUse, bindingId: result.bindingId })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
+            if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: existingSub.endpoint, authToken: tokenToUse, bindingId: result.bindingId, isSessionCurrent })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
+            if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
             saveStoredPushEndpoint('sadel.restaurant', existingSub.endpoint);
             debugLog('Push subscription already active, re-synced to server');
             return { ok: true };
           }
           // La sub quedó huérfana/inservible: descartarla y re-suscribir abajo.
+          if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
           try {
             await existingSub.unsubscribe();
           } catch { /* noop */ }
@@ -2177,6 +2308,7 @@ export default function Home() {
             // La VAPID cambió: limpiar la sub vieja y reintentar una vez.
             const stale = await registration.pushManager.getSubscription();
             if (stale) {
+              if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
               try { await stale.unsubscribe(); } catch { /* noop */ }
             }
             continue;
@@ -2193,14 +2325,17 @@ export default function Home() {
         return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       }
 
-      const subResponse = await fetch(`${apiBase}/notifications/subscribe`, {
+      const pushInit: RequestInit = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${tokenToUse}`
         },
         body: JSON.stringify(subscription)
-      });
+      };
+      const subResponse = v2PushRequest
+        ? await v2PushRequest('/notifications/subscribe', pushInit)
+        : await fetch(`${apiBase}/notifications/subscribe`, pushInit);
 
       if (!subResponse.ok) {
         console.error('Push subscription rejected by server:', subResponse.status, await subResponse.text().catch(() => ''));
@@ -2208,7 +2343,8 @@ export default function Home() {
       }
 
       const result = await subResponse.json();
-      if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: subscription.endpoint, authToken: tokenToUse, bindingId: result.bindingId })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
+      if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: subscription.endpoint, authToken: tokenToUse, bindingId: result.bindingId, isSessionCurrent })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
+      if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       saveStoredPushEndpoint('sadel.restaurant', subscription.endpoint);
       debugLog('Subscribed to push notifications');
       return { ok: true };
@@ -2232,7 +2368,7 @@ export default function Home() {
 
   useEffect(() => {
     const reconcile = () => {
-      const current = readStoredSession(storageKey).token;
+      const current = v2 ? v2.ui.read()?.token : readStoredSession(storageKey).token;
       if (current) void subscribeToPushRef.current?.(current);
     };
     window.addEventListener('sadel:push-reconcile', reconcile);
@@ -2241,6 +2377,10 @@ export default function Home() {
 
   async function remoteLogout(message: string) {
     try {
+      if (v2) {
+        if (await v2.ui.logout(v2.session.generation)) setShowLogoutWarningModal(false);
+        return;
+      }
       if (await logoutStoredSession(apiBase, storageKey, token) !== 'closed' || readStoredSession(storageKey).token) return;
       setShowLogoutWarningModal(false);
       clearSession(message);
@@ -2252,6 +2392,7 @@ export default function Home() {
   }
 
   useEffect(() => {
+    if (v2) return;
     const syncSession = (event: StorageEvent) => {
       if (event.key !== `${storageKey}.token`) return;
       const current = readStoredSession(storageKey);
@@ -2267,6 +2408,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (v2) return;
     const syncRefreshed = (event: Event) => {
       const current = readStoredSession(storageKey);
       if (current.token !== (event as CustomEvent<string>).detail || !current.user ||
@@ -2279,6 +2421,8 @@ export default function Home() {
   }, [sessionUser?.id]);
 
   function clearSession(message?: string) {
+    // El cierre v2 pertenece a la fachada y nunca debe borrar ni revocar v1.
+    if (v2) return;
     // 1. Silenciar y detener de inmediato toda alarma nativa y de audio web
     try {
       stopNativeOrderAlarm();
@@ -2646,7 +2790,7 @@ export default function Home() {
     persistApiBase(storageKey, apiBase);
 
     try {
-      const payload = await requestJson<AuthResponse>({
+      const payload = await legacyRequestJson<AuthResponse>({
         apiBase,
         path: '/auth/restaurant-login',
         options: {
@@ -2918,7 +3062,7 @@ export default function Home() {
     if (!token) return;
     setLoadingChat(true);
     try {
-      const response = await fetch(`${apiBase}/orders/${orderId}/messages`, {
+      const response = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/orders/${orderId}/messages`, {
         signal,
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -2933,7 +3077,7 @@ export default function Home() {
     } finally {
       if (!signal.aborted) setLoadingChat(false);
     }
-  }, [apiBase, token]);
+  }, [apiBase, token, authenticatedTransport]);
 
   const sendChatMessage = async (orderId: string) => {
     if (!token || !orderId || !chatInput.trim() || sendingChatMessage) return;
@@ -2942,7 +3086,7 @@ export default function Home() {
     setSendingChatMessage(true);
 
     try {
-      const response = await fetch(`${apiBase}/orders/${orderId}/messages`, {
+      const response = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/orders/${orderId}/messages`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2967,6 +3111,90 @@ export default function Home() {
     }
   };
 
+
+  useEffect(() => {
+    if (!v2) return;
+    const { ui, store } = v2;
+    const socketAdapter = createRestaurantSessionV2Socket({
+      read: () => ui.read(),
+      refresh: async generation => {
+        try {
+          const result = await store.refreshResult(generation, async input => {
+            const controller = new AbortController();
+            const timeout = window.setTimeout(() => controller.abort(), 15000);
+            try {
+              const response = await fetch(`${defaultApiBase.replace(/\/+$/, '')}/auth/refresh`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                signal: controller.signal,
+              });
+              const body = await response.json().catch(() => null);
+              return { status: response.status, body };
+            } finally {
+              window.clearTimeout(timeout);
+            }
+          });
+          return result.status === 'refreshed' ? result.session : null;
+        } finally {
+          // El adaptador debe terminar su reconexión de refresh antes de que
+          // la notificación al resto de la UI vuelva a sincronizar el socket.
+          window.setTimeout(() => ui.synchronize(), 0);
+        }
+      },
+      close: async snapshot => {
+        try { await store.closeIfCurrent(snapshot); }
+        finally { ui.synchronize(); }
+      },
+      createSocket: socketToken => {
+        const snapshot = ui.read();
+        const current = () => {
+          const latest = ui.read();
+          return !!snapshot && !!latest && snapshot.generation === latest.generation &&
+            snapshot.revision === latest.revision && latest.token === socketToken;
+        };
+        const socket = io(getWingslabSocketUrl(), {
+          path: '/socket.io', transports: ['websocket', 'polling'],
+          autoConnect: false, reconnection: false, auth: { token: socketToken },
+        });
+        socketRef.current = socket;
+        setSocketStatus('connecting');
+        socket.on('connect', () => { if (current()) handleConnectRef.current?.(); });
+        socket.on('disconnect', () => {
+          if (socketRef.current === socket) {
+            socketRef.current = null;
+            setSocketStatus('reconnecting');
+          }
+        });
+        socket.on('connect_error', () => { if (current()) setSocketStatus('reconnecting'); });
+        for (const eventName of liveEvents) {
+          socket.on(eventName, payload => { if (current()) handleLiveEventRef.current?.(eventName, payload); });
+        }
+        socket.on('restaurant:open_reminder', () => { if (current()) { pushToast('info', '¡Es hora de abrir! ⏰', 'Tu horario de apertura ha llegado. Por favor abre tu restaurante.'); void playIncomingAlertCurrentRef.current(); } });
+        socket.on('restaurant:late_open_reminder', () => { if (current()) { pushToast('error', 'Apertura Tardía ⚠️', 'Ya pasaron 15 minutos de tu hora de apertura. Tienes clientes esperando.'); void playIncomingAlertCurrentRef.current(); } });
+        socket.on('restaurant:close_prompt', () => { if (current()) { setShowClosePromptModal(true); void playIncomingAlertCurrentRef.current(); } });
+        socket.on('restaurant:auto_closed', () => { if (current()) { pushToast('error', 'Auto-Cierre 💤', 'Tu restaurante se cerró automáticamente tras 10 minutos de inactividad después de tu hora de cierre.'); void loadDashboardCurrentRef.current(); } });
+        socket.on('restaurant:auto_closed_inactivity', () => { if (current()) { pushToast('info', 'Hicimos una pausa ☕', 'Un pedido no se respondió a tiempo y se canceló. Pusimos tu negocio en pausa para que nadie más tenga que esperar. Reabre cuando quieras.'); void loadDashboardCurrentRef.current(); } });
+        socket.on('order:overdue', payload => { if (current()) { pushToast('error', 'Pedido rezagado ⚠️', `Pedido ${payload?.orderReference || ''} lleva ${payload?.minutesOverdue ?? 0} min de retraso. Agrega tiempo o reprograma la entrega.`); void playOverdueAlertCurrentRef.current(); void loadOrdersOnlyCurrentRef.current(); } });
+        socket.on('order:scheduled', payload => { if (current()) { pushToast('info', 'Pedido programado 📅', Number.isSafeInteger(payload?.dailyCounter) && payload.dailyCounter > 0 ? `Pedido #${payload.dailyCounter} programado. Aparecerá en tu lista de pedidos.` : 'Tienes un nuevo pedido programado. Aparecerá en tu lista de pedidos.'); void loadOrdersOnlyCurrentRef.current(); } });
+        socket.on('order_chat:message_received', payload => {
+          if (!current()) return;
+          void playChatPopSoundCurrentRef.current();
+          if (payload.orderId === selectedOrderForTicketIdRef.current) {
+            setChatMessages(prev => prev.some(msg => msg.id === payload.id) ? prev : [...prev, payload]);
+          } else {
+            setUnreadMessagesMap(prev => ({ ...prev, [payload.orderId]: (prev[payload.orderId] || 0) + 1 }));
+          }
+        });
+        return socket;
+      },
+    });
+    const detach = attachRestaurantSessionV2UiSocket(ui, socketAdapter);
+    return () => {
+      detach();
+      socketRef.current = null;
+    };
+  }, [v2?.ui, v2?.store, v2?.session.generation]);
 
   useEffect(() => {
     if (!token || sessionUser?.role !== 'RESTAURANT') {
@@ -3151,6 +3379,7 @@ export default function Home() {
   };
 
   useEffect(() => {
+    if (v2) return;
     if (!token || sessionUser?.role !== 'RESTAURANT') {
       if (socketRef.current) {
         if (process.env.NODE_ENV !== 'production') {
@@ -3521,6 +3750,8 @@ export default function Home() {
       cashReceived?: boolean;
     }
   ) {
+    const isSessionCurrent = captureSessionGuard();
+    if (!isSessionCurrent()) return;
     if (uncertainOrderIdsRef.current.has(orderId)) {
       setOrderSyncError('Consulta el estado real del pedido antes de volver a operar.');
       void loadOrdersOnly();
@@ -3679,6 +3910,7 @@ export default function Home() {
         },
       });
 
+      if (!isSessionCurrent()) return;
       if (!res.success || res.data?.id !== orderId || res.data?.status !== restaurantOrderTargetStatus(actionKey, Boolean(options?.scheduledDeliveryAt))) {
         throw new Error('La respuesta no confirmó el estado esperado. Consulta el pedido antes de reintentar.');
       }
@@ -3700,6 +3932,7 @@ export default function Home() {
       }
 
       await refreshReviewQueueAfterEvent();
+      if (!isSessionCurrent()) return;
       if (actionKey === 'accept') {
         setAcceptancePromptOrderId(null);
       } else if (actionKey === 'handover') {
@@ -3726,6 +3959,7 @@ export default function Home() {
       );
       return true;
     } catch (requestError) {
+      if (!isSessionCurrent()) return;
       const message = getRequestErrorMessage(requestError, `No se pudo ejecutar ${action.label}.`);
 
       // A mutation is never blindly retried. First verify the authoritative result.
@@ -3733,12 +3967,14 @@ export default function Home() {
       // Verificar si la accion realmente se aplicó en el servidor a pesar del error de red
       // (el servidor pudo procesar el PATCH pero la respuesta HTTP no llegó al cliente)
       try {
-        const verifyRes = await fetch(`${apiBase}/restaurant-panel/pedidos/${orderId}`, {
+        const verifyRes = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/restaurant-panel/pedidos/${orderId}`, {
           headers: { authorization: `Bearer ${token}` },
           cache: 'no-store',
         });
+        if (!isSessionCurrent()) return;
         if (verifyRes.ok) {
           const verifyData = await verifyRes.json();
+          if (!isSessionCurrent()) return;
           const currentStatus: string | undefined = verifyData?.data?.status || verifyData?.status;
           const expectedStatuses: Record<string, string[]> = {
             accept: ['CONFIRMED'],
@@ -3760,6 +3996,7 @@ export default function Home() {
           if (expected && expected.includes(currentStatus || '')) {
             uncertainOrderIdsRef.current.delete(orderId);
             await loadOrdersOnly();
+            if (!isSessionCurrent()) return;
             setLastFailedAction(null);
             setAuthMessage(action.successMessage);
             triggerHaptic([30, 50, 30]);
@@ -3772,6 +4009,7 @@ export default function Home() {
         // Fallo la verificación, se muestra el error original
       }
 
+      if (!isSessionCurrent()) return;
       setError(message);
       if (!retryVerifiedSafe) {
         uncertainOrderIdsRef.current.add(orderId);
@@ -3798,17 +4036,18 @@ export default function Home() {
     } finally {
       orderActionFlightRef.current.release(orderId);
       autoRejectingOrderIdsRef.current = autoRejectingOrderIdsRef.current.filter((id) => id !== orderId);
-      setActiveActionKey(null);
+      if (isSessionCurrent()) setActiveActionKey(null);
     }
   }
 
   async function generateAssignmentQr(orderId: string, isCurrent: () => boolean) {
-    if (uncertainAssignments[orderId]) return;
+    const isSessionCurrent = captureSessionGuard();
+    if (!isSessionCurrent() || uncertainAssignments[orderId]) return;
     try {
       const response = await requestJson<SuccessResponse<OrderItem & { driverId?: string | null }>>({
         apiBase, token, path: `/restaurant-panel/pedidos/${encodeURIComponent(orderId)}`, retry: { attempts: 0 },
       });
-      if (!isCurrent()) return;
+      if (!isCurrent() || !isSessionCurrent()) return;
       const order = response.success && response.data;
       if (!order || order.id !== orderId || order.restaurantId !== profile?.id || order.status !== 'READY' ||
           order.fulfillmentType !== 'DELIVERY' || order.driver || order.driverId || order.supportRestaurantId) {
@@ -3817,9 +4056,9 @@ export default function Home() {
       }
       setUncertainAssignments(current => ({ ...current, [orderId]: true }));
       const confirmed = await runOrderAction(orderId, 'asumirReparto', { preserveFailedAction: false });
-      if (confirmed) setUncertainAssignments(current => { const next = { ...current }; delete next[orderId]; return next; });
+      if (confirmed && isCurrent() && isSessionCurrent()) setUncertainAssignments(current => { const next = { ...current }; delete next[orderId]; return next; });
     } catch {
-      pushToast('error', 'No se pudo verificar', 'Actualiza el pedido antes de generar el QR.');
+      if (isCurrent() && isSessionCurrent()) pushToast('error', 'No se pudo verificar', 'Actualiza el pedido antes de generar el QR.');
     }
   }
 
@@ -4315,6 +4554,7 @@ export default function Home() {
 
       const persistedCoverImage = nextCoverImage
         ? await persistUploadedImageSource({
+            transport: authenticatedTransport,
           apiBase,
           token,
           source: nextCoverImage,
@@ -4424,6 +4664,7 @@ export default function Home() {
 
       const persistedLogo = nextLogo
         ? await persistUploadedImageSource({
+            transport: authenticatedTransport,
           apiBase,
           token,
           source: nextLogo,
@@ -4503,6 +4744,7 @@ export default function Home() {
 
       const persistedProductImage = nextProductImage
         ? await persistUploadedImageSource({
+            transport: authenticatedTransport,
           apiBase,
           token,
           source: nextProductImage,
@@ -4603,6 +4845,7 @@ export default function Home() {
 
       const persistedProductImage = nextProductImage
         ? await persistUploadedImageSource({
+            transport: authenticatedTransport,
           apiBase,
           token,
           source: nextProductImage,
@@ -4861,6 +5104,11 @@ export default function Home() {
       return;
     }
 
+    if (newPasswordDraft.trim().length < 8) {
+      pushToast('error', 'Contraseña demasiado corta', 'La nueva contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+
     if (newPasswordDraft !== confirmPasswordDraft) {
       pushToast('error', 'Confirmacion invalida', 'La nueva contraseña y su confirmacion deben coincidir.');
       return;
@@ -4994,7 +5242,7 @@ export default function Home() {
     if (!token || !apiBase) return;
     setExtendingHours(true);
     try {
-      const response = await fetch(`${apiBase}/restaurant-panel/extender-cierre`, {
+      const response = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, '/restaurant-panel/extender-cierre', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -8615,9 +8863,17 @@ export default function Home() {
 
 
                 {activeSection === 'orders' ? <OrdersSection activeActionKey={activeActionKey} apiBase={apiBase} driverArrivedOrders={driverArrivedOrders} driverContactOpen={driverContactOpen} hasCarriedOverActiveOrders={hasCarriedOverActiveOrders} kitchenClockNow={kitchenClockNow} lastFailedAction={lastFailedAction} loading={loading} openAcceptOrderPrompt={openAcceptOrderPrompt} orderModalId={orderModalId} orderSearchTerm={orderSearchTerm} orderSyncError={orderSyncError} ordersFulfillment={ordersFulfillment} ordersPeriod={ordersPeriod} ordersSearch={ordersSearch} periodOrders={periodOrders} profile={profile} profileLoadState={profileLoadState} pushToast={pushToast} refreshOrders={refreshOrders} refreshingOrders={refreshingOrders} retryLastFailedAction={retryLastFailedAction} runOrderAction={runOrderAction} selectedStatus={selectedStatus} sessionUser={sessionUser} setActiveQrCodeData={setActiveQrCodeData} setActiveTicketTab={setActiveTicketTab} setDriverContactOpen={setDriverContactOpen} setEmergencyConfirmed={setEmergencyConfirmed} setEmergencyDeliveryOrderId={setEmergencyDeliveryOrderId} setEmergencyReason={setEmergencyReason} setHandoverPromptOrderId={setHandoverPromptOrderId} selectedOrderForTicket={selectedOrderForTicket} activeTicketTab={activeTicketTab}
-                  onPrintTicket={handlePrintTicket} isPrintingTicket={isPrintingTicket}
+                  onPrintTicket={handlePrintTicket} isPrintingTicket={isPrintingTicket} captureSessionGuard={captureSessionGuard}
                   uncertainAssignments={uncertainAssignments} setUncertainAssignments={setUncertainAssignments} onGenerateAssignmentQr={generateAssignmentQr}
-                  onRefreshAssignmentOrders={async () => { await ordersLoadFlightRef.current?.catch(() => false); await ordersRequestFlightRef.current?.catch(() => undefined); return loadOrdersOnly(); }}
+                  onRefreshAssignmentOrders={async () => {
+                    const isSessionCurrent = captureSessionGuard();
+                    if (!isSessionCurrent()) return false;
+                    await ordersLoadFlightRef.current?.catch(() => false);
+                    if (!isSessionCurrent()) return false;
+                    await ordersRequestFlightRef.current?.catch(() => undefined);
+                    if (!isSessionCurrent()) return false;
+                    return loadOrdersOnly();
+                  }}
                   renderTicketChat={(selectedOrderForTicket: OrderItem) => (
                    <div
                     className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50"
@@ -10926,6 +11182,7 @@ function calculateEstimatedArrivalPreview(
 }
 
 async function persistUploadedImageSource(params: {
+  transport?: RestaurantAuthenticatedTransport;
   apiBase: string;
   token: string;
   source: string;
@@ -10934,6 +11191,21 @@ async function persistUploadedImageSource(params: {
 }) {
   if (!params.source.startsWith('data:')) {
     return params.source;
+  }
+
+  if (params.transport) {
+    try {
+      const payload = await restaurantAuthenticatedJson<{ data: { url: string } }>(params.transport, {
+        apiBase: params.apiBase,
+        path: '/uploads/images',
+        options: { method: 'POST', body: JSON.stringify({ kind: params.kind, source: params.source }) },
+        fallbackMessage: params.fallbackMessage,
+      });
+      return payload.data.url;
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.code === 'MEDIA_PROVIDER_NOT_CONFIGURED') return params.source;
+      throw error;
+    }
   }
 
   const uploaded = await uploadMediaAsset({
@@ -11174,6 +11446,8 @@ function HistoryTicketReading({ order }: { order: OrderItem }) {
 }
 
 const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order: OrderItem) => Promise<void>; isPrintingTicket: boolean; [key: string]: any }) {
+  const authenticatedTransport = useRestaurantAuthenticatedTransport();
+  const captureSessionGuard = props.captureSessionGuard as () => () => boolean;
   const { onPrintTicket, isPrintingTicket } = props;
   const { activeActionKey, apiBase, driverArrivedOrders, driverContactOpen, hasCarriedOverActiveOrders, lastFailedAction, loading, openAcceptOrderPrompt, orderModalId, orderSearchTerm, orderSyncError, ordersFulfillment, ordersPeriod, ordersSearch, periodOrders, profile, profileLoadState, pushToast, refreshOrders, refreshingOrders, retryLastFailedAction, runOrderAction, selectedStatus, sessionUser, setActiveQrCodeData, setActiveTicketTab, setDriverContactOpen, setEmergencyConfirmed, setEmergencyDeliveryOrderId, setEmergencyReason, setHandoverPromptOrderId, selectedOrderForTicket, activeTicketTab, renderTicketChat, onCancelOrder, setOrdersFulfillment, setOrdersPeriod, setOrdersSearch, setPickupConfirmAttemptsLeft, setPickupConfirmError, setPickupConfirmOrderId, setPickupConfirmPinInput, setSelectedOrderForEtaExtension, setSelectedOrderForTicket, setSelectedStatus, setUnassignConfirmOrderId, supportAliadoNamesByOrder, supportCountdownNow, supportNotifyByOrder, token, unreadMessagesMap, visibleOrders } = props;
   const kitchenClockNow = useSharedClock();
@@ -11207,14 +11481,16 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       qrAvailable={choiceOrder.status === 'READY' && assignment.result.state === 'ready' && !assignment.result.assignment && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])}
                       onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
                       onGenerateQr={() => { if (qrFlight.current || choiceOrder.status !== 'READY' || assignment.result.state !== 'ready' || assignment.result.assignment || !canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) return;
+                        const isSessionCurrent = captureSessionGuard();
+                        if (!isSessionCurrent()) return;
                         qrFlight.current = true; setCheckingQr(true);
                         const epoch = choiceEpoch.current;
                         void (async () => { try {
                           const [data, updated] = await Promise.all([refreshAssignments(), onRefreshAssignmentOrders()]);
-                          if (epoch !== choiceEpoch.current) return;
+                          if (epoch !== choiceEpoch.current || !isSessionCurrent()) return;
                           if (!data || !updated || data[choiceOrder.id]) { pushToast('error', 'No se pudo verificar', 'Actualiza el pedido y sus asignaciones antes de continuar.'); return; }
-                          setChoiceOrderId(null); await onGenerateAssignmentQr(choiceOrder.id, () => epoch === choiceEpoch.current);
-                        } finally { qrFlight.current = false; setCheckingQr(false); } })();
+                          setChoiceOrderId(null); await onGenerateAssignmentQr(choiceOrder.id, () => epoch === choiceEpoch.current && isSessionCurrent());
+                        } finally { qrFlight.current = false; if (isSessionCurrent()) setCheckingQr(false); } })();
                       }} />}
                     {assignOrder && <AssignDriver apiBase={apiBase} token={token} order={assignOrder}
                       canSubmit={assignOrder.restaurantId === profile?.id && canAssignDriver(assignOrder, orderAssignments, uncertainAssignments[assignOrder.id])}
@@ -11941,16 +12217,21 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                     <button
                                       type="button"
                                       onClick={async () => {
+                                        const isSessionCurrent = captureSessionGuard();
+                                        if (!isSessionCurrent()) return;
                                         try {
-                                          let response = await fetch(`${apiBase}/restaurant-panel/pedidos/${order.id}/delivery-token`, {
+                                          let response = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/restaurant-panel/pedidos/${order.id}/delivery-token`, {
                                             cache: 'no-store',
                                             headers: {
                                               Authorization: `Bearer ${token}`,
                                             },
                                           });
+                                          if (!isSessionCurrent()) return;
                                           if (response.status === 410) {
                                             if (!window.confirm('El QR venció. ¿Renovar el enlace de reparto? El enlace anterior no funcionará y deberás compartir el nuevo con el repartidor.')) return;
-                                            const renewal = await fetch(`${apiBase}/restaurant-panel/pedidos/${order.id}/delivery-token/renew`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+                                            if (!isSessionCurrent()) return;
+                                            const renewal = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/restaurant-panel/pedidos/${order.id}/delivery-token/renew`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+                                            if (!isSessionCurrent()) return;
                                             if (!renewal.ok) {
                                               pushToast('error', 'No se pudo renovar', 'Comprueba el estado del pedido y vuelve a intentarlo.');
                                               return;
@@ -11958,6 +12239,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                              response = renewal;
                                           }
                                           const res = await response.json();
+                                          if (!isSessionCurrent()) return;
                                           if (res.success && res.data) {
                                             setActiveQrCodeData({
                                               token: res.data.token,
@@ -11969,7 +12251,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                             pushToast('error', 'Error', 'No se encontró un reparto activo para este pedido.');
                                           }
                                         } catch (err) {
-                                          pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
+                                          if (isSessionCurrent()) pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
                                         }
                                       }}
                                       className="wl-order-action-qr w-full sm:w-auto justify-center rounded-full px-5 py-2.5 sm:py-2 text-sm font-semibold transition flex items-center gap-2"
@@ -11982,13 +12264,17 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                     <button
                                       type="button"
                                       onClick={async () => {
+                                        const isSessionCurrent = captureSessionGuard();
+                                        if (!isSessionCurrent()) return;
                                         try {
-                                          const response = await fetch(`${apiBase}/restaurant-panel/pedidos/${order.id}/delivery-token`, {
+                                          const response = await restaurantAuthenticatedRequest(authenticatedTransport, apiBase, token, `/restaurant-panel/pedidos/${order.id}/delivery-token`, {
                                             headers: {
                                               Authorization: `Bearer ${token}`,
                                             },
                                           });
+                                          if (!isSessionCurrent()) return;
                                           const res = await response.json();
+                                          if (!isSessionCurrent()) return;
                                           if (res.success && res.data) {
                                             setActiveQrCodeData({
                                               token: res.data.token,
@@ -12000,7 +12286,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                             pushToast('error', 'Error', 'No se encontró un reparto activo para este pedido.');
                                           }
                                         } catch (err) {
-                                          pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
+                                          if (isSessionCurrent()) pushToast('error', 'Error de red', 'No se pudo conectar con el servidor.');
                                         }
                                       }}
                                       className="wl-order-action-qr w-full sm:w-auto justify-center rounded-full px-5 py-2.5 sm:py-2 text-sm font-semibold transition flex items-center gap-2"

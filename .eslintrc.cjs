@@ -52,6 +52,7 @@ module.exports = {
       extends: ['next/core-web-vitals'],
       rules: {
         '@next/next/no-sync-scripts': 'off',
+        '@next/next/no-html-link-for-pages': 'warn',
         // next/core-web-vitals la eleva a error; se mantiene como aviso para no
         // bloquear por escapado de comillas en JSX heredado.
         'react/no-unescaped-entities': 'warn',
@@ -60,7 +61,18 @@ module.exports = {
   ],
   rules: {
     '@typescript-eslint/no-explicit-any': 'warn',
-    '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    '@typescript-eslint/no-unused-vars': ['error', {
+      argsIgnorePattern: '^_',
+      varsIgnorePattern: '^_',
+      caughtErrors: 'none',
+    }],
+    // Keep the existing lint baseline while moving to typescript-eslint v8;
+    // these newer type-aware checks flag legacy patterns unrelated to security.
+    '@typescript-eslint/no-base-to-string': 'off',
+    '@typescript-eslint/prefer-promise-reject-errors': 'off',
+    '@typescript-eslint/no-unused-expressions': 'off',
+    '@typescript-eslint/no-require-imports': 'off',
+    '@typescript-eslint/only-throw-error': 'off',
     '@typescript-eslint/no-floating-promises': 'off',
     '@typescript-eslint/no-unsafe-member-access': 'off',
     '@typescript-eslint/no-unsafe-assignment': 'off',
@@ -80,6 +92,7 @@ module.exports = {
     '@typescript-eslint/ban-ts-comment': 'off',
     '@typescript-eslint/restrict-template-expressions': 'off',
     'react/no-unescaped-entities': 'warn',
+    '@next/next/no-html-link-for-pages': 'warn',
     'prefer-const': 'warn',
     'no-console': ['warn', { allow: ['log', 'warn', 'error'] }],
   },

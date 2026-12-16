@@ -22,6 +22,8 @@ export type UnpairDeviceParams = {
 };
 
 const PENDING_UNPAIR_STORAGE_KEY = 'sadel.pending_device_unpair';
+const PENDING_UNPAIR_LOCK = 'sadel.pending_device_unpair.lock';
+const PENDING_UNPAIR_ENTRY_PREFIX = `${PENDING_UNPAIR_STORAGE_KEY}.entry.`;
 
 /**
  * `fetch` con límite temporal estricto para operaciones best-effort.
@@ -193,7 +195,7 @@ export async function revokeDevicePush({
     // (solo los identificadores físicos del dispositivo, jamás tokens de acceso ni usuarios).
     // Cola pendiente solo con lo que NO se pudo revocar en esta llamada
     // (savePending conserva cualquier identificador ya encolado previamente).
-    savePendingDeviceUnpair({
+    await enqueuePendingDeviceUnpair({
       fcmToken: fcmOk ? null : cleanFcm,
       endpoint: webOk ? null : cleanEndpoint,
       fcmBindingId: fcmOk ? null : fcmBindingId,
@@ -207,20 +209,43 @@ export async function revokeDevicePush({
 /**
  * Guarda identificadores de dispositivo pendientes de desvincular cuando falla la red durante logout.
  */
-export function savePendingDeviceUnpair(data: PendingDevice): void {
+function pendingItems(data: PendingDevice): PendingDevice[] {
+  const items: Array<PendingDevice | null> = [
+    data.fcmToken ? { fcmToken: data.fcmToken, ...(data.fcmBindingId ? { fcmBindingId: data.fcmBindingId } : {}) } : null,
+    data.endpoint ? { endpoint: data.endpoint, ...(data.endpointBindingId ? { endpointBindingId: data.endpointBindingId } : {}) } : null,
+  ];
+  return items.filter((item): item is PendingDevice => item !== null);
+}
+
+function pendingLocks(): LockManager | null {
+  try {
+    return typeof navigator !== 'undefined' && navigator.locks &&
+      typeof navigator.locks.request === 'function' ? navigator.locks : null;
+  } catch { return null; }
+}
+
+/** Sin Web Locks solo se agregan claves únicas: jamás se modifica ni borra la cola compartida. */
+function appendPendingWithoutLocks(data: PendingDevice): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    const queue = readPendingQueue();
-    for (const item of [
-      data.fcmToken ? { fcmToken: data.fcmToken, ...(data.fcmBindingId ? { fcmBindingId: data.fcmBindingId } : {}) } : null,
-      data.endpoint ? { endpoint: data.endpoint, ...(data.endpointBindingId ? { endpointBindingId: data.endpointBindingId } : {}) } : null,
-    ]) {
-      if (item && !queue.some((entry) => JSON.stringify(entry) === JSON.stringify(item))) queue.push(item);
+    const crypto = window.crypto;
+    if (!crypto || typeof crypto.getRandomValues !== 'function') return;
+    for (const item of pendingItems(data)) {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      window.localStorage.setItem(PENDING_UNPAIR_ENTRY_PREFIX + id, JSON.stringify(item));
     }
-    if (queue.length) window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(queue));
-  } catch {
-    /* noop */
-  }
+  } catch { /* Almacenamiento o aleatoriedad no disponibles. */ }
+}
+
+async function enqueuePendingDeviceUnpair(data: PendingDevice): Promise<void> {
+  // Una entrada por clave evita escrituras compartidas y queda persistida
+  // antes de esperar red o Web Locks, incluso si la pestaña se cierra.
+  appendPendingWithoutLocks(data);
+}
+
+export function savePendingDeviceUnpair(data: PendingDevice): void {
+  void enqueuePendingDeviceUnpair(data);
 }
 
 /**
@@ -232,7 +257,7 @@ export function readPendingDeviceUnpair(): { fcmToken?: string | null; endpoint?
 
 type PendingDevice = { fcmToken?: string | null; endpoint?: string | null; fcmBindingId?: string | null; endpointBindingId?: string | null };
 
-function readPendingQueue(): PendingDevice[] {
+function readLegacyPendingQueue(): PendingDevice[] {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     const raw = window.localStorage.getItem(PENDING_UNPAIR_STORAGE_KEY);
@@ -245,27 +270,74 @@ function readPendingQueue(): PendingDevice[] {
   }
 }
 
+function pendingEntryKeys(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const keys: string[] = [];
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const key = window.localStorage.key(i);
+    if (key?.startsWith(PENDING_UNPAIR_ENTRY_PREFIX)) keys.push(key);
+  }
+  return keys;
+}
+
+function readPendingQueue(): PendingDevice[] {
+  const queue = readLegacyPendingQueue();
+  try {
+    for (const key of pendingEntryKeys()) {
+      try {
+        const item = JSON.parse(window.localStorage.getItem(key) || 'null');
+        if (item && (typeof item.fcmToken === 'string' || typeof item.endpoint === 'string')) queue.push(item);
+      } catch { /* No borrar registros ilegibles. */ }
+    }
+  } catch { /* Conservar lo que se pudo leer. */ }
+  return queue;
+}
+
 /**
  * Limpia la cola de desvinculación pendiente.
  */
 export function clearPendingDeviceUnpair(): void {
+  const locks = pendingLocks();
+  if (!locks) return; // No hay exclusión inter-tab: no eliminar.
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(PENDING_UNPAIR_STORAGE_KEY);
-    }
-  } catch {
-    /* noop */
-  }
+    const entries = pendingEntryKeys();
+    const legacy = window.localStorage.getItem(PENDING_UNPAIR_STORAGE_KEY);
+    void locks.request(PENDING_UNPAIR_LOCK, { mode: 'exclusive' }, () => {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      for (const key of entries) window.localStorage.removeItem(key);
+      if (window.localStorage.getItem(PENDING_UNPAIR_STORAGE_KEY) === legacy) {
+        window.localStorage.removeItem(PENDING_UNPAIR_STORAGE_KEY);
+      }
+    }).catch(() => { /* No eliminar si no se obtuvo el lock. */ });
+  } catch { /* No eliminar si no se obtuvo el lock. */ }
 }
 
 /**
  * Procesa cualquier desvinculación pendiente cuando vuelve la red.
  */
 export async function flushPendingDeviceUnpair(apiBase: string): Promise<boolean> {
-  const snapshot = readPendingQueue();
+  const locks = pendingLocks();
+  if (!locks) {
+    // Puede reintentar, pero sin exclusión no puede confirmar ni borrar la cola.
+    try { await flushPendingQueue(apiBase, false); } catch { /* Conservar la cola. */ }
+    return false;
+  }
+  try {
+    return await locks.request(PENDING_UNPAIR_LOCK, { mode: 'exclusive' }, () => flushPendingQueue(apiBase, true));
+  } catch { return false; }
+}
+
+async function flushPendingQueue(apiBase: string, canRemove: boolean): Promise<boolean> {
+  const legacy = readLegacyPendingQueue();
+  const entries = pendingEntryKeys().map(key => {
+    try { return { key, item: JSON.parse(window.localStorage.getItem(key) || 'null') as PendingDevice | null }; }
+    catch { return { key, item: null }; }
+  }).filter((entry): entry is { key: string; item: PendingDevice } =>
+    !!entry.item && (typeof entry.item.fcmToken === 'string' || typeof entry.item.endpoint === 'string'));
+  const snapshot = [...legacy.map(item => ({ item, key: null as string | null })), ...entries];
   if (!snapshot.length) return false;
   let allSucceeded = true;
-  for (const pending of snapshot) try {
+  for (const { item: pending, key } of snapshot) try {
     const normalizedApiBase = apiBase.replace(/\/+$/, '');
     const res = await fetchWithTimeout(`${normalizedApiBase}/notifications/unpair`, {
       method: 'POST',
@@ -279,14 +351,17 @@ export async function flushPendingDeviceUnpair(apiBase: string): Promise<boolean
       timeoutMs: 4000,
     });
 
-    if (res.ok) {
-      // Another logout may have queued different identifiers during the request.
-      const remaining = readPendingQueue().filter((entry) =>
-        JSON.stringify(entry) !== JSON.stringify(pending),
-      );
-      if (remaining.length) window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(remaining));
-      else clearPendingDeviceUnpair();
-    } else {
+    if (res.ok && canRemove) {
+      if (key) {
+        window.localStorage.removeItem(key);
+      } else {
+        const remaining = readLegacyPendingQueue();
+        const index = remaining.findIndex(entry => JSON.stringify(entry) === JSON.stringify(pending));
+        if (index !== -1) remaining.splice(index, 1);
+        if (remaining.length) window.localStorage.setItem(PENDING_UNPAIR_STORAGE_KEY, JSON.stringify(remaining));
+        else window.localStorage.removeItem(PENDING_UNPAIR_STORAGE_KEY);
+      }
+    } else if (!res.ok) {
       allSucceeded = false;
     }
   } catch {
@@ -394,15 +469,30 @@ export function readPushBinding(prefix: string, kind: 'fcm' | 'web', identifier:
 /**
  * A late registration response must not publish its binding into another
  * session. Revoke only the exact generation returned by that response.
+ * An injected synchronous verifier returns true for the captured session and
+ * false for a known stale session. Errors or non-boolean results are unknown:
+ * neither publish nor revoke. It must not perform asynchronous verification.
  */
 export async function finishPushRegistration(params: {
   apiBase: string; prefix: string; kind: 'fcm' | 'web'; identifier: string;
   authToken: string; bindingId: unknown;
+  isSessionCurrent?: () => boolean;
 }): Promise<boolean> {
-  const { apiBase, prefix, kind, identifier, authToken, bindingId } = params;
-  const current = window.localStorage.getItem(`${prefix}.token`);
-  if (current !== authToken) {
-    if (typeof bindingId === 'string') {
+  const { apiBase, prefix, kind, identifier, authToken, bindingId, isSessionCurrent } = params;
+  let current: boolean;
+  if (isSessionCurrent) {
+    try {
+      const verified = isSessionCurrent();
+      if (verified !== true && verified !== false) return false;
+      current = verified;
+    } catch {
+      return false;
+    }
+  } else {
+    current = window.localStorage.getItem(`${prefix}.token`) === authToken;
+  }
+  if (!current) {
+    if (typeof bindingId === 'string' && (!isSessionCurrent || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bindingId))) {
       await revokeDevicePush({
         apiBase,
         ...(kind === 'fcm'
@@ -410,7 +500,7 @@ export async function finishPushRegistration(params: {
           : { endpoint: identifier, endpointBindingId: bindingId }),
       });
     }
-    if (window.localStorage.getItem(`${prefix}.token`)) {
+    if (isSessionCurrent || window.localStorage.getItem(`${prefix}.token`)) {
       window.dispatchEvent(new Event('sadel:push-reconcile'));
     }
     return false;

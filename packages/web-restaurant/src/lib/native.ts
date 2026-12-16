@@ -132,6 +132,8 @@ export async function requestNativePushPermission(): Promise<PushPermissionState
 export function registerNativePush(
   apiBase: string,
   authToken: string,
+  isSessionCurrent?: () => boolean,
+  authenticatedRequest?: (path: string, init: RequestInit) => Promise<Response>,
 ): Promise<{ ok: boolean; reason?: string }> {
   return new Promise((resolve) => {
     const PN = plugin('PushNotifications');
@@ -158,7 +160,7 @@ export function registerNativePush(
     regHandler = PN.addListener('registration', async ({ value }: { value: string }) => {
       if (!value) return;
       try {
-        const res = await fetch(`${apiBase}/notifications/fcm-token`, {
+        const init: RequestInit = {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -169,10 +171,13 @@ export function registerNativePush(
             platform: 'android',
             ...(await nativeAppVersion()),
           }),
-        });
+        };
+        const res = authenticatedRequest
+          ? await authenticatedRequest('/notifications/fcm-token', init)
+          : await fetch(`${apiBase}/notifications/fcm-token`, init);
         if (res.ok) {
           const result = await res.json();
-          if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'fcm', identifier: value, authToken, bindingId: result.bindingId })) {
+          if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'fcm', identifier: value, authToken, bindingId: result.bindingId, isSessionCurrent })) {
             finish(false, 'SESSION_CHANGED');
             return;
           }

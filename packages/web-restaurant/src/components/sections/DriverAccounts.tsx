@@ -1,6 +1,7 @@
 'use client';
 
-import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { Bike, Check, Eye, EyeOff, Plus, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './DriverAccounts.module.css';
@@ -18,6 +19,7 @@ const path = '/wingslab/restaurant/drivers';
 const emptyForm = { name: '', lastName: '', phone: '', password: '' };
 
 export function DriverAccounts({ apiBase, token }: { apiBase: string; token: string }) {
+  const requestJson = useRestaurantRequestJson();
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
       loadingRef.current = false;
       setLoading(false);
     }
-  }, [apiBase, token]);
+  }, [apiBase, token, requestJson]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -100,7 +102,7 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
     } finally {
       if (historyRequest.current === requestId) setHistoryLoading(false);
     }
-  }, [apiBase, token]);
+  }, [apiBase, token, requestJson]);
 
   useEffect(() => {
     if (!selected?.id) return;

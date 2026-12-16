@@ -6,8 +6,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Award, Eye, Save } from 'lucide-react';
 import { LoyaltyCard } from '../../../../shared/src/loyalty-card';
 import logo from '../../assets/wingslab-wordmark-red.png';
+import { restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
+import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 
-export function LoyaltySection({ apiBase, token }: { apiBase: string; token: string }) {
+export function LoyaltySection({ apiBase, token, transport: override }: { apiBase: string; token: string; transport?: RestaurantAuthenticatedTransport }) {
+  const transport = useRestaurantAuthenticatedTransport(override);
   const [config, setConfig] = useState({ enabled: false, pointsPer100: 1, rewardPoints: 100, rewardAmount: 10, stampGoal: 8, rewardType: 'DISCOUNT', rewardKind: 'AMOUNT', rewardValue: 1000 as number | null, rewardProductId: null as string | null, redemptionReady: false, rewardDescription: '', stampTerms: '' });
   const [products, setProducts] = useState<Array<{ id: string; name: string; isAvailable: boolean; sellBy?: string; isAdultOnly?: boolean }>>([]);
   const [error, setError] = useState('');
@@ -18,11 +21,11 @@ export function LoyaltySection({ apiBase, token }: { apiBase: string; token: str
   const [configLoaded, setConfigLoaded] = useState(false);
   const [brandLogo, setBrandLogo] = useState(logo.src);
   const request = useCallback(async (path: string, method = 'GET', body?: unknown) => {
-    const response = await fetch(apiBase + path, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const json = await response.json();
     if (!response.ok) throw Error(json.error?.message || 'No se pudo consultar la fidelidad.');
     return json;
-  }, [apiBase, token]);
+  }, [apiBase, token, transport]);
   useEffect(() => {
     let active = true;
     void request('/restaurant-panel/perfil').then(result => { if (active && result.data?.logo) setBrandLogo(result.data.logo); }).catch(() => {});

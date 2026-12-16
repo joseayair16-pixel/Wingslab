@@ -305,6 +305,7 @@ export function persistStoredSession(params: {
       window.localStorage.setItem(`${params.storageKey}.apiBase`, params.apiBase);
       if (params.replaceRefreshToken) {
         window.localStorage.setItem(`${params.storageKey}.sessionId`, `${Date.now()}-${Math.random()}-${Math.random()}`);
+        window.localStorage.removeItem(`${params.storageKey}.refreshOperation`);
       }
       if (params.refreshToken) {
         window.localStorage.setItem(`${params.storageKey}.refreshToken`, params.refreshToken);
@@ -338,6 +339,7 @@ export function clearStoredSession(storageKey: string): void {
       window.localStorage.removeItem(`${storageKey}.refreshToken`);
       window.localStorage.removeItem(`${storageKey}.user`);
       window.localStorage.removeItem(`${storageKey}.sessionId`);
+      window.localStorage.removeItem(`${storageKey}.refreshOperation`);
     }
   } catch (error) {
     console.error('Error clearing session from localStorage:', error);
@@ -385,8 +387,8 @@ const inflightRefreshes = new Map<string, Promise<RefreshOutcome>>();
 
 /**
  * Renueva el access token con reintento ante fallos transitorios (red,
- * timeout, 5xx, 429). Solo un rechazo definitivo del servidor (4xx o
- * respuesta inválida con 200) marca `definitive: true`, que es el ÚNICO caso
+ * timeout, 5xx, 429 o respuesta incompleta). Solo un rechazo definitivo del
+ * servidor marca `definitive: true`, que es el ÚNICO caso
  * en que la app debe cerrar la sesión. Un fallo transitorio persistente se
  * reporta como no-definitivo para que la sesión se conserve y la UI reintente.
  */
@@ -394,6 +396,7 @@ export async function refreshAccessToken(
   apiBase: string,
   refreshToken: string,
   timeoutMs: number,
+  operation?: string,
 ): Promise<RefreshOutcome> {
   const key = `${apiBase}::${refreshToken}`;
   const existing = inflightRefreshes.get(key);
@@ -407,6 +410,7 @@ export async function refreshAccessToken(
     let ambiguousAttempt = false;
     for (let i = 0; i < maxAttempts; i += 1) {
       let res: Response;
+      let payload: { success?: boolean; data?: { token?: string; refreshToken?: string } } | null = null;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
@@ -414,9 +418,16 @@ export async function refreshAccessToken(
           res = await fetch(`${apiBase}/auth/refresh`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ refreshToken }),
+            body: JSON.stringify({ refreshToken, ...(operation ? { operation } : {}) }),
             signal: controller.signal,
           });
+          if (res.status !== 429 && res.status < 500) {
+            try {
+              payload = (await res.json()) as { success?: boolean; data?: { token?: string; refreshToken?: string } };
+            } catch (error) {
+              if (controller.signal.aborted) throw error;
+            }
+          }
         } finally {
           clearTimeout(timer);
         }
@@ -439,18 +450,21 @@ export async function refreshAccessToken(
         return { ok: false, definitive: false };
       }
 
-      let payload: { success?: boolean; data?: { token?: string; refreshToken?: string } } | null = null;
-      try {
-        payload = (await res.json()) as { success?: boolean; data?: { token?: string; refreshToken?: string } };
-      } catch {
-        payload = null;
-      }
-
-      if (res.ok && payload?.success && payload.data?.token) {
+      if (res.ok && payload?.success && payload.data?.token && (!operation || payload.data.refreshToken)) {
         return { ok: true, token: payload.data.token, refreshToken: payload.data.refreshToken || refreshToken };
       }
-      // 4xx o 200 inválido: el servidor rechazó el refresh de forma definitiva.
-      return { ok: false, definitive: !ambiguousAttempt };
+      if (res.ok) {
+        // The server may have consumed the credential even if its response
+        // was truncated. Keep the operation so it can be recovered later.
+        ambiguousAttempt = true;
+        if (i < maxAttempts - 1) {
+          await wait(400 * (i + 1));
+          continue;
+        }
+        return { ok: false, definitive: false };
+      }
+      // A 4xx definitively rejects an idempotent operation.
+      return { ok: false, definitive: operation ? true : !ambiguousAttempt };
     }
     return { ok: false, definitive: false };
   })();
@@ -476,7 +490,15 @@ async function coordinatedRefresh(apiBase: string, storageKey: string, token: st
       // Legacy sessions without an identity marker cannot safely adopt another tab's session.
       return sessionId ? { ok: true, token: current.token, refreshToken: current.refreshToken } : { ok: false, definitive: false };
     }
-    const outcome = await refreshAccessToken(apiBase, refreshToken, timeoutMs);
+    const operationKey = `${storageKey}.refreshOperation`;
+    let operation = window.localStorage.getItem(operationKey);
+    if (!operation || !/^[A-Za-z0-9_-]{43}$/.test(operation)) {
+      const bytes = new Uint8Array(32);
+      globalThis.crypto.getRandomValues(bytes);
+      operation = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      window.localStorage.setItem(operationKey, operation);
+    }
+    const outcome = await refreshAccessToken(apiBase, refreshToken, timeoutMs, operation);
     const latest = readStoredSession(storageKey);
     if (window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId || latest.token !== token || latest.refreshToken !== refreshToken) {
       return { ok: false, definitive: false };
@@ -486,6 +508,9 @@ async function coordinatedRefresh(apiBase: string, storageKey: string, token: st
       // Publish the access token last: other tabs use its storage event as
       // the notification that the corresponding refresh token is available.
       window.localStorage.setItem(`${storageKey}.token`, outcome.token);
+      window.localStorage.removeItem(operationKey);
+    } else if (outcome.definitive) {
+      window.localStorage.removeItem(operationKey);
     }
     return outcome;
   });
@@ -704,6 +729,8 @@ export async function requestJson<T>(params: {
   // (red/timeout/5xx): en ese caso NO se debe cerrar la sesión, solo reportar
   // un error reintentable para que la UI reintente sin desloguear.
   let refreshTransientFailure = false;
+  let refreshAttempted = false;
+  let refreshedCredential: string | undefined;
 
   if (cacheKey) {
     const entry = requestCache.get(cacheKey);
@@ -736,10 +763,11 @@ export async function requestJson<T>(params: {
       const sessionRequest = !!params.token && !/^\/auth\/(?:login|complete-register|reset-password|sms-otp|refresh)(?:[/?]|$)/.test(params.path);
       let staleSession = false;
       if (sessionRequest && refreshConfig?.isCurrent &&
-          !refreshConfig.isCurrent(currentToken!, resolveRefreshToken(refreshConfig))) {
+          !refreshConfig.isCurrent(currentToken!, refreshedCredential ?? resolveRefreshToken(refreshConfig))) {
         staleSession = true;
       }
-      if (!staleSession && !response.ok && response.status === 401 && sessionRequest && refreshConfig && attempt === 0) {
+      if (!staleSession && !response.ok && response.status === 401 && sessionRequest && refreshConfig && !refreshAttempted) {
+        refreshAttempted = true;
         const storedRefreshToken = resolveRefreshToken(refreshConfig);
         if (refreshConfig.isCurrent && !refreshConfig.isCurrent(currentToken!, storedRefreshToken)) {
           staleSession = true;
@@ -756,6 +784,8 @@ export async function requestJson<T>(params: {
           } else if (outcome.ok) {
             refreshConfig.onRefreshed(outcome.token, outcome.refreshToken);
             currentToken = outcome.token;
+            refreshedCredential = outcome.refreshToken;
+            attempt -= 1;
             continue;
           } else if (outcome.definitive) {
             // Otra pestaña o contexto pudo rotar mientras tanto (la rotación
@@ -765,10 +795,12 @@ export async function requestJson<T>(params: {
             const current = resolveRefreshToken(refreshConfig);
             if (!refreshConfig.isCurrent && current && current !== storedRefreshToken) {
               const retry = await refreshAccessToken(params.apiBase, current, timeoutMs);
-              if (retry.ok) {
-                refreshConfig.onRefreshed(retry.token, retry.refreshToken);
-                currentToken = retry.token;
-                continue;
+               if (retry.ok) {
+                 refreshConfig.onRefreshed(retry.token, retry.refreshToken);
+                 currentToken = retry.token;
+                 refreshedCredential = retry.refreshToken;
+                 attempt -= 1;
+                 continue;
               }
             }
             refreshConfig.onRefreshFailed();
@@ -786,8 +818,12 @@ export async function requestJson<T>(params: {
 
       if (!response.ok) {
         if (response.status === 401 && sessionRequest && !refreshTransientFailure) {
+          if (refreshConfig && refreshedCredential &&
+              (!refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken!, refreshedCredential))) {
+            refreshConfig.onRefreshFailed();
+          }
           // Session no longer valid (e.g. user deleted): notify the app to log out.
-          notifySessionExpired();
+          if (!refreshConfig) notifySessionExpired();
         }
         const fallback = params.fallbackMessage || 'No se pudo completar la solicitud.';
         if (response.status === 401 && refreshTransientFailure) {

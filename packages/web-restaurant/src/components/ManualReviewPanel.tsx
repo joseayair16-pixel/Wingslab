@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../lib/restaurant-authenticated-context';
 import { ManualReviewSection } from './sections/ManualReviewSection';
 import {
   MANUAL_REVIEW_ENDPOINTS,
@@ -13,6 +14,7 @@ import {
 
 /** Adaptador HTTP de la bandeja de revisión. Nunca ejecuta cobros ni reembolsos. */
 export default function ManualReviewPanel({ apiBase, token }: { apiBase: string; token: string }) {
+  const requestJson = useRestaurantRequestJson();
   const [payments, setPayments] = useState<ManualReviewPayment[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export default function ManualReviewPanel({ apiBase, token }: { apiBase: string;
     } finally {
       setLoading(false);
     }
-  }, [apiBase, token]);
+  }, [apiBase, token, requestJson]);
 
   useEffect(() => { void load(null, false); }, [load, reloadKey]);
 
@@ -67,7 +69,7 @@ export default function ManualReviewPanel({ apiBase, token }: { apiBase: string;
       setError(getRequestErrorMessage(cause) || errorMessageOf(cause));
       throw cause;
     }
-  }, [apiBase, token]);
+  }, [apiBase, token, requestJson]);
 
   const empty = useMemo(() => payments.length === 0, [payments]);
   if (!token || (empty && !loading && !error)) return null;

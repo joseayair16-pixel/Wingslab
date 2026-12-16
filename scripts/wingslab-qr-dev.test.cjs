@@ -10,6 +10,13 @@ const config = { version: 1, profile: 'container', origins: browserOrigins,
   authorization: { build: true, runtime: true, networkVerified: true } };
 const lab = { driverDeliveryLab: 'reviewed-synthetic-lab' };
 
+test('refresh recovery key is explicitly passed only to the backend', () => {
+  const configured = { ...config, backend: { refreshRecoveryKey: 'synthetic-key' } };
+  assert.equal(processEnvironment(configured, 'backend', 'start').WINGSLAB_REFRESH_RECOVERY_KEY, 'synthetic-key');
+  assert.equal(processEnvironment(configured, 'restaurant', 'start').WINGSLAB_REFRESH_RECOVERY_KEY, undefined);
+  assert.equal(processEnvironment(configured, 'customer', 'start').WINGSLAB_REFRESH_RECOVERY_KEY, undefined);
+});
+
 test('QR flags are absent by default, including when inherited from the host', () => {
   const previous = flags.map(key => process.env[key]);
   try {

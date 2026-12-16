@@ -16,6 +16,9 @@ estable. No hay keyring ni rotación automática: cambiarla impide recuperar las
 operaciones anteriores; una versión nueva requiere un keyring y despliegue
 coordinado. Nunca incluirla en logs ni en el repositorio. Sin clave, las
 peticiones con operation fallan con 503; las antiguas no dependen de ella.
+En el lanzador local, la clave independiente se proporciona mediante
+`backend.refreshRecoveryKey` en la configuración local autorizada; el lanzador
+la transmite solo al backend. No imprimir ni versionar esa configuración.
 
 Antes de usar operation debe aplicarse la migración aditiva
 `20261216000000_account_refresh_recovery` mediante un despliegue autorizado.

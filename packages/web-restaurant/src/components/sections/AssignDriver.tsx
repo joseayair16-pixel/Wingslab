@@ -1,6 +1,7 @@
 'use client';
 
-import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { useEffect, useRef, useState } from 'react';
 import { parseAssignableDrivers, type AssignableDriver, type DeliveryAssignment } from '../../lib/driver-assignment';
 
@@ -9,6 +10,7 @@ export function AssignDriver({ apiBase, token, order, onClose, onRefresh, onOutc
   onClose: () => void; onRefresh: () => Promise<Record<string, DeliveryAssignment> | null>;
   onOutcome: () => void; onConfirmed: () => void; canSubmit: boolean;
 }) {
+  const requestJson = useRestaurantRequestJson();
   const dialog = useRef<HTMLDialogElement>(null);
   const flight = useRef(false);
   const [drivers, setDrivers] = useState<AssignableDriver[]>([]);
@@ -31,7 +33,7 @@ export function AssignDriver({ apiBase, token, order, onClose, onRefresh, onOutc
       .catch(reason => { if (active) setError(getRequestErrorMessage(reason, 'No se pudieron cargar los repartidores.')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [apiBase, token, attempt]);
+  }, [apiBase, token, attempt, requestJson]);
 
   async function assign() {
     if (!selected || flight.current || uncertain || !canSubmit) return;

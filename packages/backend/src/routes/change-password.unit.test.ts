@@ -18,10 +18,10 @@ describe('authenticated password changes', () => {
     let update: jest.SpyInstance;
     let revoke: jest.SpyInstance;
     let revokeSessions: jest.SpyInstance;
-    const send = (currentPassword = 'old-password', tokenRole = role) => app.inject({
+    const send = (currentPassword = 'old-password', tokenRole = role, newPassword = 'new-password') => app.inject({
       method: 'PATCH', url,
       headers: { authorization: `Bearer ${app.jwt.sign({ sub: userId, role: tokenRole, sid: '12345678-1234-1234-1234-123456789abc' })}` },
-      payload: { currentPassword, newPassword: 'new-password' },
+      payload: { currentPassword, newPassword },
     });
 
     beforeEach(() => {
@@ -65,6 +65,14 @@ describe('authenticated password changes', () => {
       expect(revoke).not.toHaveBeenCalled();
       expect(revokeSessions).not.toHaveBeenCalled();
       expect((await send()).statusCode).toBe(200);
+    });
+
+    it('rejects new passwords shorter than eight characters without changing the account', async () => {
+      const response = await send('old-password', role, 'short7');
+      expect(response.statusCode).toBe(400);
+      expect(update).not.toHaveBeenCalled();
+      expect(revoke).not.toHaveBeenCalled();
+      expect(revokeSessions).not.toHaveBeenCalled();
     });
 
     it('allows only one concurrent change from the same password', async () => {

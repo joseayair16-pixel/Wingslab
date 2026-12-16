@@ -1,6 +1,7 @@
 'use client';
 
-import { ApiRequestError, getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { useEffect, useRef, useState } from 'react';
 import { isClaimVersion, parseAssignableDrivers, reassignConfirmed, type AssignableDriver, type DeliveryAssignment } from '../../lib/driver-assignment';
 
@@ -11,6 +12,7 @@ export function ReassignDriver({ apiBase, token, order, observed, canSubmit, onC
   onConflictRefresh: () => Promise<Record<string, DeliveryAssignment> | null>;
   onUncertain: () => void; onConfirmed: () => void; onUnavailable: () => void;
 }) {
+  const requestJson = useRestaurantRequestJson();
   const dialog = useRef<HTMLDialogElement>(null);
   const flight = useRef(false);
   const [drivers, setDrivers] = useState<AssignableDriver[]>([]);
@@ -34,7 +36,7 @@ export function ReassignDriver({ apiBase, token, order, observed, canSubmit, onC
       .catch(reason => { if (active) setError(getRequestErrorMessage(reason, 'No se pudieron cargar los repartidores.')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [apiBase, token, attempt, observed.driverId]);
+  }, [apiBase, token, attempt, observed.driverId, requestJson]);
 
   async function refresh(kind: 'uncertain' | 'conflict', version?: string) {
     try {

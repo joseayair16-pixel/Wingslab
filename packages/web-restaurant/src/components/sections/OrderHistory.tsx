@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getRequestErrorMessage, requestJson } from '@sadel/shared';
+import { getRequestErrorMessage } from '@sadel/shared';
+import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import { historyRange, type HistoryPeriod } from '../../lib/order-history';
 
 type HistoryOrder = { id: string; orderReference: string; dailyCounter?: number | null; status: string; createdAt: string; totalAmount: number };
@@ -9,6 +10,7 @@ type HistoryPage<T> = { items: T[]; page: number; limit: number; total: number; 
 const labels: Record<string, string> = { DELIVERED: 'Entregado', COMPLETED: 'Completado', REJECTED: 'Rechazado', CANCELLED: 'Cancelado' };
 
 export function OrderHistory<T extends HistoryOrder>({ apiBase, token, renderDetail }: { apiBase: string; token: string; renderDetail: (order: T) => React.ReactNode }) {
+  const requestJson = useRestaurantRequestJson();
   const [period, setPeriod] = useState<HistoryPeriod>('30');
   const [dates, setDates] = useState(() => historyRange('30'));
   const [status, setStatus] = useState('ALL');
@@ -24,7 +26,7 @@ export function OrderHistory<T extends HistoryOrder>({ apiBase, token, renderDet
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const validDates = Boolean(dates.from && dates.to && dates.from <= dates.to);
-  const call = useCallback((query: URLSearchParams) => requestJson<{ success: true; data: HistoryPage<T> }>({ apiBase, token, path: `/restaurant-panel/historial-pedidos?${query}`, retry: { attempts: 0 }, fallbackMessage: 'No se pudo cargar el historial.' }), [apiBase, token]);
+  const call = useCallback((query: URLSearchParams) => requestJson<{ success: true; data: HistoryPage<T> }>({ apiBase, token, path: `/restaurant-panel/historial-pedidos?${query}`, retry: { attempts: 0 }, fallbackMessage: 'No se pudo cargar el historial.' }), [apiBase, token, requestJson]);
 
   useEffect(() => { const timer = window.setTimeout(() => { setDebouncedSearch(search.trim()); setPage(1); }, 350); return () => window.clearTimeout(timer); }, [search]);
   useEffect(() => {

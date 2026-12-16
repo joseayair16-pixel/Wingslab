@@ -12,6 +12,8 @@ type Input = {
   /** Server-constructed canonical representation of the requested mutation. */
   payload: string;
   tombstone: boolean;
+  /** Optional stricter role check, evaluated under the locked database row. */
+  requiredRole?: 'RESTAURANT';
 };
 type Outcome =
   | { status: 'applied' | 'replayed'; revision: string }
@@ -40,10 +42,10 @@ export async function withPushRegistrationFence(
 
   return prisma.$transaction(async tx => {
     // Same order as account logout: User, then AccountSession.
-    const users = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM "User" WHERE "id" = ${input.userId}
+    const users = await tx.$queryRaw<Array<{ id: string; role: string }>>`
+      SELECT "id", "role" FROM "User" WHERE "id" = ${input.userId}
         AND "role" IN ('CUSTOMER', 'RESTAURANT') AND "status" <> 'INACTIVE' FOR UPDATE`;
-    if (!users.length) return { status: 'unauthorized' } as const;
+    if (!users.length || (input.requiredRole && users[0].role !== input.requiredRole)) return { status: 'unauthorized' } as const;
     const sessions = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT "id" FROM "AccountSession"
       WHERE "id" = ${input.sessionId} AND "userId" = ${input.userId}

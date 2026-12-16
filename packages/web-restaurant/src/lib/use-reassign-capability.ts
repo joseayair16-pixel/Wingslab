@@ -1,10 +1,11 @@
 'use client';
 
-import { requestJson } from '@sadel/shared';
+import { useRestaurantRequestJson } from './restaurant-authenticated-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readReassignCapability, type DeliveryAssignment } from './driver-assignment';
 
 export function useReassignCapability(apiBase: string, token: string, restaurantId: string | undefined, enabled: boolean, refreshAssignments: () => Promise<Record<string, DeliveryAssignment> | null>, refreshOrders: () => Promise<boolean>, kind: 'reassign' | 'release' = 'reassign') {
+  const requestJson = useRestaurantRequestJson();
   const scope = `${apiBase}\n${token}\n${restaurantId || ''}`;
   const sequence = useRef(0);
   const recovery = useRef(false);
@@ -18,7 +19,7 @@ export function useReassignCapability(apiBase: string, token: string, restaurant
     const value = await readReassignCapability(() => requestJson<unknown>({ apiBase, token, path: `/wingslab/restaurant/delivery/${kind === 'release' ? 'release' : 'reassignment'}-capability`, retry: { attempts: 0 } }));
     if (current === sequence.current) setResult({ scope, enabled: value });
     return current === sequence.current;
-  }, [apiBase, token, scope, kind]);
+  }, [apiBase, token, scope, kind, requestJson]);
   const refreshAfterConflict = useCallback(async () => {
     recovery.current = true; setRecovering(true); invalidate();
     const current = sequence.current;
