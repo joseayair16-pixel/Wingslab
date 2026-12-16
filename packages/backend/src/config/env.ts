@@ -151,8 +151,10 @@ function parseRailwayConfiguration(env: Record<string, string | undefined>): Bac
       (environment !== 'staging' || env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM !== 'staging')) {
     throw new Error('[WingsLab] External messaging integrations require a separate staging-only opt-in.');
   }
-  if (env.WINGSLAB_WEB_PUSH_ENABLED === 'true' && environment !== 'staging') {
-    throw new Error('[WingsLab] Web Push is staging-only until separately reviewed for production.');
+  if (env.WINGSLAB_WEB_PUSH_ENABLED === 'true' &&
+      environment !== 'staging' &&
+      !(environment === 'production' && env.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM === 'production')) {
+    throw new Error('[WingsLab] Production Web Push requires its separate exact confirmation.');
   }
   if (env.WINGSLAB_DRIVER_DELIVERY_ENABLED === 'true' &&
       (environment !== 'staging' || env.WINGSLAB_DRIVER_DELIVERY_CONFIRM !== 'staging')) {

@@ -56,6 +56,16 @@ test('Railway production is a separate environment and can use verified TLS for 
   expect(parseBackendConfiguration(values).environment).toBe('production');
 });
 
+test('Railway production accepts Web Push only with its separate exact confirmation', () => {
+  const values: Record<string, string | undefined> = railwayValues('production');
+  values.WINGSLAB_WEB_PUSH_ENABLED = 'true';
+  values.WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM = 'production';
+  expect(parseBackendConfiguration(values).environment).toBe('production');
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM: 'staging',
+  })).toThrow();
+});
+
 test.each([
   ['public PostgreSQL', { WINGSLAB_DATABASE_URL: `postgresql://wingslab_runtime:${'p'.repeat(40)}@db.example.com:5432/railway` }],
   ['public Redis', { WINGSLAB_REDIS_URL: `redis://default:${'r'.repeat(40)}@redis.example.com:6379/0` }],
