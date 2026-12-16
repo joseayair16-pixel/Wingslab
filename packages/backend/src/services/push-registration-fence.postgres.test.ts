@@ -8,6 +8,7 @@ jest.mock('../config/database', () => ({ prisma: mockPrisma }));
 
 let db: PrismaClient;
 let withFence: typeof import('./push-registration-fence.service').withPushRegistrationFence;
+let withLegacyWebPushWrite: typeof import('./push-registration-fence.service').withLegacyWebPushWrite;
 const sidA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const sidB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const opA = '11111111-1111-4111-8111-111111111111';
@@ -29,11 +30,12 @@ beforeAll(async () => {
   const tables = await db.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'`;
   if (tables[0].count !== 0n) throw new Error('Refusing nonempty test database');
   await db.$executeRawUnsafe(`CREATE TABLE "User" ("id" TEXT PRIMARY KEY, "role" TEXT NOT NULL, "status" TEXT NOT NULL)`);
-  await db.$executeRawUnsafe(`CREATE TABLE "AccountSession" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "revokedAt" TIMESTAMP(3), "expiresAt" TIMESTAMP(3) NOT NULL)`);
+  await db.$executeRawUnsafe(`CREATE TABLE "AccountSession" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "revokedAt" TIMESTAMP(3), "expiresAt" TIMESTAMP(3) NOT NULL, "idleExpiresAt" TIMESTAMP(3), "absoluteExpiresAt" TIMESTAMP(3))`);
   await db.$executeRawUnsafe(readFileSync(join(__dirname, '../../prisma/migrations/20261217000000_push_registration_fence/migration.sql'), 'utf8'));
   await db.$executeRawUnsafe(`CREATE TABLE "TestAssociation" ("id" TEXT PRIMARY KEY, "owner" TEXT NOT NULL)`);
   mockPrisma.$transaction = db.$transaction.bind(db);
   withFence = require('./push-registration-fence.service').withPushRegistrationFence;
+  withLegacyWebPushWrite = require('./push-registration-fence.service').withLegacyWebPushWrite;
 });
 afterAll(async () => { if (db) await db.$disconnect(); });
 beforeEach(async () => {
@@ -42,7 +44,9 @@ beforeEach(async () => {
   await db.$executeRaw`DELETE FROM "AccountSession"`;
   await db.$executeRaw`DELETE FROM "User"`;
   await db.$executeRaw`INSERT INTO "User" VALUES ('a','CUSTOMER','ACTIVE'), ('b','RESTAURANT','ACTIVE')`;
-  await db.$executeRaw`INSERT INTO "AccountSession" VALUES (${sidA}, 'a', NULL, clock_timestamp() + interval '1 day'), (${sidB}, 'b', NULL, clock_timestamp() + interval '1 day')`;
+  await db.$executeRaw`INSERT INTO "AccountSession" ("id", "userId", "revokedAt", "expiresAt", "idleExpiresAt", "absoluteExpiresAt")
+    VALUES (${sidA}, 'a', NULL, clock_timestamp() + interval '1 day', clock_timestamp() + interval '1 day', clock_timestamp() + interval '30 days'),
+      (${sidB}, 'b', NULL, clock_timestamp() + interval '1 day', clock_timestamp() + interval '1 day', clock_timestamp() + interval '30 days')`;
 });
 
 const applyOwner = (owner: string) => async (tx: any) => {
@@ -102,4 +106,21 @@ test('revoked session cannot register or replay', async () => {
   await withFence(base, applyOwner('a'));
   await db.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = clock_timestamp() WHERE "id" = ${sidA}`;
   expect(await withFence(base, applyOwner('a'))).toEqual({ status: 'unauthorized' });
+});
+
+test('legacy Web Push writes advance the shared V2 fence revision', async () => {
+  const endpoint = 'https://web.push.apple.com/test-endpoint';
+  const input = {
+    endpoint, userId: 'a', sessionId: sidA, payload: 'legacy-register', tombstone: false,
+  };
+  const result = await withLegacyWebPushWrite(input, async (tx, bindingId) => {
+    await tx.$executeRaw`INSERT INTO "TestAssociation" VALUES ('legacy-device', ${bindingId})`;
+  });
+  expect(result?.revision).toBe('1');
+  expect(await withFence({
+    kind: 'web', identifier: endpoint, userId: 'a', sessionId: sidA,
+    operationId: opA, expectedRevision: '0', payload: 'v2-register', tombstone: false,
+  }, async () => { throw new Error('stale V2 writer must not run'); })).toEqual({
+    status: 'conflict', revision: '1',
+  });
 });

@@ -206,6 +206,13 @@ Configura en **cada app**, para su entorno/branch:
 | `WINGSLAB_GOOGLE_MAPS_ENABLED` | `true` si se activa Maps |
 | `WINGSLAB_GOOGLE_MAPS_API_KEY` | Clave Maps restringida por HTTP referrer a ambos dominios web |
 
+El registro Web Push en la sesión V2 usa la tabla `PushRegistrationFence`.
+Aplica y verifica primero la migración
+`20261217000000_push_registration_fence`; despliega el backend y espera a que
+esté estable; después reconstruye/despliega Amplify con
+`NEXT_PUBLIC_RESTAURANT_SESSION_V2=true`. No habilites V2 con un backend anterior
+ni sin la tabla.
+
 No copies Firebase Admin, claves privadas, contraseñas de proveedores ni tokens
 de Mercado Pago a Amplify. Para sandbox, usa credenciales `TEST-` tanto en
 Amplify como en Railway.

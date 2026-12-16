@@ -1,4 +1,4 @@
--- Preparatory only: this table is inert until the versioned protocol is wired.
+-- Shared revision fence for account-session Web Push registration/removal.
 -- Rows are retained as tombstones when an association is removed.
 CREATE TABLE "PushRegistrationFence" (
   "resourceHash" TEXT PRIMARY KEY,

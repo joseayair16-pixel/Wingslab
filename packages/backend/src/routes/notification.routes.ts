@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { prisma } from '../config/database';
 import { sendPushNotification, isVapidConfigured } from '../services/notification.service';
 import { randomUUID } from 'node:crypto';
+import { mutateRestaurantWebPushV2, readRestaurantWebPushRevision } from '../services/restaurant-push-v2.service';
+import { withLegacyWebPushWrite } from '../services/push-registration-fence.service';
 
 const subscribeSchema = z.object({
   endpoint: z.string().url().max(2048).refine((value) => {
@@ -55,6 +57,46 @@ async function authenticateNotification(request: FastifyRequest, reply: FastifyR
 }
 
 export async function registerNotificationRoutes(fastify: FastifyInstance): Promise<void> {
+  fastify.post('/notifications/web-push-v2/revision', async (request, reply) => {
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
+    const principal = request.user as { sub?: string; role?: string; sid?: string };
+    if (!principal?.sub || principal.role !== 'RESTAURANT' || !principal.sid) {
+      return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+    }
+    const parsed = z.object({ endpoint: subscribeSchema.shape.endpoint }).strict().safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD' } });
+    }
+    const revision = await readRestaurantWebPushRevision(parsed.data.endpoint);
+    return reply.send({ success: true, revision });
+  });
+
+  fastify.post('/notifications/web-push-v2', async (request, reply) => {
+    if (!isVapidConfigured()) {
+      return reply.status(503).send({ success: false, error: { code: 'WEB_PUSH_DISABLED' } });
+    }
+    await authenticateNotification(request, reply);
+    if (reply.sent) return;
+    const principal = request.user as { sub?: string; role?: string; sid?: string };
+    if (!principal?.sub || principal.role !== 'RESTAURANT' || !principal.sid) {
+      return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+    }
+    const result = await mutateRestaurantWebPushV2({
+      userId: principal.sub, role: principal.role, sessionId: principal.sid,
+    }, request.body);
+    if (result.status === 'invalid') {
+      return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD' } });
+    }
+    if (result.status === 'unauthorized') {
+      return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+    }
+    if (result.status === 'conflict') {
+      return reply.status(409).send({ success: false, error: { code: 'PUSH_REVISION_CONFLICT', revision: result.revision } });
+    }
+    return reply.send({ success: true, status: result.status, revision: result.revision, bindingId: result.bindingId });
+  });
+
   fastify.post('/notifications/subscribe', async (request, reply) => {
     if (!isVapidConfigured()) {
       return reply.status(503).send({ success: false, error: { code: 'WEB_PUSH_DISABLED', message: 'Web Push no está habilitado en este servidor.' } });
@@ -76,9 +118,27 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
 
     const payload = request.user as { sub: string };
     const { endpoint, keys } = parsed.data;
-    const bindingId = randomUUID();
+    const principal = request.user as { sub: string; role?: string; sid?: string };
 
     try {
+      if ((principal.role === 'RESTAURANT' || principal.role === 'CUSTOMER') && principal.sid) {
+        const fenced = await withLegacyWebPushWrite({
+          endpoint, userId: principal.sub, sessionId: principal.sid,
+          payload: JSON.stringify(['register', keys.p256dh, keys.auth]), tombstone: false,
+        }, async (tx, bindingId) => {
+          await tx.pushSubscription.upsert({
+            where: { endpoint },
+            update: { userId: principal.sub, p256dh: keys.p256dh, auth: keys.auth, bindingId },
+            create: { userId: principal.sub, endpoint, p256dh: keys.p256dh, auth: keys.auth, bindingId },
+          });
+        });
+        if (!fenced) return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+        return reply.send({
+          success: true, message: 'Suscripción guardada correctamente.', bindingId: fenced.bindingId,
+        });
+      }
+
+      const bindingId = randomUUID();
       await prisma.pushSubscription.upsert({
         where: { endpoint },
         update: {
@@ -230,6 +290,24 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
     const payload = request.user as { sub: string };
 
     try {
+      const principal = request.user as { sub: string; role?: string; sid?: string };
+      if ((principal.role === 'RESTAURANT' || principal.role === 'CUSTOMER') && principal.sid) {
+        let removed = 0;
+        const fenced = await withLegacyWebPushWrite({
+          endpoint: parsed.data.endpoint, userId: payload.sub, sessionId: principal.sid,
+          payload: JSON.stringify(['remove']), tombstone: true,
+        }, async tx => {
+          const result = await tx.pushSubscription.deleteMany({
+            where: {
+              endpoint: parsed.data.endpoint, userId: payload.sub,
+              bindingId: parsed.data.bindingId ?? null,
+            },
+          });
+          removed = result.count;
+        });
+        if (!fenced) return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+        return reply.send({ success: true, removed });
+      }
       const removed = await prisma.pushSubscription.deleteMany({
         where: { endpoint: parsed.data.endpoint, userId: payload.sub, bindingId: parsed.data.bindingId ?? null },
       });
@@ -283,6 +361,9 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
     }
 
     const { fcmToken, endpoint } = parsed.data;
+    const principal = authenticatedUserId
+      ? request.user as { role?: string; sid?: string }
+      : null;
     let removedFcm = 0;
     let removedWeb = 0;
 
@@ -297,12 +378,26 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       }
 
       if (endpoint) {
-        const res = await prisma.pushSubscription.deleteMany({
-          where: authenticatedUserId
-            ? { endpoint, userId: authenticatedUserId, bindingId: parsed.data.endpointBindingId ?? null }
-            : { endpoint, bindingId: parsed.data.endpointBindingId ?? null },
-        });
-        removedWeb = res.count;
+        if (authenticatedUserId && principal &&
+            (principal.role === 'RESTAURANT' || principal.role === 'CUSTOMER') && principal.sid) {
+          const fenced = await withLegacyWebPushWrite({
+            endpoint, userId: authenticatedUserId, sessionId: principal.sid,
+            payload: JSON.stringify(['unpair', parsed.data.endpointBindingId ?? null]), tombstone: true,
+          }, async tx => {
+            const res = await tx.pushSubscription.deleteMany({
+              where: { endpoint, userId: authenticatedUserId!, bindingId: parsed.data.endpointBindingId ?? null },
+            });
+            removedWeb = res.count;
+          });
+          if (!fenced) return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
+        } else {
+          const res = await prisma.pushSubscription.deleteMany({
+            where: authenticatedUserId
+              ? { endpoint, userId: authenticatedUserId, bindingId: parsed.data.endpointBindingId ?? null }
+              : { endpoint, bindingId: parsed.data.endpointBindingId ?? null },
+          });
+          removedWeb = res.count;
+        }
       }
 
       return reply.send({

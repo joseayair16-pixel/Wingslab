@@ -1,4 +1,4 @@
-import { mutateRestaurantPushV2 } from './restaurant-push-v2.service';
+import { mutateRestaurantPushV2, mutateRestaurantWebPushV2 } from './restaurant-push-v2.service';
 import { withPushRegistrationFence } from './push-registration-fence.service';
 import { createPushV2Pending, PendingPushV2, PushV2PendingAdapter } from '../../../web-restaurant/src/lib/restaurant-push-v2-pending';
 
@@ -32,6 +32,40 @@ test('register and tombstone execute only through the transactional callback', a
   await mutateRestaurantPushV2(principal, { action: 'remove', token: 'device', operationId, expectedRevision: '1' });
   expect(fence.mock.calls[1][0].tombstone).toBe(true);
   expect(tx.fcmToken.deleteMany).toHaveBeenCalledWith({ where: { token: 'device', userId: 'restaurant' } });
+});
+
+test('web subscription register is session-fenced and stores the exact binding operation', async () => {
+  const tx = { pushSubscription: { upsert: jest.fn(), deleteMany: jest.fn() } };
+  fence.mockImplementation(async (_input, apply) => {
+    await apply(tx as any);
+    return { status: 'applied', revision: '1' };
+  });
+  const endpoint = 'https://web.push.apple.com/push/opaque';
+  const body = {
+    action: 'register', endpoint, p256dh: 'p'.repeat(80), auth: 'a'.repeat(20),
+    operationId, expectedRevision: '0',
+  };
+  expect(await mutateRestaurantWebPushV2(principal, body)).toEqual({
+    status: 'applied', revision: '1', bindingId: operationId,
+  });
+  expect(fence.mock.calls[0][0]).toMatchObject({
+    kind: 'web', identifier: endpoint, userId: 'restaurant', sessionId,
+    operationId, expectedRevision: '0', tombstone: false,
+  });
+  expect(tx.pushSubscription.upsert).toHaveBeenCalledWith({
+    where: { endpoint },
+    create: { endpoint, userId: 'restaurant', p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
+    update: { userId: 'restaurant', p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
+  });
+});
+
+test('web subscription rejects malformed or non-HTTPS providers before fencing', async () => {
+  const body = {
+    action: 'register', endpoint: 'http://evil.example/push', p256dh: 'p'.repeat(80),
+    auth: 'a'.repeat(20), operationId, expectedRevision: '0',
+  };
+  expect(await mutateRestaurantWebPushV2(principal, body)).toEqual({ status: 'invalid' });
+  expect(fence).not.toHaveBeenCalled();
 });
 
 test('lost response retries the exact durable operation; conflict never rebases', async () => {

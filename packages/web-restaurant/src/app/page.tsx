@@ -82,6 +82,7 @@ import { createRestaurantSessionV2Socket } from '../lib/restaurant-session-v2-so
 import { attachRestaurantSessionV2UiSocket } from '../lib/restaurant-session-v2-ui-socket';
 import { RestaurantAuthenticatedTransportProvider, useRestaurantAuthenticatedTransport, useRestaurantRequestJson } from '../lib/restaurant-authenticated-context';
 import { restaurantAuthenticatedJson, restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../lib/restaurant-authenticated-request';
+import { registerRestaurantWebPushV2 } from '../lib/restaurant-web-push-v2';
 
 // Las secciones pesadas se cargan al abrirlas. El dashboard inicial no se toca.
 const CampaignsSection = dynamic(
@@ -1048,9 +1049,7 @@ const restaurantSessionV2Enabled = process.env.NEXT_PUBLIC_RESTAURANT_SESSION_V2
 // NEXT_PUBLIC_RESTAURANT_SESSION_V2=true; la ruta legacy sigue siendo la
 // predeterminada.
 const restaurantSessionV2PanelReady = true;
-// El protocolo versionado de registros push aún no está cableado: mantener
-// push desactivado en V2 evita asociar una suscripción a otra sesión.
-const restaurantSessionV2PushReady = false;
+// Web Push V2 usa una operación durable y fenced por sesión en el backend.
 
 export default function Home() {
   return restaurantSessionV2Enabled ? <RestaurantSessionV2Validation /> : <LegacyHome />;
@@ -2154,7 +2153,6 @@ function LegacyHome({ v2, v2Login }: {
     if (typeof window === 'undefined') {
       return { ok: false, reason: 'NOT_SUPPORTED' };
     }
-    if (v2 && !restaurantSessionV2PushReady) return { ok: false, reason: 'V2_DISABLED' };
     const generation = v2?.session.generation;
     const isSessionCurrent = generation && v2 ? () => v2.ui.isCurrent(generation) : undefined;
     if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
@@ -2168,6 +2166,9 @@ function LegacyHome({ v2, v2Login }: {
     // App nativa (WebView Capacitor): no hay serviceWorker ni Notification web,
     // se usa FCM con el permiso y el token del plugin.
     if (isNativePlatform()) {
+      // El transporte transaccional V2 implementado aquí es Web Push. FCM
+      // conserva su gate hasta que tenga el mismo protocolo versionado.
+      if (v2) return { ok: false, reason: 'V2_DISABLED' };
       // La activación local actual es exclusivamente Web Push; FCM de la APK
       // continúa bloqueado de forma deliberada.
       if (!wingslabExternalServicesEnabled()) return { ok: false, reason: 'BLOCKED' };
@@ -2228,6 +2229,28 @@ function LegacyHome({ v2, v2Login }: {
 
     try {
       const registration = await navigator.serviceWorker.ready;
+      const registerSubscription = async (subscription: PushSubscription) => {
+        const subJson: any = subscription.toJSON();
+        if (v2 && v2PushRequest && isSessionCurrent) {
+          const bindingId = await registerRestaurantWebPushV2({
+            token: tokenToUse,
+            endpoint: subscription.endpoint,
+            p256dh: subJson?.keys?.p256dh || '',
+            auth: subJson?.keys?.auth || '',
+            request: (path, init) => v2PushRequest(path, init ?? {}),
+            isSessionCurrent,
+          });
+          return { ok: true, bindingId };
+        }
+        const response = await fetch(`${apiBase}/notifications/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenToUse}` },
+          body: JSON.stringify(subscription),
+        });
+        if (!response.ok) return { ok: false, bindingId: null };
+        const body = await response.json();
+        return { ok: true, bindingId: body.bindingId };
+      };
 
       const response = await fetchWithRetry(`${apiBase}/notifications/vapid-key`);
       let data: { publicKey?: string | null; configured?: boolean; error?: { code?: string } };
@@ -2255,25 +2278,15 @@ function LegacyHome({ v2, v2Login }: {
             await existingSub.unsubscribe();
           } catch { /* noop */ }
         } else {
-          const pushInit: RequestInit = {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${tokenToUse}`
-            },
-            body: JSON.stringify(existingSub)
-          };
-          const subResponse = v2PushRequest
-            ? await v2PushRequest('/notifications/subscribe', pushInit)
-            : await fetch(`${apiBase}/notifications/subscribe`, pushInit);
-          if (subResponse.ok) {
-            const result = await subResponse.json();
+          const result = await registerSubscription(existingSub);
+          if (result.ok) {
             if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: existingSub.endpoint, authToken: tokenToUse, bindingId: result.bindingId, isSessionCurrent })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
             if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
             saveStoredPushEndpoint('sadel.restaurant', existingSub.endpoint);
             debugLog('Push subscription already active, re-synced to server');
             return { ok: true };
           }
+          if (v2) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
           // La sub quedó huérfana/inservible: descartarla y re-suscribir abajo.
           if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
           try {
@@ -2315,24 +2328,12 @@ function LegacyHome({ v2, v2Login }: {
         return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       }
 
-      const pushInit: RequestInit = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${tokenToUse}`
-        },
-        body: JSON.stringify(subscription)
-      };
-      const subResponse = v2PushRequest
-        ? await v2PushRequest('/notifications/subscribe', pushInit)
-        : await fetch(`${apiBase}/notifications/subscribe`, pushInit);
-
-      if (!subResponse.ok) {
-        console.error('Push subscription rejected by server:', subResponse.status, await subResponse.text().catch(() => ''));
+      const result = await registerSubscription(subscription);
+      if (!result.ok) {
+        console.error('Push subscription rejected by server');
         return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       }
 
-      const result = await subResponse.json();
       if (!await finishPushRegistration({ apiBase, prefix: 'sadel.restaurant', kind: 'web', identifier: subscription.endpoint, authToken: tokenToUse, bindingId: result.bindingId, isSessionCurrent })) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
       saveStoredPushEndpoint('sadel.restaurant', subscription.endpoint);

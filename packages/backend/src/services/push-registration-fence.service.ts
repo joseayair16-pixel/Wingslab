@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { prisma } from '../config/database';
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -22,12 +22,13 @@ type Outcome =
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+export const pushResourceHash = (kind: 'fcm' | 'web', identifier: string) =>
+  digest(JSON.stringify([kind, identifier]));
 
 /**
- * Preparatory primitive, NOT exposed as an HTTP endpoint.
- * The caller must authenticate, construct `payload` itself and execute its
- * database-only association mutation via `apply` in this same transaction.
- * A caller must persist operationId and expectedRevision before sending.
+ * Transactional primitive for authenticated versioned registration routes.
+ * Callers construct `payload` server-side and run only database mutations in
+ * `apply`; clients must durably persist operationId and expectedRevision first.
  */
 export async function withPushRegistrationFence(
   input: Input,
@@ -37,7 +38,7 @@ export async function withPushRegistrationFence(
       !input.userId || !input.identifier || input.identifier.length > 4096 ||
       !/^(0|[1-9][0-9]{0,18})$/.test(input.expectedRevision) ||
       BigInt(input.expectedRevision) >= 9223372036854775807n) throw new Error('Invalid push fence input');
-  const resourceHash = digest(JSON.stringify([input.kind, input.identifier]));
+  const resourceHash = pushResourceHash(input.kind, input.identifier);
   const payloadHash = digest(JSON.stringify([input.userId, input.kind, input.identifier, input.payload, input.tombstone]));
 
   return prisma.$transaction(async tx => {
@@ -49,7 +50,9 @@ export async function withPushRegistrationFence(
     const sessions = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT "id" FROM "AccountSession"
       WHERE "id" = ${input.sessionId} AND "userId" = ${input.userId}
-        AND "revokedAt" IS NULL AND "expiresAt" > clock_timestamp() FOR UPDATE`;
+        AND "revokedAt" IS NULL
+        AND COALESCE("idleExpiresAt", "expiresAt") > clock_timestamp()
+        AND COALESCE("absoluteExpiresAt", "expiresAt") > clock_timestamp() FOR UPDATE`;
     if (!sessions.length) return { status: 'unauthorized' } as const;
     await tx.$executeRaw`
       INSERT INTO "PushRegistrationFence" ("resourceHash")
@@ -77,5 +80,51 @@ export async function withPushRegistrationFence(
         "payloadHash" = ${payloadHash}, "tombstone" = ${input.tombstone},
         "updatedAt" = clock_timestamp() WHERE "resourceHash" = ${resourceHash}`;
     return { status: 'applied', revision: (row.revision + 1n).toString() } as const;
+  }, { isolationLevel: 'ReadCommitted' });
+}
+
+/**
+ * Serializes legacy account-session writers with V2 writers. This prevents an
+ * older open tab from changing a subscription without advancing its fence.
+ */
+export async function withLegacyWebPushWrite(
+  input: { endpoint: string; userId: string; sessionId: string; payload: string; tombstone: boolean },
+  apply: (tx: Tx, bindingId: string) => Promise<void>,
+): Promise<{ bindingId: string; revision: string } | null> {
+  if (!uuid.test(input.sessionId) || !input.userId || !input.endpoint || input.endpoint.length > 4096) {
+    throw new Error('Invalid legacy push fence input');
+  }
+  const resourceHash = pushResourceHash('web', input.endpoint);
+  const operationId = randomUUID();
+  const payloadHash = digest(JSON.stringify([
+    input.userId, 'web', input.endpoint, input.payload, input.tombstone,
+  ]));
+  return prisma.$transaction(async tx => {
+    const users = await tx.$queryRaw<Array<{ id: string; role: string }>>`
+      SELECT "id", "role" FROM "User" WHERE "id" = ${input.userId}
+        AND "role" IN ('CUSTOMER', 'RESTAURANT') AND "status" <> 'INACTIVE' FOR UPDATE`;
+    if (!users.length) return null;
+    const sessions = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "AccountSession"
+      WHERE "id" = ${input.sessionId} AND "userId" = ${input.userId}
+        AND "revokedAt" IS NULL
+        AND COALESCE("idleExpiresAt", "expiresAt") > clock_timestamp()
+        AND COALESCE("absoluteExpiresAt", "expiresAt") > clock_timestamp() FOR UPDATE`;
+    if (!sessions.length) return null;
+    await tx.$executeRaw`
+      INSERT INTO "PushRegistrationFence" ("resourceHash")
+      VALUES (${resourceHash}) ON CONFLICT ("resourceHash") DO NOTHING`;
+    const rows = await tx.$queryRaw<Array<{ revision: bigint }>>`
+      SELECT "revision" FROM "PushRegistrationFence"
+      WHERE "resourceHash" = ${resourceHash} FOR UPDATE`;
+    const row = rows[0];
+    if (!row) throw new Error('Push registration fence missing');
+    await apply(tx, operationId);
+    await tx.$executeRaw`
+      UPDATE "PushRegistrationFence" SET "revision" = "revision" + 1,
+        "operationId" = ${operationId}, "sessionId" = ${input.sessionId},
+        "payloadHash" = ${payloadHash}, "tombstone" = ${input.tombstone},
+        "updatedAt" = clock_timestamp() WHERE "resourceHash" = ${resourceHash}`;
+    return { bindingId: operationId, revision: (row.revision + 1n).toString() };
   }, { isolationLevel: 'ReadCommitted' });
 }
