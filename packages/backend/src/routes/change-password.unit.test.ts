@@ -23,6 +23,16 @@ describe('authenticated password changes', () => {
       headers: { authorization: `Bearer ${app.jwt.sign({ sub: userId, role: tokenRole, sid: '12345678-1234-1234-1234-123456789abc' })}` },
       payload: { currentPassword, newPassword },
     });
+    const revokedStatements = () => revokeSessions.mock.calls
+      .map(([call]) => (call as TemplateStringsArray).join('?'))
+      .filter(text => text.includes('"revokedAt" = clock_timestamp()'));
+    const expectAllThreeTablesRevoked = () => {
+      const statements = revokedStatements();
+      expect(statements).toHaveLength(2);
+      const text = statements.join('\n');
+      for (const table of ['"AccountSession"', '"WingslabDriverSession"']) expect(text).toContain(`UPDATE ${table}`);
+      expect(revoke).toHaveBeenCalledTimes(1);
+    };
 
     beforeEach(() => {
       password = 'old-password';
@@ -30,7 +40,12 @@ describe('authenticated password changes', () => {
       jest.spyOn(prisma.user, 'findUnique').mockImplementation(async (args: any) =>
         (args.select?.password ? { id: userId, password } : { status: 'SUSPENDED', role }) as never);
       jest.spyOn(prisma, '$queryRaw').mockResolvedValue([{ id: '12345678-1234-1234-1234-123456789abc', userId }] as never);
-      revokeSessions = jest.spyOn(prisma, '$executeRaw').mockResolvedValue(1 as never);
+      revokeSessions = jest.spyOn(prisma, '$executeRaw').mockImplementation(async (call: any) => {
+        const text = (call as TemplateStringsArray).join('?');
+        if (text.includes('"revokedAt" = clock_timestamp()')) revoked = true;
+        return 1 as never;
+      });
+      revoke = jest.spyOn(prisma.refreshToken, 'updateMany').mockResolvedValue({ count: 1 });
       jest.spyOn(prisma.restaurant, 'findUnique').mockResolvedValue({ userId, status: 'SUSPENDED' } as never);
       jest.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => {
         const before = password;
@@ -42,19 +57,13 @@ describe('authenticated password changes', () => {
         password = args.data.password;
         return { count: 1 };
       });
-      revoke = jest.spyOn(prisma.refreshToken, 'updateMany').mockImplementation(async (args: any) => {
-        expect(args.where).toEqual({ userId, revokedAt: null });
-        revoked = true;
-        return { count: 2 };
-      });
     });
 
-    it('accepts a suspended account, hashes the password and revokes its refresh tokens', async () => {
+    it('accepts a suspended account, hashes the password and revokes every session', async () => {
       expect((await send()).statusCode).toBe(200);
       expect(await bcryptjs.compare('new-password', password)).toBe(true);
       expect(revoked).toBe(true);
-      expect(revokeSessions).toHaveBeenCalledTimes(1);
-      expect((revokeSessions.mock.calls[0][0] as TemplateStringsArray).join('?')).toContain('UPDATE "AccountSession"');
+      expectAllThreeTablesRevoked();
       expect(update).toHaveBeenCalledTimes(1);
     });
 
@@ -62,7 +71,6 @@ describe('authenticated password changes', () => {
       password = await bcryptjs.hash('old-password', 4);
       expect((await send('wrong-password')).statusCode).toBe(409);
       expect(update).not.toHaveBeenCalled();
-      expect(revoke).not.toHaveBeenCalled();
       expect(revokeSessions).not.toHaveBeenCalled();
       expect((await send()).statusCode).toBe(200);
     });

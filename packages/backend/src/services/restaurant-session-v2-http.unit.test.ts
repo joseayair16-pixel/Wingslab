@@ -1,4 +1,5 @@
 import { createRestaurantSessionV2Http, RestaurantHttpCoordinator, RestaurantHttpSession, RestaurantSessionChangedError } from '../../../web-restaurant/src/lib/restaurant-session-v2-http';
+import * as userActivity from '../../../shared/src/user-activity';
 
 type Session = RestaurantHttpSession & { refresh: string };
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
@@ -49,6 +50,58 @@ function fixture(fetcher: typeof fetch) {
 }
 
 describe('fachada HTTP v2 aislada', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('renueva antes de vencer solo tras interacción reciente', async () => {
+    jest.spyOn(userActivity, 'hasRecentUserActivity').mockReturnValue(true);
+    const fetcher = jest.fn()
+      .mockResolvedValueOnce(reply(200, { success: true, data: { token: 'new', refreshToken: 'next' } }))
+      .mockResolvedValueOnce(reply(200));
+    const f = fixture(fetcher);
+    f.set({ generation: 'a', revision: '1', token: 'old', refresh: 'refresh-old',
+      tokenExpiresAt: Date.now() + 60000 });
+    expect((await f.http.request('/orders')).status).toBe(200);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/auth/refresh');
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).activity).toBe(true);
+    expect(new Headers(fetcher.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer new');
+  });
+
+  it('prolonga una visita breve con token aún válido y limita renovaciones por familia', async () => {
+    jest.spyOn(userActivity, 'hasRecentUserActivity').mockReturnValue(true);
+    const values = new Map<string, string>();
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    } } });
+    try {
+      const fetcher = jest.fn()
+        .mockResolvedValueOnce(reply(200, { success: true, data: { token: 'new', refreshToken: 'next' } }))
+        .mockResolvedValueOnce(reply(200));
+      const f = fixture(fetcher);
+      f.set({ generation: 'a', revision: '1', token: 'old', refresh: 'refresh-old',
+        tokenExpiresAt: Date.now() + 10 * 60_000 });
+      expect((await f.http.request('/orders')).status).toBe(200);
+      expect(fetcher.mock.calls[0][0]).toBe('/api/auth/refresh');
+      expect(JSON.parse(fetcher.mock.calls[0][1].body).activity).toBe(true);
+      expect(values.has('wingslab:restaurant:v2:activityRefreshAt:a')).toBe(true);
+    } finally {
+      if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  it('un sondeo sin interacción no fuerza renovación anticipada', async () => {
+    jest.spyOn(userActivity, 'hasRecentUserActivity').mockReturnValue(false);
+    const fetcher = jest.fn().mockResolvedValue(reply(200));
+    const f = fixture(fetcher);
+    f.set({ generation: 'a', revision: '1', token: 'old', refresh: 'refresh-old',
+      tokenExpiresAt: Date.now() + 60000 });
+    expect((await f.http.request('/orders')).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/orders');
+  });
+
   it('comparte refresh entre 401 concurrentes y reintenta cada petición una vez', async () => {
     const gate = deferred<Response>();
     const fetcher = jest.fn(async (url: any, init: any) => {
@@ -61,7 +114,7 @@ describe('fachada HTTP v2 aislada', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(fetcher.mock.calls.filter(c => c[0] === '/api/auth/refresh')).toHaveLength(1);
     const refresh = fetcher.mock.calls.find(c => c[0] === '/api/auth/refresh')!;
-    expect(JSON.parse(refresh[1].body)).toEqual({ refreshToken: 'refresh-old', operation: 'operation' });
+    expect(JSON.parse(refresh[1].body)).toEqual({ refreshToken: 'refresh-old', operation: 'operation', activity: false });
     gate.resolve(reply(200, { success: true, data: { token: 'new', refreshToken: 'next' } }));
     expect((await a).status).toBe(200);
     expect((await b).status).toBe(200);

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { prisma } from '../config/database';
+import { ABSOLUTE_INTERVAL_SQL, IDLE_INTERVAL_SQL } from '../config/session-windows';
 import { newDriverRefreshToken, hashDriverRefreshToken } from './driver-session-token';
-import { revokeDriverAccountSessionByRefresh, rotateDriverAccountSession, validateDriverAccountSession } from './driver-account-session.service';
+import { createDriverAccountSession, revokeDriverAccountSessionByRefresh, rotateDriverAccountSession, validateDriverAccountSession } from './driver-account-session.service';
 
 describe('driver session ledger (isolated)', () => {
   const id = '12345678-1234-1234-1234-123456789012';
@@ -9,22 +10,58 @@ describe('driver session ledger (isolated)', () => {
   const credentialHash = createHash('sha256').update(password).digest('hex');
   afterEach(() => jest.restoreAllMocks());
 
+  it('creates driver expiry windows using database time and returns the stored deadlines', async () => {
+    const refreshExpiresAt = new Date('2030-01-01T00:00:00.000Z');
+    const absoluteExpiresAt = new Date('2030-03-01T00:00:00.000Z');
+    const query = jest.fn()
+      .mockResolvedValueOnce([{ id: 'driver-row' }])
+      .mockResolvedValueOnce([{ id: 'user-row' }])
+      .mockResolvedValueOnce([{ refreshExpiresAt, absoluteExpiresAt }]);
+    const execute = jest.fn().mockResolvedValue(1);
+    const transaction = jest.spyOn(prisma, '$transaction')
+      .mockImplementation(((fn: any) => fn({ $queryRaw: query, $executeRaw: execute })) as any);
+
+    const session = await createDriverAccountSession('driver', password);
+    expect(session).toMatchObject({ refreshExpiresAt, absoluteExpiresAt });
+    expect(transaction.mock.calls[0][1]).toBeUndefined();
+    const insert = execute.mock.calls.find(call => call[0].join(' ').includes('INSERT INTO "WingslabDriverSession"'));
+    expect(insert).toBeDefined();
+    const sql = insert![0].join(' ');
+    expect(sql).toContain('CURRENT_TIMESTAMP');
+    expect(insert!.slice(1)).toContain(IDLE_INTERVAL_SQL);
+    expect(insert!.slice(1)).toContain(ABSOLUTE_INTERVAL_SQL);
+  });
+
   it('uses a serializable, locked, conditional one-use rotation without persisting the secret', async () => {
     const token = newDriverRefreshToken();
-    const query = jest.fn().mockResolvedValue([{ id, userId: 'driver', password, credentialHash }]);
+    const query = jest.fn()
+      .mockResolvedValueOnce([{ id, userId: 'driver', password, credentialHash }])
+      .mockResolvedValueOnce([{ expiresAt: new Date('2030-01-01'), absoluteExpiresAt: new Date('2030-03-01') }]);
     const execute = jest.fn().mockResolvedValue(1);
     const transaction = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: any) => fn({ $queryRaw: query, $executeRaw: execute })) as any);
     const result = await rotateDriverAccountSession(token);
     expect(result?.refreshToken).not.toBe(token);
     expect(transaction.mock.calls[0][1]).toEqual({ isolationLevel: 'Serializable' });
     expect(query.mock.calls[0][0].join(' ')).toContain('WingslabDriverSession');
-    const updateParams = execute.mock.calls[0].slice(1);
+    // Avanzar la ventana de inactividad, consumir el refresh y emitir el
+    // sucesor son tres escrituras; la ventana se mueve una sola vez.
+    expect(execute).toHaveBeenCalledTimes(3);
+    const idleAdvances = execute.mock.calls.filter(call => call[0].join(' ').includes('SET "idleExpiresAt"'));
+    expect(idleAdvances).toHaveLength(1);
+    const idleSql = idleAdvances[0][0].join(' ');
+    for (const fragment of ['"expiresAt" = LEAST', '"absoluteExpiresAt"',
+      'COALESCE("idleExpiresAt", "expiresAt") > CURRENT_TIMESTAMP',
+      'COALESCE("absoluteExpiresAt", "expiresAt") > CURRENT_TIMESTAMP']) expect(idleSql).toContain(fragment);
+    const updateParams = execute.mock.calls[1].slice(1);
     expect(updateParams).toContain(hashDriverRefreshToken(token));
     expect(updateParams).toContain(hashDriverRefreshToken(result!.refreshToken));
     expect(updateParams).not.toContain(token);
     expect(updateParams).not.toContain(result!.refreshToken);
-    expect(execute.mock.calls[1][0].join(' ')).toContain('WingslabDriverSessionToken');
-    expect(execute.mock.calls[1].slice(1)).toContain(hashDriverRefreshToken(result!.refreshToken));
+    const updateSql = execute.mock.calls[1][0].join(' ');
+    for (const fragment of ['COALESCE("idleExpiresAt", "expiresAt") > CURRENT_TIMESTAMP',
+      'COALESCE("absoluteExpiresAt", "expiresAt") > CURRENT_TIMESTAMP']) expect(updateSql).toContain(fragment);
+    expect(execute.mock.calls[2][0].join(' ')).toContain('WingslabDriverSessionToken');
+    expect(execute.mock.calls[2].slice(1)).toContain(hashDriverRefreshToken(result!.refreshToken));
   });
 
   it('rejects malformed tokens and changed passwords before mutation', async () => {

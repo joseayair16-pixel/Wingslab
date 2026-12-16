@@ -1,12 +1,36 @@
+import { hasRecentUserActivity } from '../../../shared/src/user-activity';
+
 /** HTTP aislado: el coordinador es responsable de serializar y persistir las
  * operaciones, incluso entre pestañas. No utiliza la sesión ni el cliente v1. */
 export interface RestaurantHttpSession {
   generation: string;
   revision: string;
   token: string;
+  tokenExpiresAt?: number;
 }
 
 type AuthReply = { status: number; body: unknown };
+const ACTIVITY_REFRESH_INTERVAL_MS = 15 * 60_000;
+const ACTIVITY_REFRESH_RETRY_MS = 60_000;
+const activityRefreshKey = (generation: string) => `wingslab:restaurant:v2:activityRefreshAt:${generation}`;
+const activityRefreshAttemptKey = (generation: string) => `wingslab:restaurant:v2:activityRefreshAttemptAt:${generation}`;
+function activityRefreshDue(generation: string): boolean {
+  try {
+    const value = Number(window.localStorage.getItem(activityRefreshKey(generation)));
+    if (Number.isFinite(value) && value > 0 && Date.now() - value < ACTIVITY_REFRESH_INTERVAL_MS) return false;
+    const attempted = Number(window.localStorage.getItem(activityRefreshAttemptKey(generation)));
+    return !Number.isFinite(attempted) || attempted <= 0 || Date.now() - attempted >= ACTIVITY_REFRESH_RETRY_MS;
+  } catch { return false; }
+}
+function markActivityRefresh(generation: string): void {
+  try {
+    window.localStorage.setItem(activityRefreshKey(generation), String(Date.now()));
+    window.localStorage.removeItem(activityRefreshAttemptKey(generation));
+  } catch { /* Session storage is optional. */ }
+}
+function markActivityRefreshAttempt(generation: string): void {
+  try { window.localStorage.setItem(activityRefreshAttemptKey(generation), String(Date.now())); } catch { /* Best-effort retry throttle. */ }
+}
 export interface RestaurantHttpCoordinator<S extends RestaurantHttpSession> {
   read(): S | null | Promise<S | null>;
   /** Compara identidad de familia, no la revisión que cambia al renovar. */
@@ -50,7 +74,9 @@ export function createRestaurantSessionV2Http<S extends RestaurantHttpSession>(o
     try {
       const response = await send(url(path), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body), signal: controller.signal,
+        body: JSON.stringify(path === '/auth/refresh'
+          ? { ...(body as Record<string, unknown>), activity: hasRecentUserActivity() }
+          : body), signal: controller.signal,
       });
       let parsed: unknown = null;
       try { parsed = await response.json(); } catch (error) {
@@ -82,6 +108,7 @@ export function createRestaurantSessionV2Http<S extends RestaurantHttpSession>(o
     if (result.status === 'refreshed') {
       await current(snapshot);
       if (!coordinator.sameIdentity(snapshot, result.session)) throw new RestaurantSessionChangedError();
+      if (hasRecentUserActivity()) markActivityRefresh(snapshot.generation);
       return result.session;
     }
     // Otro coordinador puede haber aplicado el resultado antes que éste.
@@ -102,10 +129,18 @@ export function createRestaurantSessionV2Http<S extends RestaurantHttpSession>(o
       headers.set('Authorization', `Bearer ${session.token}`);
       return send(url(path), { ...init, headers });
     };
-    let response = await perform(snapshot);
+    let session = snapshot;
+    if (hasRecentUserActivity() && (activityRefreshDue(session.generation) ||
+        (typeof session.tokenExpiresAt === 'number' && Date.now() + 120_000 >= session.tokenExpiresAt))) {
+      if (activityRefreshDue(session.generation)) markActivityRefreshAttempt(session.generation);
+      const fresh = await renew(session);
+      if (!fresh) throw new RestaurantSessionMissingError();
+      session = fresh;
+    }
+    let response = await perform(session);
     await current(snapshot);
     if (response.status !== 401) return response;
-    const refreshed = await renew(snapshot);
+    const refreshed = await renew(session);
     if (!refreshed) return response;
     await current(snapshot);
     response = await perform(refreshed);

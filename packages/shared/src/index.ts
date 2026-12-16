@@ -11,3 +11,4 @@ export * from './wingslab-business';
 export * from './wingslab-seo';
 export * from './category-icons';
 export * from './scheduled-day';
+export * from './user-activity';

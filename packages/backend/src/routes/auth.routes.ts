@@ -10,6 +10,7 @@ import { getRedis } from '../config/redis';
 import { localOtpSimulationAllowed } from '../config/env';
 import { isEmailConfigured, sendOtpEmail } from '../services/email.service';
 import { createAccountSession, insertAccountSession, rotateAccountSessionPrepared, revokeAccountSession } from '../services/account-session.service';
+import { revokeAllSessionsForUser } from '../services/session-revocation.service';
 import { isMexicanLocalPhone, normalizeStoredMexicanPhone } from '../utils/mexican-phone';
 import {
   FirebaseAuthNotConfiguredError,
@@ -1103,12 +1104,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
           data: { password: newHash },
         });
         if (result.count !== 1) return false;
-        await tx.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = clock_timestamp()
-          WHERE "userId" = ${userId} AND "revokedAt" IS NULL`;
-        await tx.refreshToken.updateMany({
-          where: { userId, revokedAt: null },
-          data: { revokedAt: new Date() },
-        });
+        await revokeAllSessionsForUser(userId, tx);
         return true;
       }, { isolationLevel: 'ReadCommitted' });
       if (!changed) {
@@ -1284,6 +1280,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
   const refreshCredential = z.object({ refreshToken: z.string().regex(/^[A-Za-z0-9_-]{64}$/) }).strict();
   const refreshRequest = refreshCredential.extend({
     operation: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+    activity: z.boolean().optional(),
   });
   fastify.post('/auth/refresh', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -1296,8 +1293,14 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
           throw new InvalidRefreshPrincipal();
         }
         const token = await reply.jwtSign({ sub: user.id, phone: user.phone, role: user.role, sid: session.id }, { expiresIn: '15m' });
-        return { token, refreshToken: session.refreshToken };
-      }, parsed.data.operation);
+        const windows = await tx.$queryRaw<Array<{ idle: Date; absolute: Date }>>`
+          SELECT COALESCE("idleExpiresAt", "expiresAt") AS idle, COALESCE("absoluteExpiresAt", "expiresAt") AS absolute
+          FROM "AccountSession" WHERE "id" = ${session.id}`;
+        return {
+          token, refreshToken: session.refreshToken, expiresIn: 15 * 60,
+          ...(windows[0] ? { idleExpiresAt: windows[0].idle.toISOString(), absoluteExpiresAt: windows[0].absolute.toISOString() } : {}),
+        };
+      }, parsed.data.operation, parsed.data.activity === true);
       if (!data) return reply.status(401).send({ success: false, error: { code: 'INVALID_REFRESH_TOKEN' } });
       return reply.send({ success: true, data });
     } catch (error) {

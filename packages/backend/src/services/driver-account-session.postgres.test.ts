@@ -32,7 +32,8 @@ describe('driver session concurrency in disposable PostgreSQL', () => {
       'CREATE TABLE "Restaurant" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "status" TEXT NOT NULL)',
       'CREATE TABLE "Driver" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "restaurantId" TEXT NOT NULL, "status" TEXT NOT NULL)',
     ]) await db.$executeRawUnsafe(sql);
-    for (const migration of ['20261210000000_driver_account_sessions', '20261211000000_driver_session_token_history']) {
+    for (const migration of ['20261210000000_driver_account_sessions', '20261211000000_driver_session_token_history',
+      '20261224000001_sliding_windows_driver']) {
       const sql = readFileSync(join(__dirname, '../../prisma/migrations', migration, 'migration.sql'), 'utf8');
       for (const statement of sql.split(';').map(part => part.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
     }
@@ -62,5 +63,39 @@ describe('driver session concurrency in disposable PostgreSQL', () => {
       expect(await validateDriverAccountSession(session.id, 'driver')).toBe(false);
       if (rotation) expect(await rotateDriverAccountSession(rotation.refreshToken)).toBeNull();
     }
+  });
+
+  it('extends the idle window but clamps expiry at the absolute limit', async () => {
+    const session = (await createDriverAccountSession('driver', 'synthetic-hash'))!;
+    await db.$executeRaw`UPDATE "WingslabDriverSession" SET "idleExpiresAt" = CURRENT_TIMESTAMP + INTERVAL '1 day',
+      "expiresAt" = CURRENT_TIMESTAMP + INTERVAL '1 day', "absoluteExpiresAt" = CURRENT_TIMESTAMP + INTERVAL '5 days'
+      WHERE "id" = ${session.id}`;
+    expect(await rotateDriverAccountSession(session.refreshToken)).not.toBeNull();
+    const rows = await db.$queryRaw<Array<{ idle: Date; expires: Date; absolute: Date }>>`
+      SELECT "idleExpiresAt" AS idle, "expiresAt" AS expires, "absoluteExpiresAt" AS absolute
+      FROM "WingslabDriverSession" WHERE "id" = ${session.id}`;
+    expect(rows[0].idle.getTime()).toBeGreaterThan(Date.now() + 29 * 86400000);
+    expect(rows[0].expires.getTime()).toBe(rows[0].absolute.getTime());
+  });
+
+  it('does not renew an idle-expired session but permits its revocation', async () => {
+    const session = (await createDriverAccountSession('driver', 'synthetic-hash'))!;
+    await db.$executeRaw`UPDATE "WingslabDriverSession" SET "idleExpiresAt" = CURRENT_TIMESTAMP - INTERVAL '1 second'
+      WHERE "id" = ${session.id}`;
+    expect(await rotateDriverAccountSession(session.refreshToken)).toBeNull();
+    expect(await validateDriverAccountSession(session.id, 'driver')).toBe(false);
+    expect(await revokeDriverAccountSessionByRefresh(session.refreshToken)).toBe(true);
+  });
+
+  it('background refresh does not extend the idle window', async () => {
+    const session = (await createDriverAccountSession('driver', 'synthetic-hash'))!;
+    await db.$executeRaw`UPDATE "WingslabDriverSession" SET "idleExpiresAt" = CURRENT_TIMESTAMP + INTERVAL '1 day',
+      "expiresAt" = CURRENT_TIMESTAMP + INTERVAL '1 day' WHERE "id" = ${session.id}`;
+    const before = await db.$queryRaw<Array<{ idle: Date }>>`
+      SELECT "idleExpiresAt" AS idle FROM "WingslabDriverSession" WHERE "id" = ${session.id}`;
+    expect(await rotateDriverAccountSession(session.refreshToken, false)).not.toBeNull();
+    const after = await db.$queryRaw<Array<{ idle: Date }>>`
+      SELECT "idleExpiresAt" AS idle FROM "WingslabDriverSession" WHERE "id" = ${session.id}`;
+    expect(after[0].idle.getTime()).toBe(before[0].idle.getTime());
   });
 });

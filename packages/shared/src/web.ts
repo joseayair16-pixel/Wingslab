@@ -1,3 +1,5 @@
+import { hasRecentUserActivity } from './user-activity';
+
 export type ApiErrorResponse = {
   success: false;
   error: {
@@ -265,15 +267,76 @@ function safeStoredApiBase(value: string | null): string | null {
   }
 }
 
+function readLocalStorageValue(key: string): string | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * El `exp` del JWT es una fuente NO autoritativa: solo permite PROGRAMAR la
+ * renovación cuando el refresh no devolvió `expiresIn`. Nunca se usa para
+ * decidir si una sesión es válida (eso lo hace el servidor).
+ */
+function decodeJwtExpirationMs(token: string | null): number | null {
+  if (!token) return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    let encoded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (encoded.length % 4) encoded += '=';
+    const payload = JSON.parse(atob(encoded)) as { exp?: unknown };
+    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp) && payload.exp > 0) {
+      return payload.exp * 1000;
+    }
+  } catch {
+    /* token opaco o payload no decodificable: sin vencimiento programable */
+  }
+  return null;
+}
+
+/** `expiresIn` (segundos) del refresh manda; el JWT exp solo programa. */
+function computeTokenExpiresAt(token: string, expiresIn?: number, now = Date.now()): number | null {
+  if (typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0) {
+    return now + expiresIn * 1000;
+  }
+  return decodeJwtExpirationMs(token);
+}
+
+function readTokenExpiresAt(storageKey: string, token: string | null): number | null {
+  try {
+    const raw = window.localStorage.getItem(`${storageKey}.tokenExpiresAt`);
+    if (raw !== null) {
+      const value = Number(raw);
+      if (Number.isFinite(value) && value > 0) return value;
+    }
+  } catch {
+    /* localStorage puede estar deshabilitado */
+  }
+  return decodeJwtExpirationMs(token);
+}
+
+function publishTokenExpiresAt(storageKey: string, expiresAt: number | null): void {
+  const key = `${storageKey}.tokenExpiresAt`;
+  if (expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > 0) {
+    window.localStorage.setItem(key, String(expiresAt));
+  } else {
+    window.localStorage.removeItem(key);
+  }
+}
+
 export function readStoredSession(storageKey: string): {
   apiBase: string | null;
   token: string | null;
   refreshToken: string | null;
+  tokenExpiresAt: number | null;
   user: AuthUser | null;
 } {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { apiBase: null, token: null, refreshToken: null, user: null };
+      return { apiBase: null, token: null, refreshToken: null, tokenExpiresAt: null, user: null };
     }
     const apiBase = safeStoredApiBase(window.localStorage.getItem(`${storageKey}.apiBase`));
     const token = window.localStorage.getItem(`${storageKey}.token`);
@@ -284,11 +347,12 @@ export function readStoredSession(storageKey: string): {
       apiBase,
       token,
       refreshToken,
+      tokenExpiresAt: readTokenExpiresAt(storageKey, token),
       user: serializedUser ? (JSON.parse(serializedUser) as AuthUser) : null,
     };
   } catch (error) {
     console.error('Error reading stored session from localStorage:', error);
-    return { apiBase: null, token: null, refreshToken: null, user: null };
+    return { apiBase: null, token: null, refreshToken: null, tokenExpiresAt: null, user: null };
   }
 }
 
@@ -299,6 +363,10 @@ export function persistStoredSession(params: {
   refreshToken?: string;
   user: AuthUser;
   replaceRefreshToken?: boolean;
+  /** Segundos devueltos por `/auth/refresh`; fuente de verdad del vencimiento. */
+  expiresIn?: number;
+  /** Fecha absoluta ya calculada (p. ej. por la rotación bajo lock). */
+  tokenExpiresAt?: number;
 }): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -306,6 +374,8 @@ export function persistStoredSession(params: {
       if (params.replaceRefreshToken) {
         window.localStorage.setItem(`${params.storageKey}.sessionId`, `${Date.now()}-${Math.random()}-${Math.random()}`);
         window.localStorage.removeItem(`${params.storageKey}.refreshOperation`);
+        window.localStorage.removeItem(`${params.storageKey}.activityRefreshAt`);
+        window.localStorage.removeItem(`${params.storageKey}.activityRefreshAttemptAt`);
       }
       if (params.refreshToken) {
         window.localStorage.setItem(`${params.storageKey}.refreshToken`, params.refreshToken);
@@ -313,8 +383,12 @@ export function persistStoredSession(params: {
         window.localStorage.removeItem(`${params.storageKey}.refreshToken`);
       }
       window.localStorage.setItem(`${params.storageKey}.user`, JSON.stringify(params.user));
+      const expiresAt = typeof params.tokenExpiresAt === 'number'
+        ? params.tokenExpiresAt
+        : computeTokenExpiresAt(params.token, params.expiresIn);
+      publishTokenExpiresAt(params.storageKey, expiresAt);
       // Token is the cross-tab commit notification: publish it only after the
-      // matching identity and refresh credential have been stored.
+      // matching identity, refresh credential and expiry have been stored.
       window.localStorage.setItem(`${params.storageKey}.token`, params.token);
     }
   } catch (error) {
@@ -336,10 +410,13 @@ export function clearStoredSession(storageKey: string): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(`${storageKey}.token`);
+      window.localStorage.removeItem(`${storageKey}.tokenExpiresAt`);
       window.localStorage.removeItem(`${storageKey}.refreshToken`);
       window.localStorage.removeItem(`${storageKey}.user`);
       window.localStorage.removeItem(`${storageKey}.sessionId`);
       window.localStorage.removeItem(`${storageKey}.refreshOperation`);
+      window.localStorage.removeItem(`${storageKey}.activityRefreshAt`);
+      window.localStorage.removeItem(`${storageKey}.activityRefreshAttemptAt`);
     }
   } catch (error) {
     console.error('Error clearing session from localStorage:', error);
@@ -375,7 +452,7 @@ function resolveRefreshToken(config: RefreshConfig): string | null | undefined {
 }
 
 type RefreshOutcome =
-  | { ok: true; token: string; refreshToken: string }
+  | { ok: true; token: string; refreshToken: string; expiresIn?: number }
   | { ok: false; definitive: boolean };
 
 // Vuelos de refresh en curso, claveados por destino + token. Todas las
@@ -410,7 +487,7 @@ export async function refreshAccessToken(
     let ambiguousAttempt = false;
     for (let i = 0; i < maxAttempts; i += 1) {
       let res: Response;
-      let payload: { success?: boolean; data?: { token?: string; refreshToken?: string } } | null = null;
+      let payload: { success?: boolean; data?: { token?: string; refreshToken?: string; expiresIn?: number } } | null = null;
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
@@ -418,12 +495,12 @@ export async function refreshAccessToken(
           res = await fetch(`${apiBase}/auth/refresh`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ refreshToken, ...(operation ? { operation } : {}) }),
+            body: JSON.stringify({ refreshToken, ...(operation ? { operation } : {}), activity: hasRecentUserActivity() }),
             signal: controller.signal,
           });
           if (res.status !== 429 && res.status < 500) {
             try {
-              payload = (await res.json()) as { success?: boolean; data?: { token?: string; refreshToken?: string } };
+              payload = (await res.json()) as { success?: boolean; data?: { token?: string; refreshToken?: string; expiresIn?: number } };
             } catch (error) {
               if (controller.signal.aborted) throw error;
             }
@@ -451,7 +528,13 @@ export async function refreshAccessToken(
       }
 
       if (res.ok && payload?.success && payload.data?.token && (!operation || payload.data.refreshToken)) {
-        return { ok: true, token: payload.data.token, refreshToken: payload.data.refreshToken || refreshToken };
+        const expiresIn = payload.data.expiresIn;
+        return {
+          ok: true,
+          token: payload.data.token,
+          refreshToken: payload.data.refreshToken || refreshToken,
+          ...(typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0 ? { expiresIn } : {}),
+        };
       }
       if (res.ok) {
         // The server may have consumed the credential even if its response
@@ -498,6 +581,7 @@ async function coordinatedRefresh(apiBase: string, storageKey: string, token: st
       operation = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       window.localStorage.setItem(operationKey, operation);
     }
+    const startedAt = Date.now();
     const outcome = await refreshAccessToken(apiBase, refreshToken, timeoutMs, operation);
     const latest = readStoredSession(storageKey);
     if (window.localStorage.getItem(`${storageKey}.sessionId`) !== sessionId || latest.token !== token || latest.refreshToken !== refreshToken) {
@@ -505,8 +589,8 @@ async function coordinatedRefresh(apiBase: string, storageKey: string, token: st
     }
     if (outcome.ok) {
       window.localStorage.setItem(`${storageKey}.refreshToken`, outcome.refreshToken);
-      // Publish the access token last: other tabs use its storage event as
-      // the notification that the corresponding refresh token is available.
+      publishTokenExpiresAt(storageKey, computeTokenExpiresAt(outcome.token, outcome.expiresIn, startedAt));
+      // Publish the access token last as the cross-tab commit notification.
       window.localStorage.setItem(`${storageKey}.token`, outcome.token);
       window.localStorage.removeItem(operationKey);
     } else if (outcome.definitive) {
@@ -514,6 +598,90 @@ async function coordinatedRefresh(apiBase: string, storageKey: string, token: st
     }
     return outcome;
   });
+}
+
+const DEFAULT_FRESH_SKEW_MS = 60_000;
+const ACTIVITY_REFRESH_INTERVAL_MS = 15 * 60_000;
+const ACTIVITY_REFRESH_RETRY_MS = 60_000;
+
+function needsActivityRefresh(storageKey: string): boolean {
+  try {
+    const value = Number(window.localStorage.getItem(`${storageKey}.activityRefreshAt`));
+    if (Number.isFinite(value) && value > 0 && Date.now() - value < ACTIVITY_REFRESH_INTERVAL_MS) return false;
+    const attempted = Number(window.localStorage.getItem(`${storageKey}.activityRefreshAttemptAt`));
+    return !Number.isFinite(attempted) || attempted <= 0 || Date.now() - attempted >= ACTIVITY_REFRESH_RETRY_MS;
+  } catch {
+    return false;
+  }
+}
+
+export type EnsureFreshAccessTokenResult =
+  | { ok: true; token: string; refreshToken: string; refreshed: boolean }
+  | { ok: false; definitive: boolean; sessionChanged: boolean };
+
+/**
+ * Renueva el access token ANTES del vencimiento, sin esperar a un 401.
+ *
+ * - Nunca llama a `refreshAccessToken` directamente: toda rotación pasa por
+ *   `coordinatedRefresh` (single-flight + lock entre pestañas + idempotencia).
+ * - `isActive() === false` NO rota nada (pestaña en segundo plano, sesión
+ *   sustituida, usuario inactivo…).
+ * - Sin Web Locks falla cerrado: no hay rotación insegura ni publicación de
+ *   `tokenExpiresAt`; el pipeline reactivo del 401 tampoco podrá rotar.
+ * - El vencimiento publicado se deriva del `expiresIn` del refresh; si no viene,
+ *   del `exp` del JWT solo para programar la siguiente renovación.
+ */
+export async function ensureFreshAccessToken(params: {
+  apiBase: string;
+  storageKey: string;
+  skewMs?: number;
+  timeoutMs?: number;
+  force?: boolean;
+  isActive?: () => boolean;
+}): Promise<EnsureFreshAccessTokenResult> {
+  const failClosed = (): EnsureFreshAccessTokenResult => ({ ok: false, definitive: false, sessionChanged: false });
+  try {
+    if (typeof window === 'undefined' || !window.localStorage ||
+        typeof navigator === 'undefined' || !navigator.locks?.request) {
+      return failClosed();
+    }
+    if (params.isActive && !params.isActive()) return failClosed();
+
+    const stored = readStoredSession(params.storageKey);
+    if (!stored.token || !stored.refreshToken) return failClosed();
+
+    const skewMs = typeof params.skewMs === 'number' && Number.isFinite(params.skewMs)
+      ? Math.max(0, params.skewMs)
+      : DEFAULT_FRESH_SKEW_MS;
+    // `tokenExpiresAt` ya trae como último recurso el `exp` del JWT, que solo
+    // sirve para decidir cuándo renovar, nunca para confiar en la sesión.
+    if (!params.force && (stored.tokenExpiresAt === null || Date.now() + skewMs < stored.tokenExpiresAt)) {
+      return { ok: true, token: stored.token, refreshToken: stored.refreshToken, refreshed: false };
+    }
+
+    const sessionId = window.localStorage.getItem(`${params.storageKey}.sessionId`);
+    const outcome = await coordinatedRefresh(
+      params.apiBase,
+      params.storageKey,
+      stored.token,
+      stored.refreshToken,
+      Math.max(0, params.timeoutMs ?? 15_000),
+    );
+
+    const current = readStoredSession(params.storageKey);
+    const sameSession = window.localStorage.getItem(`${params.storageKey}.sessionId`) === sessionId;
+    const unchanged = current.token === stored.token && current.refreshToken === stored.refreshToken;
+    const alreadyApplied = outcome.ok && current.token === outcome.token && current.refreshToken === outcome.refreshToken;
+    // Una rotación de otra pestaña (o un logout) durante el await invalida
+    // cualquier resultado: no publicamos fechas de una sesión que ya no es la nuestra.
+    if (!sameSession || (!unchanged && !alreadyApplied)) {
+      return { ok: false, definitive: false, sessionChanged: true };
+    }
+    if (!outcome.ok) return { ok: false, definitive: outcome.definitive, sessionChanged: false };
+    return { ok: true, token: outcome.token, refreshToken: outcome.refreshToken, refreshed: !unchanged };
+  } catch {
+    return failClosed();
+  }
 }
 
 /** Remote logout retains the local session if revocation cannot be confirmed. */
@@ -731,11 +899,53 @@ export async function requestJson<T>(params: {
   let refreshTransientFailure = false;
   let refreshAttempted = false;
   let refreshedCredential: string | undefined;
+  const refreshConfig = params.refreshConfig ?? defaultRefreshConfig;
+  const requestSessionId = refreshConfig?.storageKey && typeof window !== 'undefined'
+    ? readLocalStorageValue(`${refreshConfig.storageKey}.sessionId`)
+    : null;
+  let staleCredentialRetried = false;
+  const sessionRequest = !!params.token && !/^\/auth\/(?:login|complete-register|reset-password|sms-otp|refresh)(?:[/?]|$)/.test(params.path);
 
   if (cacheKey) {
     const entry = requestCache.get(cacheKey);
     if (entry && Date.now() - entry.ts < CACHE_TTL) {
       return entry.data as T;
+    }
+  }
+
+  // Solo una interacción reciente justifica una renovación anticipada. Los
+  // sondeos de fondo conservan la recuperación reactiva sin fingir actividad.
+  if (sessionRequest && refreshConfig?.storageKey && hasRecentUserActivity() &&
+      needsActivityRefresh(refreshConfig.storageKey) && currentToken) {
+    const previousRefresh = resolveRefreshToken(refreshConfig);
+    const matches = !refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken, previousRefresh);
+    if (matches) {
+      try {
+        window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`, String(Date.now()));
+      } catch { /* Cross-tab coordination still protects the refresh. */ }
+      const fresh = await ensureFreshAccessToken({
+        apiBase: params.apiBase,
+        storageKey: refreshConfig.storageKey,
+        skewMs: 120_000,
+        timeoutMs,
+        force: true,
+        isActive: hasRecentUserActivity,
+      });
+      if (fresh.ok && fresh.refreshed) {
+        const applied = !refreshConfig.isCurrent || refreshConfig.isCurrent(fresh.token, fresh.refreshToken);
+        if (!applied) throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
+        currentToken = fresh.token;
+        refreshedCredential = fresh.refreshToken;
+        refreshConfig.onRefreshed(fresh.token, fresh.refreshToken);
+        try {
+          window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAt`, String(Date.now()));
+          window.localStorage.removeItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`);
+        } catch { /* The session remains usable if storage is unavailable. */ }
+      } else if (!fresh.ok && fresh.definitive &&
+                 (!refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken, previousRefresh))) {
+        refreshConfig.onRefreshFailed();
+        throw new ApiRequestError({ message: 'Tu sesión expiró. Vuelve a iniciar sesión.', status: 401, kind: 'auth' });
+      }
     }
   }
 
@@ -765,6 +975,22 @@ export async function requestJson<T>(params: {
       if (sessionRequest && refreshConfig?.isCurrent &&
           !refreshConfig.isCurrent(currentToken!, refreshedCredential ?? resolveRefreshToken(refreshConfig))) {
         staleSession = true;
+      }
+      // Otra solicitud de esta misma sesión pudo completar la rotación mientras
+      // esta respuesta 401 estaba en vuelo. Reintenta solo cuando la familia no
+      // cambió y ya se publicó un access token nuevo; nunca adopta otra sesión.
+      if (staleSession && !response.ok && response.status === 401 && !staleCredentialRetried &&
+          refreshConfig?.storageKey && requestSessionId &&
+          readLocalStorageValue(`${refreshConfig.storageKey}.sessionId`) === requestSessionId) {
+        const latest = readStoredSession(refreshConfig.storageKey);
+        if (latest.token && latest.token !== currentToken && latest.refreshToken) {
+          staleCredentialRetried = true;
+          currentToken = latest.token;
+          refreshedCredential = latest.refreshToken;
+          refreshConfig.onRefreshed(latest.token, latest.refreshToken);
+          attempt -= 1;
+          continue;
+        }
       }
       if (!staleSession && !response.ok && response.status === 401 && sessionRequest && refreshConfig && !refreshAttempted) {
         refreshAttempted = true;

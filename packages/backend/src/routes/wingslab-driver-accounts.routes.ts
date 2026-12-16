@@ -8,6 +8,7 @@ import { getRedis } from '../config/redis';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { authenticate, authorize, getAuthenticatedUser } from '../middleware/auth';
 import { createDriverAccountSession, DRIVER_ACCESS_SECONDS, rotateDriverAccountSession, revokeDriverAccountSession, revokeDriverAccountSessionByRefresh, validateDriverAccountSession } from '../services/driver-account-session.service';
+import { revokeAllSessionsForUser } from '../services/session-revocation.service';
 
 const password = z.string().min(5).refine(value => Buffer.byteLength(value, 'utf8') <= 72);
 const createSchema = z.object({
@@ -192,8 +193,7 @@ export async function registerWingslabDriverAccountRoutes(app: FastifyInstance) 
       });
       if (result.count !== 1) return false;
       await tx.user.updateMany({ where: { id: driver.userId, role: 'DRIVER' }, data: { status: 'INACTIVE' } });
-      await tx.refreshToken.deleteMany({ where: { userId: driver.userId } });
-      await tx.$executeRaw`UPDATE "WingslabDriverSession" SET "revokedAt" = CURRENT_TIMESTAMP WHERE "userId" = ${driver.userId} AND "revokedAt" IS NULL`;
+      await revokeAllSessionsForUser(driver.userId, tx);
       return true;
     });
     if (!changed) return fail(reply, 404, 'NOT_FOUND', 'Repartidor no encontrado.');
@@ -233,13 +233,14 @@ export async function registerWingslabDriverAccountRoutes(app: FastifyInstance) 
 
   app.post('/auth/wingslab-driver/refresh', { config: { rateLimit: { max: 60, timeWindow: '15 minutes' } } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
-    const parsed = z.object({ refreshToken: z.string().length(43) }).strict().safeParse(request.body);
+    const parsed = z.object({ refreshToken: z.string().length(43), activity: z.boolean().optional() }).strict().safeParse(request.body);
     if (!parsed.success) return fail(reply, 401, 'UNAUTHORIZED', 'Sesión inválida o expirada.');
     try {
-      const session = await rotateDriverAccountSession(parsed.data.refreshToken);
+      const session = await rotateDriverAccountSession(parsed.data.refreshToken, parsed.data.activity === true);
       if (!session) return fail(reply, 401, 'UNAUTHORIZED', 'Sesión inválida o expirada.');
       const token = app.jwt.sign({ sub: session.userId, role: 'DRIVER', scope: 'wingslab-driver-account', sid: session.id }, { expiresIn: DRIVER_ACCESS_SECONDS });
-      return { success: true, data: { token, expiresIn: DRIVER_ACCESS_SECONDS, refreshToken: session.refreshToken } };
+      return { success: true, data: { token, expiresIn: DRIVER_ACCESS_SECONDS, refreshToken: session.refreshToken,
+        refreshExpiresAt: session.refreshExpiresAt.toISOString(), absoluteExpiresAt: session.absoluteExpiresAt.toISOString() } };
     } catch {
       return fail(reply, 503, 'AUTH_UNAVAILABLE', 'No se pudo renovar la sesión.');
     }

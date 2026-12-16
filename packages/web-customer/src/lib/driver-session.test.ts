@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { clearDriverSession, driverSessionReplaced, ensureDriverSession, getDriverProfile, loginDriver, logoutDriver, migrateLegacyDriverSession, readDriverSession } from './driver-session';
-import { getWingslabApiUrl } from '@sadel/shared';
+import { getWingslabApiUrl, hasRecentUserActivity } from '@sadel/shared';
 
-jest.mock('@sadel/shared', () => ({ getWingslabApiUrl: () => 'https://api.example.test/api' }));
+jest.mock('@sadel/shared', () => ({ getWingslabApiUrl: () => 'https://api.example.test/api', hasRecentUserActivity: jest.fn(() => false) }));
 
 function storage(): Storage {
   const values = new Map<string, string>();
@@ -136,6 +136,7 @@ describe('renewable driver sessions', () => {
   afterEach(() => {
     if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
     else Reflect.deleteProperty(globalThis, 'navigator');
+    jest.mocked(hasRecentUserActivity).mockReturnValue(false);
   });
   const initial = () => ({ token: 'old', expiresAt: Date.now() - 1, refreshToken: firstRefresh,
     refreshExpiresAt: Date.now() + 60_000, sessionKey: 'family' });
@@ -152,6 +153,21 @@ describe('renewable driver sessions', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(readDriverSession(store)).toEqual(a);
     expect(a.refreshToken).toBe(secondRefresh);
+  });
+
+  it('extends a brief active visit even while the driver access token is fresh', async () => {
+    jest.mocked(hasRecentUserActivity).mockReturnValue(true);
+    const store = storage();
+    const session = { ...initial(), expiresAt: Date.now() + 10 * 60_000 };
+    store.setItem(key, JSON.stringify(session));
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      success: true, data: { token: 'new', expiresIn: 900, refreshToken: secondRefresh },
+    }), { status: 200 }));
+    const refreshed = await ensureDriverSession(store, session);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).activity).toBe(true);
+    expect(store.getItem(`${key}.activityRefreshAt`)).toBeDefined();
+    expect(refreshed.refreshToken).toBe(secondRefresh);
   });
 
   it('serializes logout behind rotation and revokes the updated family', async () => {

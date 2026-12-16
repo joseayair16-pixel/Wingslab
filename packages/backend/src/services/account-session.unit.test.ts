@@ -44,7 +44,17 @@ test('rotation locks user then family, consumes once and stores new hash', async
   expect(sql(query.mock.calls[2])).toContain('"AccountSession"');
   expect(sql(execute.mock.calls[0])).toContain('t."revokedAt" IS NULL');
   expect(execute.mock.calls[0]).toContain(hashToken(token));
-  expect(execute.mock.calls[1]).toContain(hashToken(result!.refreshToken));
+  // Consumir, avanzar la ventana y emitir el sucesor son tres escrituras.
+  expect(execute).toHaveBeenCalledTimes(3);
+  const idleAdvances = execute.mock.calls.filter(call => sql(call).includes('SET "idleExpiresAt"'));
+  expect(idleAdvances).toHaveLength(1);
+  const idleSql = sql(idleAdvances[0]);
+  for (const fragment of ['SET "idleExpiresAt"', '"expiresAt" = LEAST', '"absoluteExpiresAt"',
+    'COALESCE("idleExpiresAt", "expiresAt") > clock_timestamp()', 'COALESCE("absoluteExpiresAt", "expiresAt") > clock_timestamp()']) {
+    expect(idleSql).toContain(fragment);
+  }
+  expect(execute.mock.calls[2]).toContain(hashToken(result!.refreshToken));
+  expect(execute.mock.calls[2]).not.toContain(result!.refreshToken);
 });
 test('losing rotation does not insert a token', async () => {
   query.mockResolvedValueOnce([family]);
@@ -56,8 +66,9 @@ test('response preparation occurs inside the transaction and errors propagate', 
   query.mockResolvedValueOnce([family]);
   const failure = new Error('signing failed');
   const prepare = jest.fn(async (_tx, session) => {
-    expect(execute).toHaveBeenCalledTimes(2);
-    expect(execute.mock.calls[1]).toContain(hashToken(session.refreshToken));
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute.mock.calls.filter(call => sql(call).includes('SET "idleExpiresAt"'))).toHaveLength(1);
+    expect(execute.mock.calls[2]).toContain(hashToken(session.refreshToken));
     throw failure;
   });
   await expect(rotateAccountSessionPrepared(token, prepare)).rejects.toBe(failure);
@@ -88,14 +99,16 @@ test('verify checks identity, role, status and expiration', async () => {
   query.mockResolvedValueOnce([family]);
   expect(await verifyAccountSession(family.id, family.userId)).toBe(true);
   const text = sql(query.mock.calls[0]);
-  for (const fragment of ['"revokedAt" IS NULL', '"expiresAt" >', '"role" IN', "'INACTIVE'", 's."userId" = ?']) expect(text).toContain(fragment);
+  for (const fragment of ['"revokedAt" IS NULL', 'COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()',
+    'COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()', '"role" IN', "'INACTIVE'", 's."userId" = ?']) expect(text).toContain(fragment);
   expect(await verifyAccountSession('bad', 'user')).toBe(false);
 });
 test('socket authorization checks session, exact role/status and restaurant ownership in one query', async () => {
   query.mockResolvedValueOnce([family]);
   expect(await verifySocketAccountSession(family.id, family.userId, 'RESTAURANT')).toBe(true);
   const text = sql(query.mock.calls[0]);
-  for (const fragment of ['JOIN "User"', '"revokedAt" IS NULL', '"expiresAt" >', '"role"::text = ?', '"status" IN', 'EXISTS', '"Restaurant"', '"userId" = ?']) {
+  for (const fragment of ['JOIN "User"', '"revokedAt" IS NULL', 'COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()',
+    'COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()', '"role"::text = ?', '"status" IN', 'EXISTS', '"Restaurant"', '"userId" = ?']) {
     expect(text).toContain(fragment);
   }
   expect(query.mock.calls[0]).toContain('RESTAURANT');

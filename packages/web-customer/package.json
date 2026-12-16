@@ -28,7 +28,7 @@
     "zustand": "^4.5.7"
   },
   "devDependencies": {
-    "@jest/globals": "30.5.2",
+    "@jest/globals": "30.4.1",
     "@types/jest": "30.0.0",
     "@types/node": "^20.10.0",
     "@types/react": "^18.2.45",

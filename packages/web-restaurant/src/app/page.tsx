@@ -1,5 +1,5 @@
 'use client';
-import { getWingslabApiUrl, getWingslabSocketUrl, getWingslabCustomerUrl, wingslabExternalServicesEnabled, WINGSLAB_BUSINESS,
+import { getWingslabApiUrl, getWingslabSocketUrl, getWingslabCustomerUrl, wingslabExternalServicesEnabled, hasRecentUserActivity, WINGSLAB_BUSINESS,
   restaurantOrderActionAllowed,
   restaurantOrderTargetStatus, CATEGORY_ICON_LIBRARY, CATEGORY_ICON_GROUPS, filterCategoryIcons } from '@sadel/shared';
 import { createOrderSyncGate, createOrderActionFlight, mergeConfirmedOrder, reconcileOrders } from '../lib/order-sync';
@@ -11,7 +11,7 @@ import {
   mexicoCityTimeInputValue,
   mexicoCityWallTimeToDate,
 } from '../lib/mexico-city-time';
-import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Search, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
@@ -41,6 +41,7 @@ import {
   getRequestErrorMessage,
   isAuthRequestError,
   isTransientRequestError,
+  setDefaultRefreshConfig,
   persistApiBase,
   persistStoredSession,
   readStoredSession,
@@ -1061,10 +1062,6 @@ function RestaurantSessionV2Validation() {
   const [session, setSession] = useState<RestaurantSessionV2View | null>(null);
   const [ready, setReady] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const boundTransport = useMemo(
     () => session && uiRef.current ? uiRef.current.forGeneration(session.generation) : undefined,
     [session?.generation, ready],
@@ -1099,23 +1096,6 @@ function RestaurantSessionV2Validation() {
       storeRef.current = null;
     };
   }, []);
-
-  async function login(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const ui = uiRef.current;
-    if (!ui || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await ui.login(phone.trim(), password.trim());
-      if (result) setPassword('');
-      else setError('No se pudo completar el inicio de sesión.');
-    } catch {
-      setError('No se pudo iniciar sesión.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (!ready) return <SaDelLoader fullScreen className="bg-white" />;
   if (unavailable || (session && !restaurantSessionV2PanelReady)) {
@@ -2106,6 +2086,18 @@ function LegacyHome({ v2, v2Login }: {
       },
     } as const;
   }
+
+  // Las secciones que usan el cliente compartido (por ejemplo, pagos en
+  // revisión) deben recuperar la sesión con el mismo coordinador que el panel.
+  // Sin este default recibían 401 directamente al caducar el access token.
+  useEffect(() => {
+    if (v2 || !token || sessionUser?.role !== 'RESTAURANT') {
+      setDefaultRefreshConfig(null);
+      return;
+    }
+    setDefaultRefreshConfig(buildRefreshConfig());
+    return () => setDefaultRefreshConfig(null);
+  }, [Boolean(v2), token, refreshToken, sessionUser?.id, sessionUser?.role]);
 
   function apiRequest<T>(params: {
     apiBase: string;
@@ -3142,7 +3134,7 @@ function LegacyHome({ v2, v2Login }: {
               const response = await fetch(`${defaultApiBase.replace(/\/+$/, '')}/auth/refresh`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(input),
+                body: JSON.stringify({ ...input, activity: hasRecentUserActivity() }),
                 signal: controller.signal,
               });
               const body = await response.json().catch(() => null);
@@ -5377,6 +5369,12 @@ function LegacyHome({ v2, v2Login }: {
       products: products.filter((product) => product.categoryId === category.id),
     }));
   }, [categories, products]);
+  const menuPreviewPromotions = useMemo(
+    () => storeCategories.flatMap((category) => category.products)
+      .filter((product) => (product.discountPrice != null && product.discountPrice > 0) || product.promoType === 'MULTI_BUY')
+      .slice(0, 6),
+    [storeCategories],
+  );
 
   function moveCategoryInDraft(index: number, direction: -1 | 1) {
     setCategoryOrderDraft((current) => {
@@ -9403,102 +9401,142 @@ function LegacyHome({ v2, v2Login }: {
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                         Cerrar vista previa
                       </button>
-                      <div className="relative w-full max-w-[340px] h-[620px] bg-neutral-900 rounded-[44px] p-3 shadow-2xl ring-1 ring-white/10 overflow-hidden mx-auto">
+                      <div className="relative mx-auto h-[min(760px,calc(100dvh-72px))] min-h-[560px] w-full max-w-[360px] overflow-hidden rounded-[44px] bg-neutral-900 p-3 shadow-2xl ring-1 ring-white/10">
                         <div className="absolute top-0 inset-x-0 h-6 flex justify-center z-20">
                           <div className="w-32 h-5.5 bg-neutral-900 rounded-b-2xl"></div>
                         </div>
-                        <div className="relative w-full h-full rounded-[36px] overflow-hidden flex flex-col" style={{ background: '#ffffff' }}>
+                        <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[36px] bg-[#faf9f7]">
                           <div className="flex justify-between items-center px-5 pt-3 pb-0.5 text-[9px] font-bold text-neutral-900">
                             <span>9:41</span>
-                            <div className="flex gap-1 items-center">
+                            <div className="flex items-center gap-1">
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
                               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></svg>
                             </div>
                           </div>
-                          <div className="px-3.5 py-1.5 border-b border-black/5" style={{ backgroundColor: '#ffffff' }}>
-                            <h1 className="text-sm font-black text-neutral-900">{storeDraft.name || profile.name}</h1>
-                            <p className="text-[10px] text-neutral-500 mt-0.5">Menú</p>
+                          <div className="grid h-12 shrink-0 grid-cols-[36px_1fr_36px] items-center border-b border-black/5 bg-white px-3">
+                            <span className="grid h-8 w-8 place-items-center rounded-xl text-neutral-500"><User className="h-4 w-4" aria-hidden="true" /></span>
+                            <img src={redWordmark.src} alt="WingsLab" className="mx-auto h-auto w-[150px] max-h-8 object-contain" />
+                            <span className="grid h-8 w-8 place-items-center rounded-xl text-neutral-800"><ShoppingBag className="h-4 w-4" aria-hidden="true" /></span>
                           </div>
-                          <div className="flex-1 overflow-y-auto px-3 py-2 space-y-4">
+                          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-5 pt-3">
+                            <h1 className="mb-3 text-[21px] font-black leading-tight tracking-[-.04em] text-neutral-950">
+                              Menú de {storeDraft.name || profile.name}
+                            </h1>
+                            {menuPreviewPromotions.length > 0 && (
+                              <section className="mb-3" aria-label="Promociones del día">
+                                <div className="mb-2 flex items-center justify-between">
+                                  <h2 className="text-[15px] font-extrabold tracking-tight text-neutral-900">Promociones del día</h2>
+                                </div>
+                                <div className="flex gap-2 overflow-hidden">
+                                  {menuPreviewPromotions.slice(0, 3).map((product) => (
+                                    <article key={`preview-promo-${product.id}`} className="flex h-[82px] min-w-[200px] overflow-hidden rounded-2xl border border-[#f0dfd8] bg-white shadow-[0_3px_10px_rgba(95,35,23,.07)]">
+                                      <div className="relative w-[66px] shrink-0 bg-neutral-50">
+                                        {product.image && <img src={product.image} alt="" className="h-full w-full object-cover" />}
+                                        {product.discountPrice != null && product.discountPrice > 0 && (
+                                          <span className="absolute left-1 top-1 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[9px] font-black text-white">
+                                            -{Math.round((1 - product.discountPrice / product.price) * 100)}%
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex min-w-0 flex-1 flex-col justify-center p-2">
+                                        <strong className="truncate text-[10px] font-extrabold text-neutral-900">{product.name}</strong>
+                                        <span className="mt-0.5 text-[14px] font-black text-[#bb0a0e]">{formatCurrency(product.discountPrice ?? product.price)}</span>
+                                        {product.discountPrice != null && product.discountPrice > 0 && <span className="text-[8px] text-neutral-400 line-through">{formatCurrency(product.price)}</span>}
+                                      </div>
+                                    </article>
+                                  ))}
+                                </div>
+                              </section>
+                            )}
+                            <div className="mb-3 flex h-11 items-center gap-2.5 rounded-full border border-neutral-200 bg-white px-4 text-[13px] text-neutral-500 shadow-[0_4px_18px_rgba(23,23,23,.05)]">
+                              <Search className="h-4 w-4 text-[#bb0a0e]" aria-hidden="true" /><span>¿Qué se te antoja hoy?</span>
+                            </div>
+                            <nav className="-mx-3 mb-3 flex h-[50px] gap-1 overflow-hidden border-b border-neutral-200 bg-white px-2" aria-label="Categorías">
+                              {storeCategories.slice(0, 5).map((category, index) => (
+                                <span key={`preview-tab-${category.id}`} className={`flex shrink-0 items-center px-2.5 text-[11px] font-bold ${index === 0 ? 'border-b-[3px] border-[#bb0a0e] text-[#bb0a0e]' : 'text-neutral-500'}`}>
+                                  {category.name}
+                                </span>
+                              ))}
+                            </nav>
                             {storeCategories.length === 0 ? (
                               <div className="flex flex-col items-center justify-center h-full text-center">
-                                <p className="text-xs text-neutral-400">Sin categorias disponibles</p>
+                                <p className="text-xs text-neutral-400">Sin categorías disponibles</p>
                               </div>
                             ) : (
                               storeCategories.map((category) => (
-                                 <div key={category.id}>
-                                   <div className="mb-2 flex items-center gap-1.5">
-                                     <span className="h-3 w-[3px] rounded-full" style={{ backgroundColor: '#F20D12' }} aria-hidden="true" />
-                                     <h2 className="text-xs font-bold text-neutral-900">{category.name}</h2>
+                                 <section key={category.id} className="mb-4">
+                                   <div className="mb-2 flex items-baseline justify-between">
+                                     <h2 className="text-[17px] font-extrabold tracking-tight text-neutral-950">{category.name}</h2>
+                                     <span className="rounded-full border border-[#f2d5d5] bg-[#fff5f5] px-2 py-1 text-[9px] font-bold text-[#a30a0e]">{category.products.length} {category.products.length === 1 ? 'producto' : 'productos'}</span>
                                    </div>
-                                  {category.products.length === 0 ? (
-                                    <div className="flex items-center justify-center h-20 rounded-2xl border border-dashed border-neutral-200 bg-neutral-50">
-                                      <p className="text-[10px] text-neutral-400">Sin productos</p>
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-2">
-                                      {category.products.map((product) => (
-                                        <article
-                                          key={product.id}
-                                          className="overflow-hidden rounded-2xl border border-black/[0.04] bg-white shadow-[0_1px_6px_rgba(0,0,0,0.02)]"
-                                        >
-                                          <div className="flex h-full gap-0">
-                                            <div className="relative h-28 w-28 shrink-0">
-                                              {product.image ? (
-                                                <>
-                                                  <div
-                                                    className="h-full w-full overflow-hidden"
-                                                    style={{ transform: `scale(${(product.imageZoom ?? 100) / 100})`, transformOrigin: 'center center' }}
-                                                  >
-                                                    <img
-                                                      src={product.image}
-                                                      alt={product.name}
-                                                      className="h-full w-full object-contain transition-opacity duration-300"
-                                                      style={{ objectPosition: product.imagePosition || undefined }}
-                                                      loading="lazy"
-                                                    />
-                                                  </div>
-                                                  {product.discountPrice ? (
-                                                    <div className="absolute left-1 top-1 z-10 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[8px] font-bold text-white shadow-sm backdrop-blur-sm">
-                                                      <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                                    </div>
-                                                  ) : null}
-                                                </>
-                                              ) : (
-                                                <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200" />
-                                              )}
-                                            </div>
-                                            <div className="flex flex-1 flex-col justify-between p-3 min-w-0">
-                                              <div>
-                                                <h3 className="text-[11px] font-semibold text-neutral-950 break-words leading-tight">{product.name}</h3>
-                                                <p className="mt-1 text-[9px] leading-relaxed text-neutral-500 break-words line-clamp-2">{product.description}</p>
-                                                {product.discountPrice ? (
-                                                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                                                    <span className="text-xs font-bold text-rose-600">{formatCurrency(product.discountPrice)}</span>
-                                                    <span className="text-[9px] text-neutral-400 line-through">{formatCurrency(product.price)}</span>
-                                                    <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[7px] font-bold text-rose-600">-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                                  </div>
-                                                ) : (
-                                                  <p className="mt-1.5 text-xs font-semibold text-neutral-950">{formatCurrency(product.price)}</p>
-                                                )}
-                                              </div>
-                                              <div className="mt-2 flex items-center justify-end">
-                                                <div className="rounded-full px-3 py-1 text-[8px] font-bold text-white shadow-sm" style={{ backgroundColor: '#F20D12' }}>
-                                                  Agregar
-                                                </div>
-                                              </div>
-                                            </div>
-                                          </div>
-                                        </article>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              ))
-                            )}
+                                   {category.products.length === 0 ? (
+                                     <div className="flex h-16 items-center justify-center rounded-xl border border-dashed border-neutral-200 bg-white">
+                                       <p className="text-[10px] text-neutral-400">Sin productos</p>
+                                     </div>
+                                   ) : (
+                                     <div className="grid grid-cols-2 gap-2">
+                                       {category.products.slice(0, 4).map((product) => (
+                                         <article
+                                           key={product.id}
+                                           className="min-w-0 overflow-hidden rounded-[18px] border border-black/[0.05] bg-white shadow-[0_4px_12px_rgba(48,32,23,.08)]"
+                                         >
+                                            <div className="relative aspect-[4/3] overflow-hidden rounded-t-[17px] bg-neutral-50">
+                                               {product.image ? (
+                                                 <>
+                                                   <div
+                                                     className="absolute inset-0 h-full w-full overflow-hidden"
+                                                     style={{ transform: `scale(${(product.imageZoom ?? 100) / 100})`, transformOrigin: 'center center' }}
+                                                   >
+                                                     <img
+                                                       src={product.image}
+                                                       alt={product.name}
+                                                       className="h-full w-full object-contain"
+                                                       style={{ objectPosition: product.imagePosition || undefined }}
+                                                       loading="lazy"
+                                                     />
+                                                   </div>
+                                                   {product.discountPrice != null && product.discountPrice > 0 && (
+                                                    <div className="absolute left-1.5 top-1.5 z-10 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
+                                                       <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
+                                                     </div>
+                                                   )}
+                                                   {product.promoType === 'MULTI_BUY' && product.promoBuyQuantity && product.promoPayQuantity && (
+                                                    <div className="absolute right-1.5 top-1.5 z-10 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
+                                                       {product.promoBuyQuantity}×{product.promoPayQuantity}
+                                                     </div>
+                                                   )}
+                                                 </>
+                                               ) : (
+                                                 <div className="flex h-full w-full items-center justify-center text-[9px] text-neutral-400">Sin fotografía</div>
+                                               )}
+                                             </div>
+                                             <div className="p-2.5">
+                                               <h3 className="line-clamp-2 min-h-[32px] text-[12px] font-extrabold leading-[1.18] tracking-[-.02em] text-neutral-900">{product.name}</h3>
+                                               {product.description && <p className="mt-1 line-clamp-2 min-h-[30px] text-[10px] leading-[1.4] text-neutral-500">{product.description}</p>}
+                                               <div className="mt-1.5 flex min-h-6 items-baseline gap-1.5">
+                                                 <span className={`text-[15px] font-black ${product.discountPrice ? 'text-[#bb0a0e]' : 'text-neutral-950'}`}>
+                                                   {formatCurrency(product.discountPrice ?? (product.sellBy === 'WEIGHT' ? product.unitPrice ?? product.price : product.price))}
+                                                 </span>
+                                                 {product.discountPrice != null && product.discountPrice > 0 && <span className="text-[10px] text-neutral-400 line-through">{formatCurrency(product.price)}</span>}
+                                                 {product.sellBy === 'WEIGHT' && <span className="text-[9px] text-neutral-400">/kg</span>}
+                                               </div>
+                                               {!product.isAvailable && <span className="mt-1 inline-block text-[9px] font-bold text-neutral-500">Agotado</span>}
+                                               <div className={`mt-2 flex min-h-10 items-center justify-center rounded-full text-[11px] font-extrabold text-white shadow-sm ${product.isAvailable ? 'bg-[#c40008]' : 'bg-neutral-300'}`}>
+                                                 {product.isAvailable ? 'Agregar' : 'Agotado'}
+                                               </div>
+                                             </div>
+                                         </article>
+                                       ))}
+                                     </div>
+                                   )}
+                                 </section>
+                               ))
+                             )}
                           </div>
-                          <div className="absolute bottom-1.5 inset-x-0 flex justify-center">
-                            <div className="w-20 h-1 bg-black/15 rounded-full"></div>
+                          <div className="grid h-[50px] shrink-0 grid-cols-5 items-center border-t border-black/5 bg-white px-2 text-center text-[7px] font-semibold text-neutral-500">
+                            {['Inicio', 'Pedidos', 'Fidelidad', 'Perfil', 'Más'].map((item, index) => (
+                              <span key={item} className={index === 0 ? 'text-red-700' : ''}>{item}</span>
+                            ))}
                           </div>
                         </div>
                       </div>

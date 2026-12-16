@@ -3,6 +3,7 @@
 
 generator client {
   provider = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-arm64-openssl-3.0.x"]
 }
 
 datasource db {
@@ -1285,31 +1286,39 @@ model RefreshToken {
 // Preparatory schema only: application enforcement must be activated as a
 // coordinated change across every HTTP and socket authentication path.
 model AccountSession {
-  id        String         @id
-  userId    String
-  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime       @default(now())
-  tokens    RefreshToken[]
+  id                String         @id
+  userId            String
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt         DateTime
+  idleExpiresAt     DateTime?
+  absoluteExpiresAt DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  tokens            RefreshToken[]
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([idleExpiresAt])
+  @@index([absoluteExpiresAt])
 }
 
 model WingslabDriverSession {
-  id             String                       @id
-  userId         String
-  user           User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  refreshHash    String                       @unique
-  credentialHash String
-  expiresAt      DateTime
-  revokedAt      DateTime?
-  createdAt      DateTime                     @default(now())
-  tokens         WingslabDriverSessionToken[]
+  id                String                       @id
+  userId            String
+  user              User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash       String                       @unique
+  credentialHash    String
+  expiresAt         DateTime
+  idleExpiresAt     DateTime?
+  absoluteExpiresAt DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime                     @default(now())
+  tokens            WingslabDriverSessionToken[]
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([idleExpiresAt])
+  @@index([absoluteExpiresAt])
 }
 
 model WingslabDriverSessionToken {

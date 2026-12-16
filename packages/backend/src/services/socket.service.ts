@@ -227,7 +227,15 @@ export const setupSocketIO = (
 
   // Global error handling for the io server
   io.engine.on('connection_error', (error: Error) => {
-    logger.error('Socket.io engine connection error:', error);
+    // Engine.IO errors can contain request/socket objects with circular
+    // references. Passing the full object to the JSON logger can crash the
+    // backend while rejecting an unauthenticated or malformed connection.
+    logger.warn('Socket.io engine connection error', {
+      code: typeof (error as Error & { code?: unknown }).code === 'string'
+        ? (error as Error & { code: string }).code
+        : 'UNKNOWN',
+      message: typeof error?.message === 'string' ? error.message.slice(0, 240) : 'Unknown connection error',
+    });
   });
 
   logger.info('Socket.io setup complete');

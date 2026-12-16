@@ -37,7 +37,7 @@ describe('adaptador real de sesión y HTTP', () => {
     const fetcher = jest.fn(async (url: any, init: any) => {
       if (url === '/api/auth/refresh') {
         const body = JSON.parse(init.body);
-        expect(body).toEqual({ refreshToken: 'refresh-1', operation: expect.any(String) });
+        expect(body).toEqual({ refreshToken: 'refresh-1', operation: expect.any(String), activity: false });
         expect(Buffer.from(body.operation, 'base64url')).toHaveLength(32);
         return response(200, rotated);
       }

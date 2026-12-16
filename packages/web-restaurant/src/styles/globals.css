@@ -888,6 +888,8 @@ html.dark .wl-menu-manager-product:hover { background:var(--wl-admin-muted); }
 .wl-campaign-notice, .wl-campaign-feedback { display:flex; align-items:flex-start; gap:10px; padding:13px 16px; border:1px solid #f3d4c8; border-radius:15px; background:#fff5ed; color:#814426; font-size:12px; line-height:1.5; }
 .wl-campaign-notice.is-blocked { border-color:#f1d6a6; background:#fff8e9; color:#78531b; }
 .wl-campaign-notice.is-blocked svg { color:#a56b0b; }
+.wl-campaign-notice.is-connected { border-color:#b7e4ca; background:#effaf3; color:#245d39; }
+.wl-campaign-notice.is-connected svg { color:#25834a; }
 .wl-campaign-notice svg { width:17px; height:17px; flex:none; margin-top:1px; }
 .wl-campaign-feedback { border-color:#bde8cb; background:#effaf2; color:#176333; }
 .wl-campaign-feedback.is-error { border-color:#fecaca; background:#fef2f2; color:#991b1b; }
@@ -991,6 +993,8 @@ html.dark .wl-menu-manager-product:hover { background:var(--wl-admin-muted); }
 .wl-campaign-history-note { margin-top:16px; color:var(--wl-admin-secondary); font-size:11px; }
 html.dark .wl-campaign-notice.is-blocked { border-color:#69542d; background:#2e281c; color:#eed397; }
 html.dark .wl-campaign-notice.is-blocked svg { color:#e4b957; }
+html.dark .wl-campaign-notice.is-connected { border-color:#315d43; background:#1d2c23; color:#b8e4c6; }
+html.dark .wl-campaign-notice.is-connected svg { color:#75c98f; }
 html.dark .wl-campaign-send-unavailable { border-color:#69542d; background:#2e281c; color:#eed397; }
 @media(max-width:1100px) { .wl-campaign-workspace { grid-template-columns:minmax(0,1fr) minmax(260px,.7fr); } .wl-campaign-list-head { display:none; } .wl-campaign-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .wl-campaign-row-name, .wl-campaign-row-actions { grid-column:1 / -1; } }
 @media(max-width:700px) { .wl-campaign-workspace { grid-template-columns:1fr; } .wl-campaign-header-icon { width:54px; height:54px; border-radius:17px; } .wl-campaign-editor, .wl-campaign-history { padding:18px; } .wl-campaign-preview { padding:18px 18px 0; } .wl-campaign-phone { min-height:330px; } .wl-campaign-filters { width:100%; } .wl-campaign-filters label { flex:1 1 140px; } .wl-campaign-filters select, .wl-campaign-search { width:100%; } .wl-campaign-search input { width:100%; } }

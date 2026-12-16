@@ -1,5 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { clearStoredSession, requestJson, setGlobalSessionExpiredHandler } from '../../../shared/src/web';
+import * as activity from '../../../shared/src/user-activity';
 
 describe('recuperación de sesión web', () => {
   let storage: Map<string, string>;
@@ -50,6 +51,45 @@ describe('recuperación de sesión web', () => {
   const response = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+  it('renueva antes de la solicitud cuando el usuario interactuó y el token está por vencer', async () => {
+    jest.spyOn(activity, 'hasRecentUserActivity').mockReturnValue(true);
+    storage.set('test.tokenExpiresAt', String(Date.now() + 60000));
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(response(200, { success: true, data: { token: 'new-access', refreshToken: 'new-refresh', expiresIn: 900 } }))
+      .mockResolvedValueOnce(response(200, { success: true }));
+    globalThis.fetch = fetchMock as any;
+    await expect(requestJson({ apiBase: '/api', path: '/orders', token: 'old-access',
+      retry: { attempts: 0 }, refreshConfig: config() })).resolves.toEqual({ success: true });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/refresh');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).activity).toBe(true);
+    expect(fetchMock.mock.calls[1][1].headers.authorization).toBe('Bearer new-access');
+  });
+
+  it('prolonga la sesión en una visita breve aunque el access token aún sea fresco', async () => {
+    jest.spyOn(activity, 'hasRecentUserActivity').mockReturnValue(true);
+    const refreshConfig = config();
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(response(200, { success: true, data: { token: 'fresh-access', refreshToken: 'fresh-refresh', expiresIn: 900 } }))
+      .mockResolvedValueOnce(response(200, { success: true }));
+    globalThis.fetch = fetchMock as any;
+    await requestJson({ apiBase: '/api', path: '/orders', token: 'old-access',
+      retry: { attempts: 0 }, refreshConfig });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/refresh');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).activity).toBe(true);
+    expect(storage.get('test.activityRefreshAt')).toBeDefined();
+    expect(refreshConfig.onRefreshed).toHaveBeenCalledWith('fresh-access', 'fresh-refresh');
+  });
+
+  it('no vuelve a rotar por cada sondeo dentro del intervalo de actividad', async () => {
+    jest.spyOn(activity, 'hasRecentUserActivity').mockReturnValue(true);
+    storage.set('test.activityRefreshAt', String(Date.now()));
+    globalThis.fetch = jest.fn().mockResolvedValue(response(200, { success: true })) as any;
+    await requestJson({ apiBase: '/api', path: '/orders', token: 'old-access',
+      retry: { attempts: 0 }, refreshConfig: config() });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/orders', expect.any(Object));
+  });
+
   it('repite la petición tras renovar incluso con reintentos desactivados', async () => {
     const refreshConfig = config();
     const fetchMock = jest.fn()
@@ -65,6 +105,49 @@ describe('recuperación de sesión web', () => {
     expect(storage.get('test.token')).toBe('new-access');
     expect(storage.has('test.refreshOperation')).toBe(false);
     expect(refreshConfig.onRefreshFailed).not.toHaveBeenCalled();
+  });
+
+  it('reintenta un 401 tardío con el token rotado de la misma familia', async () => {
+    const refreshConfig = config();
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(async () => {
+        // Simula que otra consulta publicó la rotación mientras esta petición
+        // seguía en vuelo.
+        storage.set('test.refreshToken', 'new-refresh');
+        storage.set('test.token', 'new-access');
+        return response(401, {});
+      })
+      .mockResolvedValueOnce(response(200, { success: true }));
+    globalThis.fetch = fetchMock as any;
+
+    await expect(requestJson({
+      apiBase: '/api', path: '/orders', token: 'old-access',
+      retry: { attempts: 0 }, refreshConfig,
+    })).resolves.toEqual({ success: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].headers.authorization).toBe('Bearer new-access');
+    expect(refreshConfig.onRefreshed).toHaveBeenCalledWith('new-access', 'new-refresh');
+    expect(refreshConfig.onRefreshFailed).not.toHaveBeenCalled();
+  });
+
+  it('no reintenta con un token de una familia de sesión reemplazada', async () => {
+    const refreshConfig = config();
+    const fetchMock = jest.fn().mockImplementationOnce(async () => {
+      storage.set('test.sessionId', 'replacement-session');
+      storage.set('test.refreshToken', 'replacement-refresh');
+      storage.set('test.token', 'replacement-access');
+      return response(401, {});
+    });
+    globalThis.fetch = fetchMock as any;
+
+    await expect(requestJson({
+      apiBase: '/api', path: '/orders', token: 'old-access',
+      retry: { attempts: 0 }, refreshConfig,
+    })).rejects.toBeDefined();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(refreshConfig.onRefreshed).not.toHaveBeenCalled();
   });
 
   it('mantiene la operación tras un fallo transitorio y la reutiliza', async () => {

@@ -6763,20 +6763,24 @@ function triggerHaptic(pattern: number | number[] = 10) {
               )}
 
               {!productSearchQuery.trim() && featuredProducts.length > 0 && <section id="wl-featured" className="wl-featured" aria-labelledby="wl-featured-title">
-                <div className="wl-section-heading"><h2 id="wl-featured-title"><Flame aria-hidden="true" />Promociones del día</h2><button type="button" onClick={() => setMenuTab('promos')}>Ver todas <ChevronRight aria-hidden="true" /></button></div>
+                <div className="wl-section-heading"><h2 id="wl-featured-title"><Flame aria-hidden="true" />Promociones del día</h2><span className="wl-category-product-count" aria-label={`${featuredProducts.length} productos en promoción`}>{featuredProducts.length} {featuredProducts.length === 1 ? 'producto' : 'productos'}</span></div>
                 <div className="wl-featured-track">{featuredProducts.map(product => {
                   const promotion = featuredPromotion(product);
                   const productItems = cart.filter(item => item.productId === product.id);
                   const quantity = productItems.reduce((sum, item) => sum + item.quantity, 0);
                   const available = getProductAvailability(product).available;
                   return <article key={product.id} className="wl-featured-card">
-                    <span className="wl-featured-image">{product.image && <img src={product.image} alt="" loading="lazy" />}</span>
-                    <span>
+                    <span className="wl-featured-image">
+                      {product.image && <img src={product.image} alt="" loading="lazy" />}
                       {promotion.multi && promotion.badge && <span className="wl-featured-badge">{promotion.badge}</span>}
+                    </span>
+                    <span className="wl-featured-copy">
                       <strong>{product.name}</strong>
-                      {promotion.hasDiscount && <span className="wl-featured-old-price"><span className="sr-only">Antes </span>{formatCurrency(promotion.normal)}{promotion.unit}</span>}
-                      <b className="wl-featured-new-price"><span className="sr-only">{promotion.hasDiscount ? 'Ahora ' : 'Precio unitario '}</span>{formatCurrency(promotion.current)}{promotion.unit}</b>
-                      {promotion.multi && <small>Promoción al llevar {product.promoBuyQuantity} unidades</small>}
+                      <span className="wl-featured-price-line">
+                        <b className="wl-featured-new-price"><span className="sr-only">{promotion.hasDiscount ? 'Ahora ' : 'Precio unitario '}</span>{formatCurrency(promotion.current)}{promotion.unit}</b>
+                        {promotion.hasDiscount && <span className="wl-featured-old-price"><span className="sr-only">Antes </span>{formatCurrency(promotion.normal)}{promotion.unit}</span>}
+                      </span>
+                      {promotion.multi && <small className="wl-featured-saving">Ahorra {formatCurrency((product.discountPrice ?? product.price) * ((product.promoBuyQuantity ?? 0) - (product.promoPayQuantity ?? 0)))}</small>}
                       {quantity > 0 ? (
                         <span className="wl-featured-quantity" aria-label={`${quantity} de ${product.name} en el carrito`}>
                           <button type="button" aria-label={productItems.length > 1 ? `Abrir carrito para quitar una variante de ${product.name}` : `Quitar uno de ${product.name}`} disabled={!cartFlowReady} onClick={() => {

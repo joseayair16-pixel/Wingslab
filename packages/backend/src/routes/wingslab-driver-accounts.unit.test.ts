@@ -189,7 +189,7 @@ describe('cuentas de repartidor WingsLab', () => {
     const tx = {
       driver: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      refreshToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
     jest.spyOn(prisma, '$transaction').mockImplementation(((fn: any) => fn(tx)) as any);
@@ -200,8 +200,8 @@ describe('cuentas de repartidor WingsLab', () => {
       data: { status: 'INACTIVE', availability: 'OFFLINE' },
     }));
     expect(tx.user.updateMany).toHaveBeenCalledWith({ where: { id: 'user-d1', role: 'DRIVER' }, data: { status: 'INACTIVE' } });
-    expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-d1' } });
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'user-d1', revokedAt: null } }));
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
   });
 
   it('emite sesión limitada y comprueba estado en cada consulta', async () => {

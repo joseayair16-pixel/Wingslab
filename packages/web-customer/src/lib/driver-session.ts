@@ -1,7 +1,10 @@
-import { getWingslabApiUrl } from '@sadel/shared';
+import { getWingslabApiUrl, hasRecentUserActivity } from '@sadel/shared';
 
 const KEY = 'wingslab_driver_account_session';
+const ACTIVITY_REFRESH_KEY = `${KEY}.activityRefreshAt`;
 const LOCK = 'wingslab-driver-session-v1';
+const ACTIVITY_REFRESH_INTERVAL_MS = 15 * 60_000;
+const ACTIVITY_REFRESH_RETRY_MS = 60_000;
 export type DriverSession = { token: string; expiresAt: number; refreshToken?: string; refreshExpiresAt?: number; sessionKey?: string };
 export type DriverProfile = { user: { name: string; lastName: string | null; phone: string } };
 
@@ -84,36 +87,61 @@ export async function ensureDriverSession(storage: Storage, expected: DriverSess
     if (current.expiresAt <= Date.now()) throw new DriverAuthError(401, 'La sesión expiró.');
     return current;
   }
-  if (!force && current.expiresAt > Date.now() + 60_000) return current;
+  const activityRefreshDue = () => {
+    if (!hasRecentUserActivity()) return false;
+    try {
+      const last = Number(storage.getItem(ACTIVITY_REFRESH_KEY));
+      if (Number.isFinite(last) && last > 0 && Date.now() - last < ACTIVITY_REFRESH_INTERVAL_MS) return false;
+      const attempted = Number(storage.getItem(`${ACTIVITY_REFRESH_KEY}.attempt`));
+      return !Number.isFinite(attempted) || attempted <= 0 || Date.now() - attempted >= ACTIVITY_REFRESH_RETRY_MS;
+    } catch { return false; }
+  };
+  if (!force && current.expiresAt > Date.now() + 120_000 && !activityRefreshDue()) return current;
   return locked(async () => {
     const latest = readDriverSession(storage);
     if (!latest || !sameDriverSession(latest, expected)) throw new DriverAuthError(401, 'La sesión cambió.');
-    if (!latest.refreshToken || (!force && latest.expiresAt > Date.now() + 60_000) ||
+    if (!latest.refreshToken || (!force && latest.expiresAt > Date.now() + 120_000 && !activityRefreshDue()) ||
         (force && latest.token !== expected.token)) return latest;
+    const activityExtension = activityRefreshDue();
+    if (activityExtension) {
+      try { storage.setItem(`${ACTIVITY_REFRESH_KEY}.attempt`, String(Date.now())); } catch { /* Best-effort retry throttle. */ }
+    }
     const startedAt = Date.now();
     let result;
     try {
       result = await request('/auth/wingslab-driver/refresh', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: latest.refreshToken }),
+        body: JSON.stringify({ refreshToken: latest.refreshToken, activity: hasRecentUserActivity() }),
       });
     } catch (error) {
       if (error instanceof DriverAuthError && error.status === 401 &&
           !driverSessionReplaced(storage, latest)) clearDriverSession(storage);
       throw error;
     }
-    const { token, expiresIn, refreshToken } = result?.data || {};
+    const { token, expiresIn, refreshToken, refreshExpiresAt } = result?.data || {};
     if (result?.success !== true || typeof token !== 'string' || !token ||
         typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn <= 0 ||
         typeof refreshToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(refreshToken)) {
       throw new DriverAuthError(0, 'Respuesta de renovación inválida.');
     }
-    const updated = { ...latest, token, expiresAt: startedAt + expiresIn * 1000, refreshToken };
+    const parsedRefreshExpiry = typeof refreshExpiresAt === 'string' ? Date.parse(refreshExpiresAt) : NaN;
+    // Si la fecha falta o es inválida, conservar el límite anterior; descartar
+    // el sucesor consumiría la única credencial aún utilizable del repartidor.
+    const nextRefreshExpiry = Number.isFinite(parsedRefreshExpiry) && parsedRefreshExpiry > Date.now()
+      ? parsedRefreshExpiry : latest.refreshExpiresAt;
+    const updated = { ...latest, token, expiresAt: startedAt + expiresIn * 1000, refreshToken,
+      refreshExpiresAt: nextRefreshExpiry };
     const check = readDriverSession(storage);
     if (!check || !sameDriverSession(check, latest) || check.refreshToken !== latest.refreshToken) {
       throw new DriverAuthError(401, 'La sesión cambió.');
     }
     storage.setItem(KEY, JSON.stringify(updated));
+    if (activityExtension) {
+      try {
+        storage.setItem(ACTIVITY_REFRESH_KEY, String(Date.now()));
+        storage.removeItem(`${ACTIVITY_REFRESH_KEY}.attempt`);
+      } catch { /* Session rotation already committed locally. */ }
+    }
     return updated;
   });
 }
@@ -131,7 +159,13 @@ export async function logoutDriver(storage: Storage, expected: DriverSession): P
       });
     }
     const latest = readDriverSession(storage);
-    if (latest && sameDriverSession(latest, current)) clearDriverSession(storage);
+    if (latest && sameDriverSession(latest, current)) {
+      clearDriverSession(storage);
+      try {
+        storage.removeItem(ACTIVITY_REFRESH_KEY);
+        storage.removeItem(`${ACTIVITY_REFRESH_KEY}.attempt`);
+      } catch { /* Storage may be disabled. */ }
+    }
   };
   return expected.refreshToken ? locked(perform) : perform();
 }
@@ -160,7 +194,13 @@ export async function loginDriver(phone: string, password: string, storage: Stor
   const session: DriverSession = { token, expiresAt: startedAt + expiresIn * 1000,
     ...(renewable ? { refreshToken, refreshExpiresAt: Date.parse(refreshExpiresAt), sessionKey: crypto.randomUUID() } : {}) };
   if (session.expiresAt <= Date.now()) throw new DriverAuthError(401, 'La sesión expiró. Inicia sesión de nuevo.');
-  if (renewable) await locked(async () => { storage.setItem(KEY, JSON.stringify(session)); });
+  if (renewable) await locked(async () => {
+    try {
+      storage.removeItem(ACTIVITY_REFRESH_KEY);
+      storage.removeItem(`${ACTIVITY_REFRESH_KEY}.attempt`);
+    } catch { /* Storage may be disabled. */ }
+    storage.setItem(KEY, JSON.stringify(session));
+  });
   else storage.setItem(KEY, JSON.stringify(session));
   return session;
 }

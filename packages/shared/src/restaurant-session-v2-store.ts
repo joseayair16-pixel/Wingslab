@@ -7,6 +7,8 @@ export interface SessionCredentials {
   token: string;
   refresh: string;
   usuario: Record<string, unknown>;
+  /** Solo programación de renovación; nunca autorización. */
+  tokenExpiresAt?: number;
 }
 export interface RestaurantSessionV2 extends SessionCredentials {
   version: 2;
@@ -26,6 +28,16 @@ const object = (v: unknown): v is Record<string, any> => v !== null && typeof v 
 const credentials = (v: unknown): v is SessionCredentials => object(v) &&
   typeof v.token === 'string' && v.token.length > 0 && typeof v.refresh === 'string' &&
   v.refresh.length > 0 && object(v.usuario);
+/** expiresIn del servidor manda; el JWT exp solo se usa para programar. */
+function expiryFrom(data: Record<string, any>, token: string): number | undefined {
+  if (typeof data.expiresIn === 'number' && data.expiresIn > 0) return Date.now() + data.expiresIn * 1000;
+  try {
+    const part = token.split('.')[1];
+    const exp = part ? (JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number }).exp : undefined;
+    return typeof exp === 'number' ? exp * 1000 : undefined;
+  } catch { return undefined; }
+}
+
 function validOperation(v: unknown): v is string {
   if (typeof v !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(v)) return false;
   try {
@@ -77,7 +89,8 @@ export function createRestaurantSessionV2Store(env: SessionStoreEnvironment) {
       const current = load();
       if (!current || current.intent !== intent) return null;
       const session: RestaurantSessionV2 = { version: 2, generation: id(), revision: id(), token: data.token,
-        refresh: data.refreshToken, usuario: data.user, pending: null };
+        refresh: data.refreshToken, usuario: data.user, pending: null,
+        tokenExpiresAt: expiryFrom(data, data.token) };
       save({ ...current, session });
       return session;
     });
@@ -128,7 +141,8 @@ export function createRestaurantSessionV2Store(env: SessionStoreEnvironment) {
       if (!current || !session || session.generation !== generation || session.revision !== reserved.revision ||
           session.pending?.operationId !== reserved.pending!.operationId) return { status: 'stale' } as const;
       if (invalid) { save({ ...current, session: null }); return { status: 'closed' } as const; }
-      const next: RestaurantSessionV2 = { ...session, revision: id(), token: data!.token, refresh: data!.refreshToken, pending: null };
+      const next: RestaurantSessionV2 = { ...session, revision: id(), token: data!.token, refresh: data!.refreshToken,
+        tokenExpiresAt: expiryFrom(data!, data!.token), pending: null };
       save({ ...current, session: next });
       return { status: 'refreshed', session: next } as const;
     });

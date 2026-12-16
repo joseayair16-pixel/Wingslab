@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { prisma } from '../config/database';
 import { hashToken } from '../utils/crypto';
 import { RESTAURANT_ID } from '../config/single-restaurant';
+import { ABSOLUTE_INTERVAL_SQL, IDLE_INTERVAL_SQL } from '../config/session-windows';
 
 type Db = Pick<typeof prisma, '$queryRaw' | '$executeRaw'>;
 type Family = { id: string; userId: string };
@@ -32,8 +33,10 @@ async function lockUser(db: Db, userId: string): Promise<void> {
 export async function insertAccountSession(db: Db, userId: string) {
   const id = randomUUID();
   const refreshToken = newToken();
-  await db.$executeRaw`INSERT INTO "AccountSession" ("id", "userId", "expiresAt")
-    VALUES (${id}, ${userId}, clock_timestamp() + INTERVAL '30 days')`;
+  await db.$executeRaw`INSERT INTO "AccountSession" ("id", "userId", "expiresAt", "idleExpiresAt", "absoluteExpiresAt")
+    VALUES (${id}, ${userId},
+      LEAST(clock_timestamp() + ${IDLE_INTERVAL_SQL}, clock_timestamp() + ${ABSOLUTE_INTERVAL_SQL}),
+      clock_timestamp() + ${IDLE_INTERVAL_SQL}, clock_timestamp() + ${ABSOLUTE_INTERVAL_SQL})`;
   await db.$executeRaw`INSERT INTO "RefreshToken" ("id", "token", "userId", "sessionId", "expiresAt")
     SELECT ${randomUUID()}, ${hashToken(refreshToken)}, "userId", "id", "expiresAt"
     FROM "AccountSession" WHERE "id" = ${id}`;
@@ -57,8 +60,11 @@ export async function createAccountSession(userId: string, passwordHash: string)
   return prisma.$transaction(async tx => {
     await lockUser(tx, userId);
     const inserted = await tx.$executeRaw`
-      INSERT INTO "AccountSession" ("id", "userId", "expiresAt")
-      SELECT ${id}, u."id", clock_timestamp() + INTERVAL '30 days' FROM "User" u
+      INSERT INTO "AccountSession" ("id", "userId", "expiresAt", "idleExpiresAt", "absoluteExpiresAt")
+      SELECT ${id}, u."id",
+        LEAST(clock_timestamp() + ${IDLE_INTERVAL_SQL}, clock_timestamp() + ${ABSOLUTE_INTERVAL_SQL}),
+        clock_timestamp() + ${IDLE_INTERVAL_SQL}, clock_timestamp() + ${ABSOLUTE_INTERVAL_SQL}
+      FROM "User" u
       WHERE u."id" = ${userId} AND u."password" = ${passwordHash}
         AND u."role" IN ('CUSTOMER', 'RESTAURANT') AND u."status" <> 'INACTIVE'`;
     if (inserted !== 1) return null;
@@ -72,10 +78,24 @@ export async function createAccountSession(userId: string, passwordHash: string)
 
 type RotationTransaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
+/** Solo una rotación REAL mueve la ventana; el replay de recovery no la toca. */
+async function advanceIdleWindow(tx: RotationTransaction, sessionId: string): Promise<boolean> {
+  const changed = await tx.$executeRaw`
+    UPDATE "AccountSession"
+       SET "idleExpiresAt" = clock_timestamp() + ${IDLE_INTERVAL_SQL},
+           "expiresAt" = LEAST(clock_timestamp() + ${IDLE_INTERVAL_SQL}, COALESCE("absoluteExpiresAt", "expiresAt"))
+     WHERE "id" = ${sessionId} AND "revokedAt" IS NULL
+       AND COALESCE("idleExpiresAt", "expiresAt") > clock_timestamp()
+       AND COALESCE("absoluteExpiresAt", "expiresAt") > clock_timestamp()`;
+  return changed === 1;
+}
+
+
 export async function rotateAccountSessionPrepared<T>(
   token: unknown,
   prepare: (tx: RotationTransaction, session: Family & { refreshToken: string }) => Promise<T>,
   operation?: unknown,
+  userActive = true,
 ): Promise<T | null> {
   if (!validToken(token)) return null;
   if (operation !== undefined && !validOperation(operation)) return null;
@@ -98,7 +118,9 @@ export async function rotateAccountSessionPrepared<T>(
         WHERE t."token" = ${hash} AND t."sessionId" = ${family.id}
           AND t."recoveryOperationHash" = ${operationHash} AND t."recoveryKeyVersion" = 'v1'
           AND t."recoveryExpiresAt" > clock_timestamp()
-          AND s."revokedAt" IS NULL AND s."expiresAt" > clock_timestamp()
+          AND s."revokedAt" IS NULL
+          AND COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()
+          AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()
           AND u."role" IN ('CUSTOMER', 'RESTAURANT') AND u."status" <> 'INACTIVE'`;
       if (replay.length) return prepare(tx, { ...family, refreshToken: successor });
     }
@@ -106,23 +128,28 @@ export async function rotateAccountSessionPrepared<T>(
       UPDATE "RefreshToken" t SET "revokedAt" = clock_timestamp(),
         "recoveryOperationHash" = ${operationHash},
         "recoveryKeyVersion" = 'v1',
-        "recoveryExpiresAt" = clock_timestamp() + INTERVAL '24 hours'
+        "recoveryExpiresAt" = LEAST(clock_timestamp() + INTERVAL '24 hours', COALESCE(s."absoluteExpiresAt", s."expiresAt"))
       FROM "AccountSession" s, "User" u
       WHERE t."token" = ${hash} AND t."sessionId" = ${family.id}
         AND t."userId" = s."userId" AND s."id" = t."sessionId"
         AND u."id" = s."userId" AND u."role" IN ('CUSTOMER', 'RESTAURANT')
         AND u."status" <> 'INACTIVE' AND s."revokedAt" IS NULL
-        AND s."expiresAt" > clock_timestamp() AND t."revokedAt" IS NULL
-        AND t."expiresAt" > clock_timestamp()` : await tx.$executeRaw`
+        AND COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()
+        AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()
+        AND t."revokedAt" IS NULL AND t."expiresAt" > clock_timestamp()` : await tx.$executeRaw`
       UPDATE "RefreshToken" t SET "revokedAt" = clock_timestamp()
       FROM "AccountSession" s, "User" u
       WHERE t."token" = ${hash} AND t."sessionId" = ${family.id}
         AND t."userId" = s."userId" AND s."id" = t."sessionId"
         AND u."id" = s."userId" AND u."role" IN ('CUSTOMER', 'RESTAURANT')
         AND u."status" <> 'INACTIVE' AND s."revokedAt" IS NULL
-        AND s."expiresAt" > clock_timestamp() AND t."revokedAt" IS NULL
-        AND t."expiresAt" > clock_timestamp()`;
+        AND COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()
+        AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()
+        AND t."revokedAt" IS NULL AND t."expiresAt" > clock_timestamp()`;
     if (changed !== 1) return null;
+    // Un refresh de fondo puede renovar acceso, pero no prolonga inactividad.
+    // El replay retorna antes y nunca extiende la ventana.
+    if (userActive && !await advanceIdleWindow(tx, family.id)) throw new Error('Account session rotation failed');
     const refreshToken = successor ?? newToken();
     await tx.$executeRaw`
       INSERT INTO "RefreshToken" ("id", "token", "userId", "sessionId", "expiresAt")
@@ -157,8 +184,9 @@ export async function verifyAccountSession(id: unknown, userId: unknown): Promis
   const rows = await prisma.$queryRaw<Family[]>`
     SELECT s."id", s."userId" FROM "AccountSession" s JOIN "User" u ON u."id" = s."userId"
     WHERE s."id" = ${id} AND s."userId" = ${userId} AND s."revokedAt" IS NULL
-      AND s."expiresAt" > clock_timestamp() AND u."role" IN ('CUSTOMER', 'RESTAURANT')
-      AND u."status" <> 'INACTIVE'`;
+      AND COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()
+      AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()
+      AND u."role" IN ('CUSTOMER', 'RESTAURANT') AND u."status" <> 'INACTIVE'`;
   return rows.length === 1;
 }
 
@@ -180,7 +208,9 @@ export async function verifySocketAccountSession(
     FROM "AccountSession" s
     JOIN "User" u ON u."id" = s."userId"
     WHERE s."id" = ${id} AND s."userId" = ${userId}
-      AND s."revokedAt" IS NULL AND s."expiresAt" > clock_timestamp()
+      AND s."revokedAt" IS NULL
+      AND COALESCE(s."idleExpiresAt", s."expiresAt") > clock_timestamp()
+      AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > clock_timestamp()
       AND u."role"::text = ${role} AND u."status" IN ('ACTIVE', 'SUSPENDED')
       AND (
         ${role} = 'CUSTOMER'

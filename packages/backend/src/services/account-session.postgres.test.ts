@@ -37,7 +37,8 @@ beforeAll(async () => {
   )`);
   await db.$executeRawUnsafe(`CREATE TABLE "AccountSession" (
     "id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL REFERENCES "User"("id"),
-    "expiresAt" TIMESTAMP(3) NOT NULL, "revokedAt" TIMESTAMP(3)
+    "expiresAt" TIMESTAMP(3) NOT NULL, "revokedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
   await db.$executeRawUnsafe(`CREATE TABLE "RefreshToken" (
     "id" TEXT PRIMARY KEY, "token" TEXT NOT NULL UNIQUE,
@@ -47,6 +48,11 @@ beforeAll(async () => {
   )`);
   await db.$executeRawUnsafe(readFileSync(join(__dirname,
     '../../prisma/migrations/20261216000000_account_refresh_recovery/migration.sql'), 'utf8'));
+  const slidingMigration = readFileSync(join(__dirname,
+    '../../prisma/migrations/20261224000000_sliding_windows_account/migration.sql'), 'utf8');
+  for (const statement of slidingMigration.split(';').map(value => value.trim()).filter(Boolean)) {
+    await db.$executeRawUnsafe(statement);
+  }
   process.env.WINGSLAB_REFRESH_RECOVERY_KEY = Buffer.alloc(32, 7).toString('base64url');
   service = require('./account-session.service');
 });
@@ -131,6 +137,52 @@ test('two concurrent rotations consume the token once', async () => {
   expect(rows).toHaveLength(2);
   expect(rows.find(row => row.token === hashToken(initial.refreshToken))?.revokedAt).not.toBeNull();
   expect(rows.filter(row => row.revokedAt === null)).toHaveLength(1);
+});
+
+test.each([false, true])('rotation extends idle window, but never the absolute limit (operation=%s)', async useOperation => {
+  const initial = (await service.createAccountSession('u', 'old-hash'))!;
+  await db.$executeRaw`UPDATE "AccountSession" SET "idleExpiresAt" = clock_timestamp() + INTERVAL '1 day',
+    "expiresAt" = clock_timestamp() + INTERVAL '1 day', "absoluteExpiresAt" = clock_timestamp() + INTERVAL '5 days'
+    WHERE "id" = ${initial.id}`;
+  const operation = useOperation ? Buffer.alloc(32, 21).toString('base64url') : undefined;
+  const rotated = await service.rotateAccountSessionPrepared(initial.refreshToken, async (_tx, session) => session, operation);
+  expect(rotated).not.toBeNull();
+  const rows = await db.$queryRaw<Array<{ idle: Date; expires: Date; absolute: Date }>>`
+    SELECT "idleExpiresAt" AS idle, "expiresAt" AS expires, "absoluteExpiresAt" AS absolute
+    FROM "AccountSession" WHERE "id" = ${initial.id}`;
+  expect(rows[0].idle.getTime()).toBeGreaterThan(Date.now() + 29 * 86400000);
+  expect(rows[0].expires.getTime()).toBe(rows[0].absolute.getTime());
+  if (operation) {
+    const idle = rows[0].idle.getTime();
+    expect(await service.rotateAccountSessionPrepared(initial.refreshToken, async (_tx, session) => session, operation)).not.toBeNull();
+    const after = await db.$queryRaw<Array<{ idle: Date }>>`SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${initial.id}`;
+    expect(after[0].idle.getTime()).toBe(idle);
+  }
+});
+
+test('expired idle session cannot rotate and logout can still revoke it', async () => {
+  const initial = (await service.createAccountSession('u', 'old-hash'))!;
+  await db.$executeRaw`UPDATE "AccountSession" SET "idleExpiresAt" = clock_timestamp() - INTERVAL '1 second'
+    WHERE "id" = ${initial.id}`;
+  expect(await service.rotateAccountSession(initial.refreshToken)).toBeNull();
+  expect(await service.verifyAccountSession(initial.id, 'u')).toBe(false);
+  await service.revokeAccountSession(initial.refreshToken);
+  const rows = await db.$queryRaw<Array<{ revoked: Date | null }>>`
+    SELECT "revokedAt" AS revoked FROM "AccountSession" WHERE "id" = ${initial.id}`;
+  expect(rows[0].revoked).not.toBeNull();
+});
+
+test('background refresh rotates without extending the idle window', async () => {
+  const initial = (await service.createAccountSession('u', 'old-hash'))!;
+  await db.$executeRaw`UPDATE "AccountSession" SET "idleExpiresAt" = clock_timestamp() + INTERVAL '1 day',
+    "expiresAt" = clock_timestamp() + INTERVAL '1 day' WHERE "id" = ${initial.id}`;
+  const before = await db.$queryRaw<Array<{ idle: Date }>>`
+    SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${initial.id}`;
+  const operation = Buffer.alloc(32, 22).toString('base64url');
+  expect(await service.rotateAccountSessionPrepared(initial.refreshToken, async (_tx, session) => session, operation, false)).not.toBeNull();
+  const after = await db.$queryRaw<Array<{ idle: Date }>>`
+    SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${initial.id}`;
+  expect(after[0].idle.getTime()).toBe(before[0].idle.getTime());
 });
 
 test('concurrent idempotent rotations recover the same successor without storing secrets', async () => {

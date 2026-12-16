@@ -20,6 +20,7 @@ if [[ "$APP" == "all" && "$ACTION" == "start" ]]; then
   exit 0
 fi
 if [[ "$APP" == "backend" && "$ACTION" == "compile" ]]; then
+  node node_modules/prisma/build/index.js generate --schema packages/backend/prisma/schema.prisma
   ./node_modules/.bin/tsc -p packages/shared/tsconfig.json
   ./node_modules/.bin/tsc -p packages/backend/tsconfig.json
   ./node_modules/.bin/tsc-alias -p packages/backend/tsconfig.json

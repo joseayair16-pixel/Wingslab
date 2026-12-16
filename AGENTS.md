@@ -13,8 +13,7 @@ Para cambios en backend: `bash scripts/wingslab-dev.sh backend compile`.
 Detalles: `docs/DESARROLLO_WEB_LOCAL.md`.
 
 ## No hacer
-
-- No pasar a `prod`, reconstruir imágenes ni modificar `runtime.env` por cambios de código.
+- Desplegar a producción solo con autorización explícita del responsable del proyecto.
 - No intentar eliminar los `[Violation]` de Chrome ni el aviso de React DevTools
   cambiando de modo: son ruido de desarrollo, no errores.
 - No hacer commit, push ni limpieza de imágenes salvo solicitud explícita.

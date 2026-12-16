@@ -13,7 +13,8 @@ describe('driver session HTTP contract', () => {
 
   it('rotates without caching and rejects invalid or unavailable credentials distinctly', async () => {
     const rotate = jest.spyOn(sessions, 'rotateDriverAccountSession')
-      .mockResolvedValueOnce({ id: sid, userId: 'driver', refreshToken: secret })
+      .mockResolvedValueOnce({ id: sid, userId: 'driver', refreshToken: secret,
+        refreshExpiresAt: new Date('2030-01-01'), absoluteExpiresAt: new Date('2030-03-01') })
       .mockResolvedValueOnce(null)
       .mockRejectedValueOnce(new Error('sensitive database detail'));
     const send = () => app.inject({ method: 'POST', url: '/auth/wingslab-driver/refresh', payload: { refreshToken: secret } });
@@ -21,6 +22,7 @@ describe('driver session HTTP contract', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.headers['cache-control']).toBe('no-store');
     expect(ok.json().data.expiresIn).toBe(900);
+    expect(ok.json().data.refreshExpiresAt).toBe('2030-01-01T00:00:00.000Z');
     expect(app.jwt.verify<any>(ok.json().data.token)).toMatchObject(claims);
     expect((await send()).statusCode).toBe(401);
     const failure = await send();

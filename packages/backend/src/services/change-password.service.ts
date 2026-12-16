@@ -1,5 +1,6 @@
 import bcryptjs from 'bcryptjs';
 import { prisma } from '../config/database';
+import { revokeAllSessionsForUser } from './session-revocation.service';
 
 export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
   const account = await prisma.user.findUnique({
@@ -21,12 +22,7 @@ export async function changePassword(userId: string, currentPassword: string, ne
       data: { password },
     });
     if (updated.count !== 1) return 'invalid' as const;
-    await tx.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = clock_timestamp()
-      WHERE "userId" = ${account.id} AND "revokedAt" IS NULL`;
-    await tx.refreshToken.updateMany({
-      where: { userId: account.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+    await revokeAllSessionsForUser(account.id, tx);
     return 'updated' as const;
   }, { isolationLevel: 'ReadCommitted' });
 }

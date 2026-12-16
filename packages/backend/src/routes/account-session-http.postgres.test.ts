@@ -140,6 +140,29 @@ describe('sesiones de cuenta por HTTP contra PostgreSQL migrado y aislado', () =
     expect((await profile(restaurant.token)).statusCode).toBe(401);
   });
 
+  it.each([
+    ['comensal', customerPhone, '/auth/login'],
+    ['restaurante', restaurantPhone, '/auth/restaurant-login'],
+  ])('%s: una interacción prolonga la sesión y el sondeo no', async (_label, phone, loginPath) => {
+    const first = await login(phone, loginPath);
+    const { sid } = app.jwt.verify(first.token) as { sid: string };
+    await db.$executeRaw`UPDATE "AccountSession" SET "idleExpiresAt" = clock_timestamp() + INTERVAL '1 day',
+      "expiresAt" = clock_timestamp() + INTERVAL '1 day' WHERE "id" = ${sid}`;
+    const before = await db.$queryRaw<Array<{ idle: Date }>>`
+      SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${sid}`;
+    const background = await post('/auth/refresh', { refreshToken: first.refreshToken, activity: false });
+    expect(background.statusCode).toBe(200);
+    const afterBackground = await db.$queryRaw<Array<{ idle: Date }>>`
+      SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${sid}`;
+    expect(afterBackground[0].idle.getTime()).toBe(before[0].idle.getTime());
+    const active = await post('/auth/refresh', { refreshToken: JSON.parse(background.body).data.refreshToken, activity: true });
+    expect(active.statusCode).toBe(200);
+    const afterActivity = await db.$queryRaw<Array<{ idle: Date }>>`
+      SELECT "idleExpiresAt" AS idle FROM "AccountSession" WHERE "id" = ${sid}`;
+    expect(afterActivity[0].idle.getTime()).toBeGreaterThan(Date.now() + 29 * 86400000);
+    expect((await post('/auth/logout', { refreshToken: JSON.parse(active.body).data.refreshToken })).statusCode).toBe(200);
+  });
+
   it('solo permite una rotación simultánea del mismo refresh', async () => {
     const session = await login(customerPhone);
     const results = await Promise.all([
