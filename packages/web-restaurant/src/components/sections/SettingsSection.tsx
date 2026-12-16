@@ -191,8 +191,6 @@ export const SettingsSection = React.memo(function SettingsSection({
   setActiveSettingsTab,
   settingsTabs,
   savingStoreProfile,
-  onOpenLogoModal,
-  onOpenCoverImageModal,
   saveStoreProfile,
   saveOperatingHours,
   savePasswordChange,
@@ -774,42 +772,6 @@ export const SettingsSection = React.memo(function SettingsSection({
                     onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, description: value }))}
                     placeholder="Describe tu restaurante, tu cocina y la experiencia que ofreces a tus clientes."
                   />
-                </div>
-                <div className="md:col-span-2">
-                  <div className="wl-settings-group-heading">
-                    <div>
-                      <h4>SEO</h4>
-                    </div>
-                  </div>
-                  <div className="grid min-w-0 grid-cols-1 gap-4">
-                    <Field
-                      label="Título SEO"
-                      value={storeDraft.seoTitle ?? ''}
-                      onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, seoTitle: value }))}
-                      placeholder="Ej. Menú de alitas en WingsLab"
-                      maxLength={65}
-                    />
-                    <TextAreaField
-                      label="Descripción SEO"
-                      value={storeDraft.seoDescription ?? ''}
-                      onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, seoDescription: value }))}
-                      placeholder="Ej. Pide alitas y comida rápida en línea. Recoge en tienda o recibe a domicilio."
-                    />
-                  </div>
-                </div>
-                <div className="md:col-span-2 rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
-                  <div className="mb-3">
-                    <h4 className="text-sm font-bold text-neutral-900">Imágenes de la tienda</h4>
-                    <p className="mt-1 text-xs text-neutral-600">Actualiza el logo y la portada que ven tus clientes.</p>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <button type="button" onClick={onOpenLogoModal} className="min-h-11 rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100">
-                      Cambiar logo
-                    </button>
-                    <button type="button" onClick={onOpenCoverImageModal} className="min-h-11 rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100">
-                      Cambiar portada
-                    </button>
-                  </div>
                 </div>
                 {false && <div className="md:col-span-2 min-w-0">
                   <div className="flex items-center justify-between gap-3 mb-3">
@@ -1550,7 +1512,14 @@ export const SettingsSection = React.memo(function SettingsSection({
                             setPushDiagPermission('granted');
                             pushToast('success', 'Notificaciones activadas', 'Este dispositivo ya recibirá los pedidos con notificación push.');
                           } else {
-                            pushToast('error', 'No se pudieron activar', 'Revisa el permiso de notificaciones en los ajustes del dispositivo y vuelve a intentar.');
+                            const reason = res.reason === 'VAPID_NOT_CONFIGURED'
+                              ? 'El servidor de producción no tiene Web Push configurado.'
+                              : res.reason === 'V2_DISABLED'
+                                ? 'El registro push todavía no está habilitado para esta sesión.'
+                                : res.reason === 'INSECURE'
+                                  ? 'Abre el panel mediante HTTPS para activar notificaciones.'
+                                  : 'Revisa el permiso y la configuración de notificaciones de este dispositivo.';
+                            pushToast('error', 'No se pudieron activar', reason);
                           }
                         }}
                         className="flex items-center gap-2 rounded-xl bg-sky-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 transition-colors"
@@ -1560,18 +1529,24 @@ export const SettingsSection = React.memo(function SettingsSection({
                       </button>
                     )}
                     <button
+                      disabled={!pushDiagSubscribed || pushDiagPermission !== 'granted'}
                       onClick={async () => {
                         try {
                           const res = await restaurantAuthenticatedRequest(transport, apiBase, token, '/notifications/test-push', {
                             method: 'POST',
                           });
                           const data = await res.json();
-                          pushToast(data.success ? 'success' : 'error', data.success ? 'Notificación enviada' : 'Error', data.message);
+                          const details = data.details?.reason ? ` (${data.details.reason})` : '';
+                          pushToast(
+                            data.success ? 'success' : 'error',
+                            data.success ? 'Notificación enviada' : 'Error',
+                            `${data.message || 'No se pudo enviar la notificación.'}${details}`,
+                          );
                         } catch {
                           pushToast('error', 'Error de red', 'No se pudo contactar al servidor.');
                         }
                       }}
-                      className="flex items-center gap-2 rounded-xl bg-black px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition-colors"
+                      className="flex items-center gap-2 rounded-xl bg-black px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                       Probar notificación push

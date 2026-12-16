@@ -2149,12 +2149,12 @@ function LegacyHome({ v2, v2Login }: {
 
   const subscribeToPush = async (tokenToUse: string): Promise<
     | { ok: true }
-    | { ok: false; reason: 'DENIED' | 'BLOCKED' | 'INSECURE' | 'NOT_SUPPORTED' | 'VAPID_NOT_CONFIGURED' | 'SUBSCRIBE_FAILED' | 'UNKNOWN' }
+    | { ok: false; reason: 'DENIED' | 'BLOCKED' | 'V2_DISABLED' | 'INSECURE' | 'NOT_SUPPORTED' | 'VAPID_NOT_CONFIGURED' | 'SUBSCRIBE_FAILED' | 'UNKNOWN' }
   > => {
     if (typeof window === 'undefined') {
       return { ok: false, reason: 'NOT_SUPPORTED' };
     }
-    if (v2 && !restaurantSessionV2PushReady) return { ok: false, reason: 'BLOCKED' };
+    if (v2 && !restaurantSessionV2PushReady) return { ok: false, reason: 'V2_DISABLED' };
     const generation = v2?.session.generation;
     const isSessionCurrent = generation && v2 ? () => v2.ui.isCurrent(generation) : undefined;
     if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };

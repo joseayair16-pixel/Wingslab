@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getNativePushPermissionState, isNativePlatform, nativeOpenBatterySettings, readNativeFcmToken } from '../lib/native';
 
-type EnableStatus = 'DENIED' | 'BLOCKED' | 'INSECURE' | 'NOT_SUPPORTED' | 'VAPID_NOT_CONFIGURED' | 'SUBSCRIBE_FAILED' | 'UNKNOWN';
+type EnableStatus = 'DENIED' | 'BLOCKED' | 'V2_DISABLED' | 'INSECURE' | 'NOT_SUPPORTED' | 'VAPID_NOT_CONFIGURED' | 'SUBSCRIBE_FAILED' | 'UNKNOWN';
 
 type EnableResult =
   | { ok: true }
@@ -33,11 +33,10 @@ function getIosTooOld(): boolean {
   return !(major > 16 || (major === 16 && minor >= 4));
 }
 
-const STORAGE_KEY = 'wingslab-push-banner-dismissed';
-
 const REASON_MESSAGES: Record<EnableStatus, string> = {
   DENIED: 'Rechazaste el permiso de notificaciones. Actívalo en los ajustes del navegador para no perder pedidos.',
   BLOCKED: 'Notificaciones bloqueadas en este sitio. Actívalas en los ajustes del navegador.',
+  V2_DISABLED: 'El registro push aún no está habilitado para esta sesión. Contacta a soporte.',
   INSECURE: 'Estás entrando por HTTP. Abre el panel con https:// para poder activar las notificaciones.',
   NOT_SUPPORTED: 'Este navegador no soporta notificaciones push.',
   VAPID_NOT_CONFIGURED: 'Las notificaciones del servidor no están configuradas. Contacta al soporte de wingslab.',
@@ -108,31 +107,25 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
 
       setPermission(Notification.permission);
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.ready
-          .then((reg) => reg.pushManager.getSubscription())
+        // `ready` can remain pending indefinitely when registration failed or
+        // the worker is not active yet. Do not let that prevent the opt-in
+        // dialog from appearing in production.
+        navigator.serviceWorker.getRegistration()
+          .then((reg) => reg?.pushManager.getSubscription() ?? null)
           .then((sub) => setSubscribed(!!sub))
-          .catch(() => {})
+          .catch(() => setSubscribed(false))
           .finally(() => setInitialized(true));
       } else {
+        setSubscribed(false);
         setInitialized(true);
       }
     };
 
     refresh();
 
-    // El descarte del banner expira a las 24h: si el restaurante cerró el banner
-    // sin activar, se le vuelve a ofrecer en lugar de quedar sin notificaciones
-    // para siempre (en Android es común perdérselo tras instalar la PWA).
-    const dismissedAtRaw = window.localStorage.getItem(STORAGE_KEY);
-    if (dismissedAtRaw) {
-      const dismissedAt = parseInt(dismissedAtRaw, 10);
-      const isExpired = !Number.isFinite(dismissedAt) || Date.now() - dismissedAt > 24 * 60 * 60 * 1000;
-      if (isExpired) {
-        setDismissed(false);
-      } else {
-        setDismissed(true);
-      }
-    }
+    // Dismissal is intentionally in-memory only. If push is still unavailable,
+    // offer activation again on the next app load instead of leaving the device
+    // silently unsubscribed due to a stale localStorage dismissal.
 
     const onMessage = (event: MessageEvent) => {
       // El navegador rotó la suscripción push: re-suscribir con un endpoint nuevo
@@ -163,7 +156,6 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
   const iosTooOld = getIosTooOld();
   const dismiss = () => {
     if (busy) return;
-    window.localStorage.setItem(STORAGE_KEY, String(Date.now()));
     setDismissed(true);
   };
 

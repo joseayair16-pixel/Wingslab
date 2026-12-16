@@ -138,9 +138,9 @@ ni activar cobros reales en esta etapa.
 
 ### Mensajería (apagada por defecto)
 
-Email, SMS, FCM y Web Push no se activan solo por tener secretos cargados.
-**No configures este bloque para el primer arranque.** Solo después de autorizar
-explícitamente notificaciones reales en staging:
+Email, SMS y FCM no se activan solo por tener secretos cargados. **No configures
+este bloque para el primer arranque.** Web Push tiene una autorización separada
+para que pueda funcionar en producción sin habilitar los otros proveedores:
 
 | Variable | Valor |
 | --- | --- |
@@ -151,12 +151,25 @@ explícitamente notificaciones reales en staging:
 | `WINGSLAB_SMTP_HOST` / `WINGSLAB_SMTP_USER` / `WINGSLAB_SMTP_PASSWORD` | Credenciales SMTP, todas juntas |
 | `WINGSLAB_SMTP_PORT` / `WINGSLAB_SMTP_FROM` | Puerto y remitente, opcionales |
 | `WINGSLAB_RESEND_API_KEY` / `WINGSLAB_RESEND_FROM` | Credenciales Resend, ambas juntas |
-| `WINGSLAB_WEB_PUSH_ENABLED` | `true` solo con autorización aparte |
+| `WINGSLAB_WEB_PUSH_ENABLED` | `true` |
 | `WINGSLAB_WEB_PUSH_PUBLIC_KEY` / `WINGSLAB_WEB_PUSH_PRIVATE_KEY` / `WINGSLAB_WEB_PUSH_CONTACT` | Par VAPID completo y contacto `mailto:` |
+| `WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM` | `production` únicamente en el servicio Railway de producción; omitir en staging |
 
-El gate externo y Web Push rechazan `production` en este perfil inicial. Las
-variables de mensajería sin el gate explícito también hacen fallar el arranque,
-para evitar que secretos cargados por accidente habiliten funciones.
+El gate externo sigue rechazando `production`. Web Push solo se habilita en
+producción cuando coinciden el perfil Railway, el entorno Railway real
+`RAILWAY_ENVIRONMENT_NAME=production`, el opt-in
+`WINGSLAB_WEB_PUSH_ENABLED=true`, la confirmación exacta
+`WINGSLAB_WEB_PUSH_PRODUCTION_CONFIRM=production` y el par/contacto VAPID
+completo. La habilitación específica de Push no requiere cambiar
+`WINGSLAB_ENVIRONMENT` ni abre los demás gates del runtime. El opt-in de staging
+no habilita producción y viceversa. Variables VAPID cargadas sin
+`WINGSLAB_WEB_PUSH_ENABLED=true` hacen fallar el arranque, para evitar que
+secretos cargados por accidente habiliten funciones.
+
+Las claves VAPID deben ser un par único estable y compartido por todas las
+réplicas y builds que atienden el mismo dominio; no se deben regenerar en cada
+despliegue. Los navegadores suscritos a una clave pública distinta deben
+registrarse de nuevo desde el dispositivo.
 
 ### Rutas QR y reparto propio (cerradas por defecto)
 
@@ -278,9 +291,11 @@ siembra automáticamente al reiniciar.
   externas). Esos trabajos requieren una autorización y configuración separadas.
   El barrido de checkout/pagos también es independiente y no se activa con esta
   lista; no habilitarlo sin aprobar el proveedor y sus credenciales de producción.
-- En Railway staging se mantiene el gate anterior: horarios según perfil y
-  reintentos de Web Push solo con su opt-in staging. El entorno local conserva
-  sus autorizaciones actuales.
+- En Railway staging los reintentos de Web Push mantienen su opt-in staging.
+  La autorización de Web Push en producción no habilita el job de reintentos ni
+  otros proveedores; las notificaciones transaccionales realizan su envío
+  inmediato y las colas externas siguen apagadas. El entorno local conserva sus
+  autorizaciones actuales.
 - Prisma conserva sus verificaciones de identidad y aplica un pool máximo
   explícito de 5 conexiones por proceso (configurable dentro del rango validado).
 - La caché Redis nueva cubre solo el contenido editorial público del menú:

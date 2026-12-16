@@ -1516,8 +1516,9 @@ html.dark .wl-settings-nav-item[data-active=true] { background:#351a1d; border-c
 /* Una sola barra lateral: ajustes se navega arriba del contenido. */
 .wl-settings-layout { grid-template-columns:minmax(0,1fr); gap:14px; }
 .wl-settings-nav { padding:7px; }
-.wl-settings-nav-grid { display:flex; flex-wrap:wrap; gap:5px; }
+.wl-settings-nav-grid { display:flex; flex-wrap:nowrap; gap:5px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
 .wl-settings-nav-item { width:auto; min-height:44px; padding:6px 11px; gap:7px; }
+.wl-settings-nav-item { flex:0 0 auto; white-space:nowrap; }
 .wl-settings-nav-icon { width:30px; height:30px; }
 .wl-settings-nav-copy small { display:none; }
 .wl-settings-mobile-select { display:none; }
@@ -1529,7 +1530,7 @@ html.dark .wl-settings-nav-item[data-active=true] { background:#351a1d; border-c
   .wl-settings-mobile-select select:focus-visible { outline:2px solid #bb0a0e; outline-offset:2px; }
 }
 
-/* Navegación de ajustes en una sola fila táctil en móviles. */
+/* En móvil, navegación táctil de una sola fila; la página conserva scroll vertical. */
 @media (max-width:600px) {
   .wl-settings-nav { min-width:0; padding:7px; overflow:hidden; }
   .wl-settings-nav-grid { display:flex; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; gap:6px; padding:2px 2px 5px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch; scrollbar-width:thin; scrollbar-color:#d4bcb8 transparent; }
