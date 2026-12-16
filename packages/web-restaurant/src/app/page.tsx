@@ -1045,9 +1045,11 @@ function incrementRef(ref: { current: number }): void {
 const restaurantSessionV2Enabled = process.env.NEXT_PUBLIC_RESTAURANT_SESSION_V2 === 'true';
 // Panel V2 listo para prueba controlada. Requiere el flag de compilación
 // NEXT_PUBLIC_RESTAURANT_SESSION_V2=true; la ruta legacy sigue siendo la
-// predeterminada. Push V2 debe permanecer desactivado hasta aplicar la
-// migración 20261217000000_push_registration_fence y cerrar su protocolo.
+// predeterminada.
 const restaurantSessionV2PanelReady = true;
+// El protocolo versionado de registros push aún no está cableado: mantener
+// push desactivado en V2 evita asociar una suscripción a otra sesión.
+const restaurantSessionV2PushReady = false;
 
 export default function Home() {
   return restaurantSessionV2Enabled ? <RestaurantSessionV2Validation /> : <LegacyHome />;
@@ -1115,7 +1117,7 @@ function RestaurantSessionV2Validation() {
     }
   }
 
-  if (!ready) return <main>Cargando…</main>;
+  if (!ready) return <SaDelLoader fullScreen className="bg-white" />;
   if (unavailable || (session && !restaurantSessionV2PanelReady)) {
     return <main role="status">Modo de validación no disponible</main>;
   }
@@ -1126,20 +1128,15 @@ function RestaurantSessionV2Validation() {
       </RestaurantAuthenticatedTransportProvider>
     );
   }
-  return (
-    <main>
-      <h1>Inicio de sesión de restaurante</h1>
-      <form onSubmit={login}>
-        <label>Teléfono <input type="tel" value={phone} onChange={event => setPhone(event.target.value)} required /></label>
-        <label>Contraseña <input type="password" value={password} onChange={event => setPassword(event.target.value)} required /></label>
-        <button type="submit" disabled={busy}>{busy ? 'Ingresando…' : 'Iniciar sesión'}</button>
-        {error && <p role="alert">{error}</p>}
-      </form>
-    </main>
-  );
+  // Sin sesión V2 se monta el panel real: muestra su login de siempre, pero
+  // la autenticación se resuelve con el store V2 mediante esta función.
+  return <LegacyHome v2Login={uiRef.current ? (p, w) => uiRef.current!.login(p, w) : undefined} />;
 }
 
-function LegacyHome({ v2 }: { v2?: { ui: ReturnType<typeof createRestaurantSessionV2Ui>; store: ReturnType<typeof createRestaurantSessionV2Store>; session: RestaurantSessionV2View } } = {}) {
+function LegacyHome({ v2, v2Login }: {
+  v2?: { ui: ReturnType<typeof createRestaurantSessionV2Ui>; store: ReturnType<typeof createRestaurantSessionV2Store>; session: RestaurantSessionV2View };
+  v2Login?: (phone: string, password: string) => Promise<RestaurantSessionV2View | null>;
+} = {}) {
   const requestJson = useRestaurantRequestJson();
   const authenticatedTransport = useRestaurantAuthenticatedTransport();
   const captureSessionGuard = () => {
@@ -2165,6 +2162,7 @@ function LegacyHome({ v2 }: { v2?: { ui: ReturnType<typeof createRestaurantSessi
     if (typeof window === 'undefined') {
       return { ok: false, reason: 'NOT_SUPPORTED' };
     }
+    if (v2 && !restaurantSessionV2PushReady) return { ok: false, reason: 'BLOCKED' };
     const generation = v2?.session.generation;
     const isSessionCurrent = generation && v2 ? () => v2.ui.isCurrent(generation) : undefined;
     if (isSessionCurrent && !isSessionCurrent()) return { ok: false, reason: 'SUBSCRIBE_FAILED' };
@@ -2788,6 +2786,24 @@ function LegacyHome({ v2 }: { v2?: { ui: ReturnType<typeof createRestaurantSessi
     setError('');
     setAuthMessage('');
     persistApiBase(storageKey, apiBase);
+
+    if (v2Login) {
+      try {
+        const result = await v2Login(phone.trim(), password.trim());
+        if (result) {
+          setPassword('');
+          const firstName = (typeof result.usuario.name === 'string' ? result.usuario.name : '').split(' ')[0] || 'negocio';
+          pushToast('success', `¡Bienvenido de nuevo, ${firstName}! 👋`, 'Sesión iniciada. Tu tienda está lista: revisa tus pedidos y arranca el día con todo. 💪');
+        } else {
+          setError('No se pudo iniciar sesión.');
+        }
+      } catch (requestError) {
+        setError(getRequestErrorMessage(requestError, 'No se pudo iniciar sesion.'));
+      } finally {
+        setVerifyingCode(false);
+      }
+      return;
+    }
 
     try {
       const payload = await legacyRequestJson<AuthResponse>({

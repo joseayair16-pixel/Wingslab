@@ -20,6 +20,14 @@ test('el panel v2 está habilitado para prueba controlada y la carga inicial inc
   assert.match(effect, /if\s*\(!token\s*\|\|\s*sessionUser\?\.role !== 'RESTAURANT'\)/);
 });
 
+test('v2 usa el login real del panel y mantiene push bloqueado', () => {
+  assert.doesNotMatch(source, /<h1>Inicio de sesión de restaurante<\/h1>/);
+  assert.match(source, /return <LegacyHome v2Login=/);
+  assert.match(source, /if \(v2Login\) \{/);
+  assert.match(source, /const restaurantSessionV2PushReady = false;/);
+  assert.match(source, /if \(v2 && !restaurantSessionV2PushReady\) return \{ ok: false, reason: 'BLOCKED' \};/);
+});
+
 test('el efecto de socket legacy no toca socket ni sesión legacy en v2', () => {
   const effect = effectContaining("const getSocketToken = () => readStoredSession(storageKey).token");
   assert.match(effect, /useEffect\(\(\) => \{\s*if \(v2\) return;/);
