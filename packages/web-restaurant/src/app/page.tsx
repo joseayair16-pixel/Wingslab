@@ -2228,7 +2228,15 @@ function LegacyHome({ v2, v2Login }: {
     };
 
     try {
-      const registration = await navigator.serviceWorker.ready;
+      // `ready` puede quedar pendiente indefinidamente si el SW no se registró;
+      // con límite de tiempo el botón no se queda en "Activando..." para siempre.
+      const registration = await new Promise<ServiceWorkerRegistration>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Service worker no disponible')), 15000);
+        navigator.serviceWorker.ready.then(
+          (reg) => { clearTimeout(timer); resolve(reg); },
+          (error) => { clearTimeout(timer); reject(error); },
+        );
+      });
       const registerSubscription = async (subscription: PushSubscription) => {
         const subJson: any = subscription.toJSON();
         if (v2 && v2PushRequest && isSessionCurrent) {

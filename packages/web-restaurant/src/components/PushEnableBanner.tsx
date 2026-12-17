@@ -4,6 +4,13 @@ import { BellRing, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { getNativePushPermissionState, isNativePlatform, nativeOpenBatterySettings, readNativeFcmToken } from '../lib/native';
+import {
+  readPushPromptAcknowledgment,
+  savePushPromptAcknowledgment,
+  shouldShowPushPrompt,
+  type PushPermissionState,
+  type PushPromptAcknowledgment,
+} from '../lib/push-prompt-preference';
 
 type EnableStatus = 'DENIED' | 'BLOCKED' | 'V2_DISABLED' | 'INSECURE' | 'NOT_SUPPORTED' | 'VAPID_NOT_CONFIGURED' | 'SUBSCRIBE_FAILED' | 'UNKNOWN';
 
@@ -39,20 +46,31 @@ const REASON_MESSAGES: Record<EnableStatus, string> = {
   V2_DISABLED: 'El registro push aún no está habilitado para esta sesión. Contacta a soporte.',
   INSECURE: 'Estás entrando por HTTP. Abre el panel con https:// para poder activar las notificaciones.',
   NOT_SUPPORTED: 'Este navegador no soporta notificaciones push.',
-  VAPID_NOT_CONFIGURED: 'Las notificaciones del servidor no están configuradas. Contacta al soporte de wingslab.',
-  SUBSCRIBE_FAILED: 'No se pudo completar la suscripción. Inténtalo de nuevo en unos segundos.',
+  VAPID_NOT_CONFIGURED: 'Las notificaciones del servidor no están configuradas. Contacta al soporte de WingsLab.',
+  SUBSCRIBE_FAILED: 'No se pudo completar la activación. Revisa tu conexión e inténtalo de nuevo.',
   UNKNOWN: 'Ocurrió un error al activar las notificaciones. Inténtalo de nuevo.',
 };
 
 export default function PushEnableBanner({ visible, onEnable }: Props) {
-  const [permission, setPermission] = useState<NotificationPermission>('default');
+  const [permission, setPermission] = useState<PushPermissionState>('default');
   const [subscribed, setSubscribed] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<PushPromptAcknowledgment | null>(null);
   const [busy, setBusy] = useState(false);
   const [initialized, setInitialized] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const shouldShow = visible && initialized && !dismissed && !subscribed;
+
+  const insecureContext = typeof window !== 'undefined' && typeof window.isSecureContext === 'boolean' && !window.isSecureContext;
+  const iosTooOld = getIosTooOld();
+  const shouldShow = shouldShowPushPrompt({
+    visible,
+    initialized,
+    subscribed,
+    permission,
+    acknowledged,
+    insecureContext,
+    iosTooOld,
+  });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -61,82 +79,100 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
     if (!shouldShow && dialog.open) dialog.close();
   }, [shouldShow]);
 
-  // Estado de permiso/suscripción + listener de rotación de suscripción del SW
+  // Estado de permiso/suscripción. La invitación se muestra una sola vez:
+  // si el permiso ya está concedido/denegado o el usuario ya respondió, no se repite.
   useEffect(() => {
+    let cancelled = false;
+
     const refresh = () => {
-      // App nativa (Capacitor): el push es FCM, no hay suscripción web. Si el
-      // permiso nativo ya está concedido, la app ya está activa: se oculta el
-      // banner en vez de volver a pedir activación en cada entrada.
-      // Se distingue "aún no preguntado" (prompt → botón Activar con el diálogo
-      // del sistema) de "denegado permanente" (denied → instrucciones de Ajustes,
-      // porque Android ya no vuelve a mostrar el diálogo).
+      let storedAck = readPushPromptAcknowledgment();
+      const recordAccepted = () => {
+        if (!storedAck) {
+          savePushPromptAcknowledgment('accepted');
+          storedAck = 'accepted';
+        }
+        if (!cancelled) setAcknowledged(storedAck);
+      };
+
       if (isNativePlatform()) {
         void getNativePushPermissionState()
           .then((state) => {
-            if (state === 'granted' && !!readNativeFcmToken()) {
+            if (cancelled) return;
+            if (state === 'granted') {
               setPermission('granted');
-              setSubscribed(true);
-            } else if (state === 'granted') {
-              // El permiso de Android no prueba que FCM esté registrado en el
-              // servidor. Mantén visible la activación hasta tener token local.
-              setPermission('granted');
-              setSubscribed(false);
+              if (readNativeFcmToken()) {
+                setSubscribed(true);
+                recordAccepted();
+              } else {
+                // Permiso nativo concedido; el registro FCM se reconcilia en segundo plano.
+                setSubscribed(false);
+                recordAccepted();
+              }
             } else if (state === 'prompt') {
               setPermission('default');
               setSubscribed(false);
-            } else {
+              setAcknowledged(storedAck);
+            } else if (state === 'denied') {
               setPermission('denied');
               setSubscribed(false);
+              setAcknowledged(storedAck);
+            } else {
+              setPermission('unsupported');
+              setSubscribed(false);
+              setAcknowledged(storedAck);
             }
           })
           .catch(() => {
-            // Fallo temporal del bridge no equivale a permiso denegado: deja
-            // una acción recuperable en vez de mandar al usuario a Settings.
+            // Fallo temporal del bridge: deja una acción recuperable en vez de
+            // asumir permiso denegado.
+            if (cancelled) return;
             setPermission('default');
             setSubscribed(false);
+            setAcknowledged(storedAck);
           })
-          .finally(() => setInitialized(true));
+          .finally(() => {
+            if (!cancelled) setInitialized(true);
+          });
         return;
       }
 
       if (typeof window === 'undefined' || !('Notification' in window)) {
-        setPermission('denied');
+        setPermission('unsupported');
+        setSubscribed(false);
+        setAcknowledged(storedAck);
         setInitialized(true);
         return;
       }
 
-      setPermission(Notification.permission);
-      if ('serviceWorker' in navigator) {
-        // `ready` can remain pending indefinitely when registration failed or
-        // the worker is not active yet. Do not let that prevent the opt-in
-        // dialog from appearing in production.
-        navigator.serviceWorker.getRegistration()
-          .then((reg) => reg?.pushManager.getSubscription() ?? null)
-          .then((sub) => setSubscribed(!!sub))
-          .catch(() => setSubscribed(false))
-          .finally(() => setInitialized(true));
-      } else {
+      const current = Notification.permission;
+      setPermission(current);
+      if (current === 'granted') recordAccepted();
+      else setAcknowledged(storedAck);
+
+      if (!('serviceWorker' in navigator)) {
         setSubscribed(false);
         setInitialized(true);
+        return;
       }
+
+      // `ready` can remain pending indefinitely when registration failed or
+      // the worker is not active yet. Do not let that prevent initialization.
+      navigator.serviceWorker.getRegistration()
+        .then((reg) => reg?.pushManager.getSubscription() ?? null)
+        .then((sub) => {
+          if (cancelled) return;
+          setSubscribed(!!sub);
+          if (sub) recordAccepted();
+        })
+        .catch(() => {
+          if (!cancelled) setSubscribed(false);
+        })
+        .finally(() => {
+          if (!cancelled) setInitialized(true);
+        });
     };
 
     refresh();
-
-    // Dismissal is intentionally in-memory only. If push is still unavailable,
-    // offer activation again on the next app load instead of leaving the device
-    // silently unsubscribed due to a stale localStorage dismissal.
-
-    const onMessage = (event: MessageEvent) => {
-      // El navegador rotó la suscripción push: re-suscribir con un endpoint nuevo
-      if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED') {
-        void (async () => {
-          const result = await onEnable();
-          if (result.ok) setSubscribed(true);
-        })();
-      }
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
 
     // Re-evaluar al volver a primer plano (Android no dispara eventos de permiso).
     const onVisibilityChange = () => {
@@ -145,18 +181,16 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      navigator.serviceWorker?.removeEventListener('message', onMessage);
+      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const insecureContext = typeof window !== 'undefined' && window.isSecureContext === false;
-
-  const iosTooOld = getIosTooOld();
   const dismiss = () => {
     if (busy) return;
-    setDismissed(true);
+    savePushPromptAcknowledgment('dismissed');
+    setAcknowledged('dismissed');
+    setErrorMessage(null);
   };
 
   return (
@@ -171,7 +205,7 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
         <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300">
           <BellRing className="h-7 w-7" aria-hidden="true" />
         </div>
-        <p className="mb-1 text-xs font-bold uppercase tracking-widest text-red-600 dark:text-red-300">Wingslabs · Restaurante</p>
+        <p className="mb-1 text-xs font-bold uppercase tracking-widest text-red-600 dark:text-red-300">WingsLab · Restaurante</p>
         <h2 id="push-modal-title" className="text-xl font-bold tracking-tight">Entérate de cada pedido</h2>
         <p id="push-modal-description" className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-zinc-300">
           Activa las notificaciones para recibir avisos de pedidos en este dispositivo. Puedes cambiar el permiso cuando quieras en los ajustes del navegador.
@@ -207,10 +241,18 @@ export default function PushEnableBanner({ visible, onEnable }: Props) {
                     const result = await onEnable();
                     if (result.ok) {
                       setSubscribed(true);
+                      savePushPromptAcknowledgment('accepted');
+                      setAcknowledged('accepted');
                     } else if (isNativePlatform() && result.reason === 'DENIED') {
                       // En la APK el diálogo del sistema ya no apareció (denegado
                       // permanente): la única vía es Ajustes del sistema.
-                       setErrorMessage('El permiso quedó bloqueado. Actívalo en: Ajustes → Aplicaciones → wingslab → Notificaciones, y vuelve a entrar.');
+                      setPermission('denied');
+                      setErrorMessage('El permiso quedó bloqueado. Actívalo en: Ajustes → Aplicaciones → WingsLab → Notificaciones, y vuelve a entrar.');
+                    } else if (result.reason === 'DENIED' || result.reason === 'BLOCKED') {
+                      // El usuario rechazó o bloqueó el permiso: no volver a insistir.
+                      setPermission('denied');
+                      savePushPromptAcknowledgment('dismissed');
+                      setAcknowledged('dismissed');
                     } else {
                       setErrorMessage(REASON_MESSAGES[result.reason]);
                     }
