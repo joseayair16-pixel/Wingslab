@@ -2,12 +2,13 @@
   "id": "/",
   "name": "WingsLab Restaurante",
   "short_name": "WingsLab",
-  "description": "Opera pedidos, menú y despacho desde el panel de restaurante de WingsLab.",
+  "description": "Panel de WingsLab para administrar pedidos, menú y reparto propio en Ciudad Altamirano, Guerrero.",
+  "lang": "es-MX",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#161616",
+  "theme_color": "#f20d12",
   "icons": [
     {
       "src": "/wingslab-pwa-192.png",

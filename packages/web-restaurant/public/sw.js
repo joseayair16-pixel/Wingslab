@@ -1,12 +1,12 @@
-const CACHE_NAME = 'wingslab-restaurant-v11';
+const CACHE_NAME = 'wingslab-restaurant-v12';
 const PRECACHE_URLS = [
   '/',
   '/sounds/notifica-v2.mp3',
   '/sounds/mensaje-v2.mp3',
   '/sounds/llegue-v2.mp3',
   '/sounds/rezagado-v2.mp3',
-  '/app-icon-192.png',
-  '/app-icon-512.png',
+  '/wingslab-oficial-16.png',
+  '/wingslab-oficial-32.png',
   '/wingslab-pwa-192.png',
   '/wingslab-pwa-512.png',
   '/wingslab-oficial-192.png',
@@ -52,7 +52,7 @@ self.addEventListener('push', function (event) {
     data = {};
   }
 
-  const title = data.title || 'Nuevo pedido · wingslab';
+  const title = data.title || 'Nuevo pedido · WingsLab';
   const options = {
     body: data.body || 'Tienes un nuevo pedido pendiente.',
     icon: notificationImage(data.icon),

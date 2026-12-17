@@ -53,7 +53,7 @@ export function scheduledEffectHandlers(db: PrismaClient, io: FastifyInstance['i
         emitNotification(io, order.restaurant.userId, 'RESTAURANT', 'order:created', {
           orderId: order.id, orderReference: order.orderReference, totalAmount: order.totalAmount,
           paymentMethod: order.paymentMethod,
-          customerName: [order.customer.user.name, order.customer.user.lastName].filter(Boolean).join(' ').trim() || 'Cliente SaDeL',
+          customerName: [order.customer.user.name, order.customer.user.lastName].filter(Boolean).join(' ').trim() || 'Cliente WingsLab',
           queuePosition: position,
           queueLength: queue.length, isScheduledByCustomer: true, scheduledDeliveryAt: order.scheduledDeliveryAt,
         }, { requestId: `scheduled-release-${order.id}`, orderId: order.id });

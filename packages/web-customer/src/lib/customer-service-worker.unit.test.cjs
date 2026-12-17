@@ -22,8 +22,8 @@ function loadHandlers(overrides = {}, globals = {}) {
 
 test('push replaces legacy branding but preserves custom images and payload data', async () => {
   for (const [icon, badge, expectedIcon, expectedBadge] of [
-    [undefined, undefined, '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
-    ['/app-icon-192.png?v=1', '/badge.png', '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
+    [undefined, undefined, '/wingslab-oficial-192.png', '/wingslab-oficial-192.png'],
+    ['/app-icon-192.png?v=1', '/badge.png', '/wingslab-oficial-192.png', '/wingslab-oficial-192.png'],
     ['https://example.com/custom.png', '/custom.png', 'https://example.com/custom.png', '/custom.png'],
   ]) {
     let shown;

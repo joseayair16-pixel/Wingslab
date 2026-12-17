@@ -43,9 +43,9 @@ export function isEmailConfigured(): boolean {
 function buildOtpText(code: string): string {
   return [
     `Hola,\n\n`,
-    `Tu codigo de verificacion SaDeL es: ${code}\n`,
+    `Tu codigo de verificacion WingsLab es: ${code}\n`,
     `Es valido por 5 minutos. Si no lo solicitaste, ignora este correo y no lo compartas con nadie.\n\n`,
-    `— Equipo SaDeL`,
+    `— Equipo WingsLab`,
   ].join('');
 }
 
@@ -106,7 +106,7 @@ export async function sendOtpEmail(to: string, code: string): Promise<{ ok: bool
     return { ok: false, email: to };
   }
 
-  const subject = 'Tu codigo de verificacion SaDeL';
+  const subject = 'Tu codigo de verificacion WingsLab';
   const text = buildOtpText(code);
 
   const ok = (await sendViaResend(to, subject, text)) || (await sendViaSmtp(to, subject, text));

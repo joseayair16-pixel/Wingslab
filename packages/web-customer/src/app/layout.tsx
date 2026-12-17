@@ -1,4 +1,4 @@
-import { getWingslabSiteUrl } from '@sadel/shared';
+import { getWingslabSiteUrl, WINGSLAB_PUBLIC_PROFILE } from '@sadel/shared';
 import type { Metadata } from 'next';
 import Script from 'next/script';
 import '../styles/globals.css';
@@ -15,22 +15,64 @@ const siteUrl = getWingslabSiteUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: 'Menú en línea | WingsLab',
+    default: WINGSLAB_PUBLIC_PROFILE.seoTitle,
     template: '%s | WingsLab',
   },
+  description: WINGSLAB_PUBLIC_PROFILE.seoDescription,
   applicationName: 'WingsLab',
+  authors: [{ name: 'WingsLab', url: siteUrl }],
+  creator: 'WingsLab',
+  publisher: 'WingsLab',
+  category: 'restaurante',
+  keywords: [...WINGSLAB_PUBLIC_PROFILE.keywords],
+  alternates: { canonical: '/' },
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
-      { url: '/wingslab-oficial-32.png', sizes: '32x32', type: 'image/png' },
       { url: '/wingslab-oficial-16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/wingslab-oficial-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/wingslab-oficial-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/favicon.ico', sizes: 'any' },
     ],
-    apple: '/wingslab-oficial-180.png',
+    apple: [{ url: '/wingslab-oficial-180.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: '/wingslab-oficial-32.png',
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
     title: 'WingsLab',
+  },
+  openGraph: {
+    type: 'website',
+    siteName: 'WingsLab',
+    locale: 'es_MX',
+    url: siteUrl,
+    title: WINGSLAB_PUBLIC_PROFILE.seoTitle,
+    description: WINGSLAB_PUBLIC_PROFILE.seoDescription,
+    images: [{
+      url: WINGSLAB_PUBLIC_PROFILE.shareImagePath,
+      width: 1200,
+      height: 630,
+      type: 'image/png',
+      alt: 'WingsLab — alitas y sándwiches de pollo en Ciudad Altamirano, Guerrero',
+    }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: WINGSLAB_PUBLIC_PROFILE.seoTitle,
+    description: WINGSLAB_PUBLIC_PROFILE.seoDescription,
+    images: [WINGSLAB_PUBLIC_PROFILE.shareImagePath],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+      'max-video-preview': -1,
+    },
   },
   other: {
     'mobile-web-app-capable': 'yes',

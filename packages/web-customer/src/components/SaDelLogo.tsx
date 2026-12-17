@@ -114,8 +114,8 @@ export const SaDelLogo = memo(function SaDelLogo({
 
   return (
     <>
-      <img src={srcs.light} alt="SaDeL Logo" className={`sadel-logo-light ${className}`} style={style} onError={onError} />
-      <img src={srcs.dark} alt="SaDeL Logo" className={`sadel-logo-dark ${className}`} style={style} onError={onError} />
+      <img src={srcs.light} alt="WingsLab" className={`sadel-logo-light ${className}`} style={style} onError={onError} />
+      <img src={srcs.dark} alt="WingsLab" className={`sadel-logo-dark ${className}`} style={style} onError={onError} />
     </>
   );
 });

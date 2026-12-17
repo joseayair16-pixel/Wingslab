@@ -21,7 +21,7 @@ async function runTest() {
 
   const result = await sendPushNotification(subscription.userId, {
     title: '🚀 ¡Prueba de Éxito!',
-    body: 'Si estás viendo esto, el sistema de notificaciones Push de SaDeL funciona perfectamente.',
+    body: 'Si estás viendo esto, el sistema de notificaciones Push de WingsLab funciona perfectamente.',
     data: { test: true },
   });
 

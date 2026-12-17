@@ -2322,7 +2322,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-11.25v4.5m0 0H7.5m4.5 0h4.5" />
                   </svg>
                 </span>
-                <span className={`text-[12px] font-extrabold uppercase tracking-widest ${darkMode ? 'text-zinc-200' : 'text-neutral-800'}`}>SaDeL Express</span>
+                <span className={`text-[12px] font-extrabold uppercase tracking-widest ${darkMode ? 'text-zinc-200' : 'text-neutral-800'}`}>WingsLab Reparto</span>
               </div>
               <button
                 type="button"
@@ -2445,7 +2445,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                   <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 0 1-3 0 1.5 1.5 0 0 1 3 0ZM18.75 18.75a1.5 1.5 0 0 1-3 0 1.5 1.5 0 0 1 3 0ZM6.75 18.75h10.5m-10.5-6h7.5L18 18.75m-6.75-6V8.25h5.25L18.75 12" />
                 </svg>
               </span>
-              <span className={`text-[12px] font-extrabold uppercase tracking-widest ${darkMode ? 'text-zinc-200' : 'text-neutral-800'}`}>SaDeL Express</span>
+              <span className={`text-[12px] font-extrabold uppercase tracking-widest ${darkMode ? 'text-zinc-200' : 'text-neutral-800'}`}>WingsLab Reparto</span>
             </div>
             <button
               type="button"

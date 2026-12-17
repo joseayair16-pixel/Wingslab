@@ -78,7 +78,7 @@ export default function AppUpdateBanner() {
               Nueva versión disponible
             </p>
             <p className="mt-0.5 text-xs leading-relaxed text-neutral-500">
-              SaDeL v{update.versionName} ya está lista. Actualiza para tener
+              WingsLab v{update.versionName} ya está lista. Actualiza para tener
               las últimas mejoras{update.required ? ' y seguir usando la app' : ''}.
             </p>
             {update.changelog ? (

@@ -24,8 +24,8 @@ test('restaurant worker only precaches files that exist in public', () => {
 
 test('restaurant push updates legacy images and preserves custom images and order data', async () => {
   for (const [icon, badge, expectedIcon, expectedBadge] of [
-    [undefined, undefined, '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
-    ['/app-icon-192.png', '/badge.png', '/wingslab-pwa-192.png', '/wingslab-pwa-192.png'],
+    [undefined, undefined, '/wingslab-oficial-192.png', '/wingslab-oficial-192.png'],
+    ['/app-icon-192.png', '/badge.png', '/wingslab-oficial-192.png', '/wingslab-oficial-192.png'],
     ['https://example.com/custom.png', '/custom.png', 'https://example.com/custom.png', '/custom.png'],
   ]) {
     const handlers = {};

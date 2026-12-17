@@ -1,17 +1,18 @@
+import { WINGSLAB_PUBLIC_PROFILE } from '@sadel/shared';
 import { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'WingsLab',
+    name: 'WingsLab | Alitas y sándwiches',
     short_name: 'WingsLab',
-    description: 'Pide comida y productos en línea. Recoge en tienda o recibe en casa con seguimiento en tiempo real.',
+    description: WINGSLAB_PUBLIC_PROFILE.seoDescription,
     lang: 'es-MX',
     start_url: '/',
     scope: '/',
     display: 'standalone',
     background_color: '#ffffff',
-    theme_color: '#ffffff',
+    theme_color: '#f20d12',
     categories: ['food', 'shopping', 'lifestyle'],
     icons: [
       {

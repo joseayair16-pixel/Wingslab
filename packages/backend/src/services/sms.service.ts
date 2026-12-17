@@ -18,7 +18,7 @@ function toE164(phone: string): string {
 }
 
 function buildOtpText(code: string): string {
-  return `SaDeL: Tu codigo de verificacion es ${code}. Vence en 5 minutos. Si no lo solicitaste, ignora este mensaje.`;
+  return `WingsLab: Tu codigo de verificacion es ${code}. Vence en 5 minutos. Si no lo solicitaste, ignora este mensaje.`;
 }
 
 export async function sendSmsOtp(phone: string, code: string): Promise<boolean> {

@@ -12,6 +12,7 @@ import { scheduledTimeError } from '../../../lib/scheduled-order';
 import { restaurantAvailabilityValidationMessage } from '../../../lib/checkout-validation';
 import { clearLegacyCheckoutProfile, readCheckoutProfile, writeCheckoutProfile } from '../../../lib/checkout-profile-storage';
 import { customerLocationFromCoordinates, readCustomerLocation, writeCustomerLocation, type CustomerLocation } from '../../../lib/customer-location';
+import { sanitizePublicRestaurantProfile } from '../../../lib/public-restaurant-profile';
 import { isNativePlatform, nativeGetCurrentPosition } from '../../../lib/native';
 import { giftExtrasCents, isGiftSelectionCurrent, loyaltySelectionNeedsReview } from '../../../lib/loyaltyGift';
 import { CustomerNavigation } from '../../../components/CustomerNavigation';
@@ -913,7 +914,11 @@ export default function RestaurantPage({
         ]
       : processedCategories;
 
-    return { ...rawRestaurant, name: rawRestaurant.id === WINGSLAB_BUSINESS.restaurantId ? WINGSLAB_BUSINESS.name : rawRestaurant.name, categories };
+    const isWingsLab = rawRestaurant.id === WINGSLAB_BUSINESS.restaurantId;
+    return {
+      ...(isWingsLab ? sanitizePublicRestaurantProfile(rawRestaurant) : rawRestaurant),
+      categories,
+    };
   }, [rawRestaurant, sessionUser?.dateOfBirth]);
 
   const [productSearchQuery, setProductSearchQuery] = useState('');

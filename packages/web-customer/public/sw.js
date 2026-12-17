@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v20';
+const CACHE_NAME = 'wingslab-customer-v21';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
@@ -14,9 +14,8 @@ const PRECACHE_URLS = [
   '/wingslab-oficial-192.png',
   '/wingslab-oficial-512.png',
   '/wingslab-oficial-maskable-512.png',
-  '/app-icon-192.png',
-  '/app-icon-512.png',
-  '/SaDeL.png',
+  '/wingslab-oficial-16.png',
+  '/wingslab-oficial-32.png',
   '/badge.png',
 ];
 
@@ -60,7 +59,7 @@ self.addEventListener('push', function (event) {
     data = {};
   }
 
-  const title = data.title || 'Notificación de wingslab';
+  const title = data.title || 'Notificación de WingsLab';
   const options = {
     body: data.body || 'Tienes un nuevo mensaje sobre tu pedido.',
     icon: notificationImage(data.icon),

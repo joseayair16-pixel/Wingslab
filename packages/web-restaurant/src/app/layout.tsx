@@ -1,3 +1,4 @@
+import { getWingslabSiteUrl } from '@sadel/shared';
 import type { Metadata } from 'next';
 import Script from 'next/script';
 import '../styles/globals.css';
@@ -5,20 +6,39 @@ import ServiceWorkerRegister from './ServiceWorkerRegister';
 import InstallAppButton from '../components/InstallAppButton';
 import AppUpdateBanner from '../components/AppUpdateBanner';
 
+const siteUrl = getWingslabSiteUrl();
+
 export const metadata: Metadata = {
-  title: 'WingsLab · Operaciones',
-  description: 'Pedidos, cocina y reparto propio de WingsLab.',
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: 'WingsLab · Panel del restaurante',
+    template: '%s | WingsLab',
+  },
+  description:
+    'Administra pedidos, menú, promociones y reparto propio de WingsLab en Ciudad Altamirano, Guerrero.',
+  applicationName: 'WingsLab Restaurante',
+  category: 'business',
   robots: {
     index: false,
     follow: false,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+      noarchive: true,
+      nosnippet: true,
+    },
   },
   manifest: '/manifest.json',
   icons: {
     icon: [
-      { url: '/wingslab-oficial-32.png', sizes: '32x32', type: 'image/png' },
       { url: '/wingslab-oficial-16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/wingslab-oficial-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/wingslab-oficial-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/favicon.ico', sizes: 'any' },
     ],
-    apple: '/wingslab-tab-180.png',
+    apple: [{ url: '/wingslab-tab-180.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: '/wingslab-tab-32.png',
   },
   appleWebApp: {
     capable: true,
@@ -36,7 +56,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html lang="es-MX" suppressHydrationWarning>
       <head>
         <Script
           id="restaurant-theme-init"

@@ -493,7 +493,7 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
             customerName: [order.customer?.user?.name, order.customer?.user?.lastName]
               .filter(Boolean)
               .join(' ')
-              .trim() || 'Cliente SaDeL',
+              .trim() || 'Cliente WingsLab',
             queuePosition: queueInfo?.position,
             queueLength: queueInfo?.queueLength,
           },

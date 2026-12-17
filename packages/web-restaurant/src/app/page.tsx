@@ -695,7 +695,7 @@ import {
   isRecognizedSellBy,
 } from '../utils/csvImport';
 
-const IMPORT_AI_PROMPT = `Analiza el menú proporcionado y genera una tabla para importar en SaDeL. Devuelve solo texto sin bloques de código, con columnas separadas por tabulaciones: nombre, precio, categoría, tipo, descripción, modificadores. Una fila por producto. Usa pieza o kg para tipo; el precio de kg es por kilogramo. La columna modificadores es opcional y queda vacía si el producto no tiene opciones. Formato de cada grupo: Nombre [mínimo-máximo]: Opción ($0) | Otra opción ($15). Separa grupos con punto y coma. Ejemplo: Salsa [1-1]: Verde ($0) | Roja ($0); Extras [0-2]: Queso ($15) | Tocino ($20). Usa punto decimal y precio adicional explícito en cada opción. El máximo no debe superar el número de opciones. No uses los caracteres ; | [ ] : en nombres de grupos ni ; | ( ) [ ] en nombres de opciones. No inventes productos, precios, opciones ni reglas; si falta información, solicita aclaración antes de generar la tabla.`;
+const IMPORT_AI_PROMPT = `Analiza el menú proporcionado y genera una tabla para importar en WingsLab. Devuelve solo texto sin bloques de código, con columnas separadas por tabulaciones: nombre, precio, categoría, tipo, descripción, modificadores. Una fila por producto. Usa pieza o kg para tipo; el precio de kg es por kilogramo. La columna modificadores es opcional y queda vacía si el producto no tiene opciones. Formato de cada grupo: Nombre [mínimo-máximo]: Opción ($0) | Otra opción ($15). Separa grupos con punto y coma. Ejemplo: Salsa [1-1]: Verde ($0) | Roja ($0); Extras [0-2]: Queso ($15) | Tocino ($20). Usa punto decimal y precio adicional explícito en cada opción. El máximo no debe superar el número de opciones. No uses los caracteres ; | [ ] : en nombres de grupos ni ; | ( ) [ ] en nombres de opciones. No inventes productos, precios, opciones ni reglas; si falta información, solicita aclaración antes de generar la tabla.`;
 
 // Logs de depuración: solo con ?debug en la URL para mantener la consola limpia en producción.
 function isDebugEnabled(): boolean {
@@ -1251,7 +1251,7 @@ function LegacyHome({ v2, v2Login }: {
         backRootRef.current.section === 'dashboard' &&
         !backRootRef.current.ticket &&
         !backRootRef.current.eta,
-      onFirstBackPress: () => pushToast('info', 'Salir de SaDeL', 'Pulsa de nuevo para salir'),
+      onFirstBackPress: () => pushToast('info', 'Salir de WingsLab', 'Pulsa de nuevo para salir'),
     });
     return () => handle?.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
