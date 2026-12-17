@@ -7,7 +7,7 @@ import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
 import { menuProductQuantity } from '../../../lib/menuQuantity';
 import { featuredPromotion, getMultiBuyInfo } from '../../../lib/featured-promotion';
-import { isCardPaymentEnabled } from '../../../lib/card-payment';
+import { fetchCardPaymentConfig, isCardPaymentEnabled } from '../../../lib/card-payment';
 import { scheduledTimeError } from '../../../lib/scheduled-order';
 import { restaurantAvailabilityValidationMessage } from '../../../lib/checkout-validation';
 import { clearLegacyCheckoutProfile, readCheckoutProfile, writeCheckoutProfile } from '../../../lib/checkout-profile-storage';
@@ -863,6 +863,7 @@ export default function RestaurantPage({
   const urlSearchParams = searchParams ? use(searchParams) : undefined;
   const router = useRouter();
   const [apiBase, setApiBase] = useState(defaultApiBase);
+  const [cardPaymentsEnabled, setCardPaymentsEnabled] = useState(false);
   const [token, setToken] = useState('');
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
@@ -1904,6 +1905,18 @@ export default function RestaurantPage({
       cancelled = true;
     };
   }, [apiBase, urlParams.restaurantId, menuReloadKey, token]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    void fetchCardPaymentConfig(apiBase, controller.signal).then(config => {
+      if (!cancelled) setCardPaymentsEnabled(config.cardPaymentsEnabled);
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [apiBase]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3739,10 +3752,10 @@ function triggerHaptic(pattern: number | number[] = 10) {
     }, 100);
   }
 
-  // This public flag is injected only by the explicit local sandbox config.
-  // The backend independently enforces its private sandbox charge gate.
+  // The backend exposes this capability only while its private card-charge
+  // gate is authorized; the restaurant must also have card payments opt-in.
   const cardEnabled = isCardPaymentEnabled(
-    process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX,
+    cardPaymentsEnabled,
     getAcceptedPaymentMethods(restaurant).includes('CREDIT_CARD'),
   );
 

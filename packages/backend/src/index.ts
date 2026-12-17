@@ -8,6 +8,7 @@ import { initializeRedis } from './config/redis';
 import { loadEnvironment, getBackendConfiguration, markServiceIdentityVerified } from './config/env';
 import { logger } from './utils/logger';
 import { verifyMercadoPagoTestAccount } from './services/mercado-pago-test-account';
+import { isTestAccountCredentialVerificationAllowed } from './services/checkout-sandbox-policy';
 import type { FastifyInstance } from 'fastify';
 
 let fastify: FastifyInstance | null = null;
@@ -19,7 +20,7 @@ async function startServer() {
     delete process.env.WINGSLAB_MP_TEST_ACCOUNT_VERIFIED;
     const mpToken = process.env.WINGSLAB_MP_SANDBOX_ACCESS_TOKEN || '';
     if (mpToken.startsWith('APP_USR-')) {
-      if (process.env.WINGSLAB_ENVIRONMENT !== 'local' || !await verifyMercadoPagoTestAccount(mpToken)) {
+      if (!isTestAccountCredentialVerificationAllowed(process.env) || !await verifyMercadoPagoTestAccount(mpToken)) {
         throw new Error('[WingsLab] Mercado Pago sandbox requires a verified test seller account.');
       }
       process.env.WINGSLAB_MP_TEST_ACCOUNT_VERIFIED = 'true';

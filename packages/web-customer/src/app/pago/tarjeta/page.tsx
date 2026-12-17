@@ -11,6 +11,7 @@ import type { SavedCard } from '../../../lib/savedCards';
 import { setCardPaymentResult } from '../../../lib/card-payment-result';
 import { CardPaymentLoading } from './CardPaymentLoading';
 import { cartOwnerForUser } from '../../../lib/cart-owner';
+import { fetchCardPaymentConfig } from '../../../lib/card-payment';
 
 export default function CardPaymentPage() {
   const router = useRouter();
@@ -18,21 +19,36 @@ export default function CardPaymentPage() {
     body: Record<string, unknown>; token: string; apiBase: string; savedCard: SavedCard | null;
     userId: string; cartSnapshot: string; savedCardsAvailable: boolean;
   } | null>(null);
+  const [publicKey, setPublicKey] = useState('');
   const back = `/restaurantes/${encodeURIComponent(WINGSLAB_BUSINESS.restaurantId)}?checkout=true`;
-  const publicKey = process.env.NEXT_PUBLIC_MP_PUBLIC_KEY || '';
 
   useEffect(() => {
+    let cancelled = false;
+    const fail = () => {
+      if (!cancelled) router.replace(`${back}&cardNotice=unavailable`);
+    };
     const draft = getCardCheckoutDraft();
     const session = readStoredSession('sadel.customer');
-    if (process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX === 'true' && publicKey && draft &&
-        draft.restaurantId === WINGSLAB_BUSINESS.restaurantId && session.token &&
-        session.user?.id === draft.userId && session.user.role === 'CUSTOMER') {
-      setCheckout({ body: draft.body, token: session.token, apiBase: session.apiBase || '/api', savedCard: draft.savedCard ?? null, savedCardsAvailable: draft.savedCardsAvailable === true, userId: draft.userId, cartSnapshot: draft.cartSnapshot });
-    } else {
-      router.replace(`${back}&cardNotice=unavailable`);
-      return;
+    const sessionToken = session.token;
+    if (!draft || draft.restaurantId !== WINGSLAB_BUSINESS.restaurantId || !sessionToken ||
+        session.user?.id !== draft.userId || session.user.role !== 'CUSTOMER') {
+      fail();
+      return () => { cancelled = true; };
     }
-  }, [back, publicKey, router]);
+    const pendingDraft = draft;
+    const apiBase = session.apiBase || '/api';
+    void fetchCardPaymentConfig(apiBase).then((config) => {
+      if (cancelled) return;
+      const key = config.publicKey;
+      if (!config.cardPaymentsEnabled || !key) {
+        fail();
+        return;
+      }
+      setPublicKey(key);
+      setCheckout({ body: pendingDraft.body, token: sessionToken, apiBase, savedCard: pendingDraft.savedCard ?? null, savedCardsAvailable: pendingDraft.savedCardsAvailable === true, userId: pendingDraft.userId, cartSnapshot: pendingDraft.cartSnapshot });
+    });
+    return () => { cancelled = true; };
+  }, [back, router]);
 
   return (
     <main className="wl-page-shell min-h-[100dvh]">

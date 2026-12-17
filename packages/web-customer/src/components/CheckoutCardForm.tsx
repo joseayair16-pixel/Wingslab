@@ -493,7 +493,7 @@ export default function CheckoutCardForm({ publicKey, apiBase, token, body, onVe
   return (
     <div>
       <Script src={SDK} strategy="afterInteractive" onReady={() => setSdkReady(true)} onError={() => setMessage('No se pudo cargar Mercado Pago. Recarga la página para volver a intentarlo.')} />
-      {sdkReady && process.env.NEXT_PUBLIC_WINGSLAB_MP_SANDBOX === 'true' && (
+      {sdkReady && (
         <Script src="https://www.mercadopago.com/v2/security.js" {...{ view: 'checkout' }} strategy="afterInteractive" />
       )}
       {intent && <div className="relative mb-4 overflow-hidden rounded-[22px] bg-gradient-to-br from-[#df080e] via-[#b6080d] to-[#85080c] px-5 py-6 text-white shadow-[0_8px_24px_rgba(150,0,0,0.16)]">

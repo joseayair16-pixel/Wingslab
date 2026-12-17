@@ -78,6 +78,31 @@ test('a production Railway environment can keep the staging feature profile whil
   })).toThrow();
 });
 
+test('Railway production accepts complete Mercado Pago test card credentials only with its exact confirmation', () => {
+  const values: Record<string, string | undefined> = {
+    ...railwayValues(),
+    RAILWAY_ENVIRONMENT_NAME: 'production',
+    WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'APP_USR-test-seller',
+    WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET: 'webhook-secret',
+    WINGSLAB_MP_PUBLIC_KEY: 'APP_USR-public-key',
+    WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM: 'production',
+  };
+  expect(parseBackendConfiguration(values).environment).toBe('staging');
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM: undefined,
+  })).toThrow();
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_MP_PUBLIC_KEY: undefined,
+  })).toThrow();
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET: undefined,
+  })).toThrow();
+  expect(() => parseBackendConfiguration({
+    ...values, WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'real-production-token',
+  })).toThrow();
+  expect(parseBackendConfiguration({ ...values, WINGSLAB_ENVIRONMENT: 'production' }).environment).toBe('production');
+});
+
 test.each([
   ['public PostgreSQL', { WINGSLAB_DATABASE_URL: `postgresql://wingslab_runtime:${'p'.repeat(40)}@db.example.com:5432/railway` }],
   ['public Redis', { WINGSLAB_REDIS_URL: `redis://default:${'r'.repeat(40)}@redis.example.com:6379/0` }],
@@ -85,6 +110,11 @@ test.each([
   ['an unapproved CORS origin', { WINGSLAB_CORS_ORIGINS: 'https://customer.example.com,https://other.example.com' }],
   ['a mismatched runtime profile', { WINGSLAB_PROFILE: 'container' }],
   ['a production test-card credential', { WINGSLAB_ENVIRONMENT: 'production', WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'TEST-token' }],
+  ['production checkout confirmation outside production', { WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM: 'production' }],
+  ['an APP_USR card token outside production', {
+    WINGSLAB_MP_SANDBOX_ACCESS_TOKEN: 'APP_USR-test-seller',
+    WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET: 'webhook-secret',
+  }],
   ['production external messaging', {
     WINGSLAB_ENVIRONMENT: 'production',
     WINGSLAB_EXTERNAL_SERVICES_ENABLED: 'true',

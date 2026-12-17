@@ -9,6 +9,7 @@ import { prisma } from '../config/database';
 import { RESTAURANT_ID } from '../config/single-restaurant';
 import { getDistanceInKm, isRestaurantOpenNow, getNextOpenTime } from '../utils/restaurant';
 import { calculateDistanceDeliveryFee } from '../utils/delivery-pricing';
+import { isSandboxCardChargingEnabled } from '../services/checkout-sandbox-policy';
 
 const inlineImageDataUrl = /^data:image\/(png|jpe?g|webp|gif);base64,([a-zA-Z0-9+/]+={0,2})$/i;
 
@@ -406,6 +407,17 @@ export async function registerPublicRoutes(fastify: FastifyInstance): Promise<vo
         storeCategories: restaurant.storeCategories?.map(sc => sc.category) || [],
       },
     });
+  });
+
+  fastify.get('/checkout/config', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const publicKey = process.env.WINGSLAB_MP_PUBLIC_KEY?.trim() || '';
+    const cardPaymentsEnabled = isSandboxCardChargingEnabled(process.env) &&
+      /^(TEST-|APP_USR-)/.test(publicKey);
+    return reply.send({ success: true, data: {
+      cardPaymentsEnabled,
+      publicKey: cardPaymentsEnabled ? publicKey : null,
+    } });
   });
 
   fastify.get('/settings', async () => ({ success: true, data: {

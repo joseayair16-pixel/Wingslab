@@ -52,3 +52,16 @@ test('production frontend CSP omits unsafe-eval while development keeps Next dev
   assert.match(productionPolicy, /script-src 'self' 'unsafe-inline'/);
   assert.match(developmentPolicy, /'unsafe-eval'/);
 });
+
+test('customer CSP always allows the Mercado Pago card SDK, device script and challenge frames', async () => {
+  const customer = await withFrontendEnvironment('production', () => frontendConfig('customer').headers());
+  const restaurant = await withFrontendEnvironment('production', () => frontendConfig('restaurant').headers());
+  const customerPolicy = customer.find(entry => entry.source === '/:path*').headers
+    .find(header => header.key === 'Content-Security-Policy').value;
+  const restaurantPolicy = restaurant.find(entry => entry.source === '/:path*').headers
+    .find(header => header.key === 'Content-Security-Policy').value;
+
+  assert.match(customerPolicy, /script-src[^;]*https:\/\/www\.mercadopago\.com\/v2\/security\.js/);
+  assert.match(customerPolicy, /frame-src[^;]*https:\/\/www\.mercadopago\.com\.mx/);
+  assert.doesNotMatch(restaurantPolicy, /mercadopago\.com\/v2\/security\.js/);
+});

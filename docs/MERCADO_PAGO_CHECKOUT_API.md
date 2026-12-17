@@ -1,6 +1,12 @@
 # Checkout API de Mercado Pago — WingsLab
 
-Alcance vigente: una cuenta vendedora en México, MXN, tarjeta mediante Mercado Pago o efectivo. La API no admite otros métodos ni comprobantes manuales. Checkout Pro y cobros reales no forman parte de las pruebas de sandbox.
+Alcance vigente: una cuenta vendedora en México, MXN, tarjeta mediante Mercado Pago o efectivo. La API no admite otros métodos ni comprobantes manuales. Checkout Pro y cobros reales no forman parte de las pruebas.
+
+## Pagos de prueba en Railway producción
+
+El entorno Railway de producción puede habilitar pagos de prueba con una cuenta vendedora `test_user` verificada. Requiere el juego completo `WINGSLAB_MP_SANDBOX_ACCESS_TOKEN`, `WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET` y `WINGSLAB_MP_PUBLIC_KEY`, además de la confirmación exacta `WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM=production`. Al arrancar, un token `APP_USR-` se verifica contra `GET https://api.mercadopago.com/users/me` y debe incluir `test_user`; si falla, el backend no arranca. Las credenciales reales del restaurante se rechazan para este modo.
+
+El Comensal consulta `GET /checkout/config`; solo cuando la política privada de cobro está autorizada y la clave pública es válida recibe `{ cardPaymentsEnabled: true, publicKey }`. El restaurante sigue necesitando `acceptsCard=true`. No se exponen tokens ni secretos en esa respuesta.
 
 ## Preparar la cuenta
 

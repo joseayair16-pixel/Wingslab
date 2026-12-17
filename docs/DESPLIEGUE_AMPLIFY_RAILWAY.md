@@ -125,16 +125,28 @@ Cloudinary y el juego completo de credenciales Firebase Admin son obligatorios
 en el perfil Railway. Las credenciales Firebase Admin van solo en Railway;
 las credenciales web públicas Firebase y Google Maps se configuran en Amplify.
 
-### Solo si se autoriza una prueba de pagos en staging
+### Solo si se autoriza una prueba de pagos
 
 | Variable | Valor |
 | --- | --- |
-| `WINGSLAB_MP_SANDBOX_ACCESS_TOKEN` | Token de prueba con prefijo `TEST-` |
+| `WINGSLAB_MP_SANDBOX_ACCESS_TOKEN` | Token de prueba (`TEST-`) o de una cuenta vendedora `test_user` verificada (`APP_USR-`) |
 | `WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET` | Secreto de webhook de prueba |
+| `WINGSLAB_MP_PUBLIC_KEY` | Clave pública de la misma aplicación de prueba |
 | `WINGSLAB_MP_SANDBOX_PLATFORM_ID` | Opcional, ID de plataforma sandbox |
+| `WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM` | `production` únicamente en el servicio Railway de producción |
 
-El backend rechaza estos valores en producción. No configurar claves `APP_USR`
-ni activar cobros reales en esta etapa.
+En Railway staging solo se aceptan credenciales `TEST-` completas. En producción,
+un `APP_USR-` solo se acepta con la confirmación exacta
+`WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM=production` y el arranque verifica contra
+Mercado Pago que la cuenta tenga la etiqueta `test_user`; unas credenciales reales
+del restaurante hacen fallar el arranque. Las variables de pago de prueba deben
+configurarse completas o se rechazan. Los cobros reales no se habilitan con este
+perfil.
+
+La app de Comensal obtiene la disponibilidad y la clave pública desde
+`GET /checkout/config`, que solo las expone cuando las compuertas privadas del
+backend están activas. Por eso no hace falta copiar la clave pública ni la bandera
+de sandbox a Amplify para habilitar las pruebas.
 
 ### Mensajería (apagada por defecto)
 
@@ -197,8 +209,8 @@ Configura en **cada app**, para su entorno/branch:
 | `NEXT_PUBLIC_CUSTOMER_URL` | Origen canónico HTTPS de Comensal |
 | `NEXT_PUBLIC_SITE_URL` | Origen HTTPS de la app actual |
 | `WINGSLAB_ENVIRONMENT` | `staging` o `production`, correspondiente a la branch |
-| `NEXT_PUBLIC_MP_PUBLIC_KEY` | Clave pública de Mercado Pago de prueba en staging |
-| `NEXT_PUBLIC_WINGSLAB_MP_SANDBOX` | `true` solo para la prueba sandbox aprobada; si no, `false` |
+| `NEXT_PUBLIC_MP_PUBLIC_KEY` | Opcional para el diagnóstico local; el checkout usa `GET /checkout/config` |
+| `NEXT_PUBLIC_WINGSLAB_MP_SANDBOX` | Opcional para el diagnóstico local; las compuertas de cobro viven en el backend |
 | `WINGSLAB_FIREBASE_WEB_API_KEY` | Firebase Web API key |
 | `WINGSLAB_FIREBASE_WEB_AUTH_DOMAIN` | Firebase `authDomain` |
 | `WINGSLAB_FIREBASE_WEB_PROJECT_ID` | ID de proyecto |
@@ -214,8 +226,9 @@ esté estable; después reconstruye/despliega Amplify con
 ni sin la tabla.
 
 No copies Firebase Admin, claves privadas, contraseñas de proveedores ni tokens
-de Mercado Pago a Amplify. Para sandbox, usa credenciales `TEST-` tanto en
-Amplify como en Railway.
+de Mercado Pago a Amplify. La clave pública de Mercado Pago se configura solo en
+el backend (`WINGSLAB_MP_PUBLIC_KEY`) y se entrega al navegador únicamente desde
+`GET /checkout/config` cuando las compuertas de cobro están activas.
 Para habilitar las acciones externas de la UI en staging, añade también
 `WINGSLAB_EXTERNAL_SERVICES_ENABLED=true` y
 `WINGSLAB_EXTERNAL_SERVICES_CONFIRM=staging` en Amplify y Railway. Sin ambos

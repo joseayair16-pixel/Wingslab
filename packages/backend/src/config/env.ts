@@ -143,9 +143,32 @@ function parseRailwayConfiguration(env: Record<string, string | undefined>): Bac
   }
   const mpToken = env.WINGSLAB_MP_SANDBOX_ACCESS_TOKEN?.trim() || '';
   const mpWebhook = env.WINGSLAB_MP_SANDBOX_WEBHOOK_SECRET?.trim() || '';
-  if ((mpToken || mpWebhook) &&
-      (environment !== 'staging' || !/^TEST-/.test(mpToken) || !mpWebhook)) {
-    throw new Error('[WingsLab] Mercado Pago sandbox credentials are permitted only as a complete TEST set in staging.');
+  const mpPublicKey = env.WINGSLAB_MP_PUBLIC_KEY?.trim() || '';
+  const productionRuntime = env.RAILWAY_ENVIRONMENT_NAME === 'production' || environment === 'production';
+  const productionCardConfirmed = env.WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM === 'production';
+  if (productionRuntime) {
+    if (mpToken || mpWebhook || mpPublicKey || env.WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM) {
+      if (!productionCardConfirmed ||
+          env.WINGSLAB_DEPLOYMENT_TARGET !== 'railway' ||
+          env.WINGSLAB_PROFILE !== 'railway' ||
+          env.RAILWAY_ENVIRONMENT_NAME !== 'production' ||
+          !/^(TEST-|APP_USR-)/.test(mpToken) ||
+          !mpWebhook ||
+          !/^(TEST-|APP_USR-)/.test(mpPublicKey)) {
+        throw new Error('[WingsLab] Railway production test card payments require complete test credentials and the exact production confirmation.');
+      }
+    }
+  } else {
+    if ((mpToken || mpWebhook) &&
+        (environment !== 'staging' || !/^TEST-/.test(mpToken) || !mpWebhook)) {
+      throw new Error('[WingsLab] Mercado Pago sandbox credentials are permitted only as a complete TEST set in staging.');
+    }
+    if (mpPublicKey && !/^(TEST-|APP_USR-)/.test(mpPublicKey)) {
+      throw new Error('[WingsLab] Mercado Pago public key is invalid.');
+    }
+    if (env.WINGSLAB_CHECKOUT_PRODUCTION_CONFIRM) {
+      throw new Error('[WingsLab] Production checkout confirmation is permitted only in Railway production.');
+    }
   }
   if (env.WINGSLAB_EXTERNAL_SERVICES_ENABLED === 'true' &&
       (environment !== 'staging' || env.WINGSLAB_EXTERNAL_SERVICES_CONFIRM !== 'staging')) {
