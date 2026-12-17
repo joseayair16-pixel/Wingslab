@@ -21,7 +21,7 @@ export function LoyaltySection({ apiBase, token, transport: override }: { apiBas
   const [configLoaded, setConfigLoaded] = useState(false);
   const [brandLogo, setBrandLogo] = useState(logo.src);
   const request = useCallback(async (path: string, method = 'GET', body?: unknown) => {
-    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
     const json = await response.json();
     if (!response.ok) throw Error(json.error?.message || 'No se pudo consultar la fidelidad.');
     return json;

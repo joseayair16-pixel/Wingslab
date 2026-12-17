@@ -36,7 +36,7 @@ export function MenuContentSection({ apiBase, token, transport: override }: { ap
   }, [confirmation]);
 
   const request = useCallback(async (path: string, method = 'GET', body?: unknown) => {
-    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     if (!response.ok) throw Error(result.error?.message || 'No se pudo guardar el contenido.');
     return result.data;

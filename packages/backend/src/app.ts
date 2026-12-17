@@ -284,6 +284,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
   });
 
+  // Un cuerpo vacío con `Content-Type: application/json` (p. ej. un DELETE
+  // enviado por un cliente web que fija la cabecera siempre) es válido y se
+  // trata como `{}` en lugar de responder 400 FST_ERR_CTP_EMPTY_JSON_BODY.
+  fastify.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    const raw = typeof body === 'string' ? body : body.toString('utf8');
+    if (raw.trim() === '') return done(null, {});
+    return fastify.getDefaultJsonParser('error', 'error')(request, raw, done);
+  });
+
   await setupRoutes(fastify);
   // Enable only after the checkout intent migration is deployed.
   if (process.env.WINGSLAB_CHECKOUT_RESERVATION_SWEEP === 'true') {
