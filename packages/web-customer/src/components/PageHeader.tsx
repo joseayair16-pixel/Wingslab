@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { MouseEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import officialWordmark from '../assets/wingslab-wordmark.png';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
@@ -15,7 +16,7 @@ export function PageHeader({
   backLabel?: string;
   showBack?: boolean;
   backReplace?: boolean;
-  onBack?: () => void;
+  onBack?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
     <header className="wl-page-header">

@@ -19,7 +19,7 @@ jest.mock('./notification.service', () => ({
 }));
 jest.mock('./loyalty-runtime.service', () => ({ readProgram: jest.fn(), reconcileLoyalty: jest.fn() }));
 
-import { sendCampaign } from './restaurant-marketing.service';
+import { deleteCampaign, sendCampaign } from './restaurant-marketing.service';
 
 const campaign = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -56,7 +56,6 @@ beforeEach(() => {
     orders: [],
     user: {
       id: 'user-1',
-      marketingConsent: { enabled: true, grantedAt: new Date('2026-11-30T00:00:00.000Z'), revokedAt: null },
       pushSubscriptions: [{ id: 'subscription-1' }],
     },
   }]);
@@ -65,14 +64,14 @@ beforeEach(() => {
   mockSendPushNotification.mockResolvedValue({ success: true, totalSent: 1, totalAttempted: 1 });
 });
 
-test('sends only to an active subscription with current explicit marketing consent', async () => {
+test('sends to active subscriptions based on general notification acceptance', async () => {
   const result = await sendCampaign(campaign.id);
 
   expect(mockCustomerFindMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: { user: { status: 'ACTIVE', marketingConsent: { is: { enabled: true, grantedAt: { not: null }, revokedAt: null } }, pushSubscriptions: { some: {} } } },
+    where: { user: { status: 'ACTIVE', pushSubscriptions: { some: {} } } },
   }));
   expect(mockSubscriptionFindFirst).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 'subscription-1', userId: 'user-1', user: { status: 'ACTIVE', marketingConsent: { is: { enabled: true, grantedAt: { not: null }, revokedAt: null } } } },
+    where: { id: 'subscription-1', userId: 'user-1', user: { status: 'ACTIVE' } },
   }));
   expect(mockSendPushNotification).toHaveBeenCalledWith('user-1', expect.objectContaining({
     title: campaign.title,
@@ -89,4 +88,21 @@ test('does not send or mutate campaign state if Web Push is unavailable', async 
 
   expect(mockSendPushNotification).not.toHaveBeenCalled();
   expect(mockTransaction).not.toHaveBeenCalled();
+});
+
+
+test('deletes a cancelled campaign from the history', async () => {
+  mockState.value = JSON.stringify([{ ...campaign, status: 'CANCELLED' }]);
+
+  await expect(deleteCampaign(campaign.id)).resolves.toEqual({ id: campaign.id });
+
+  expect(JSON.parse(mockState.value)).toEqual([]);
+});
+
+test('does not delete a campaign while it is sending', async () => {
+  const sending = [{ ...campaign, status: 'SENDING' }];
+  mockState.value = JSON.stringify(sending);
+
+  await expect(deleteCampaign(campaign.id)).rejects.toMatchObject({ code: 'CAMPAIGN_SENDING', statusCode: 409 });
+  expect(JSON.parse(mockState.value)).toEqual(sending);
 });

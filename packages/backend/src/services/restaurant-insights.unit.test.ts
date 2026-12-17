@@ -40,12 +40,11 @@ test('today report uses its supplied local-day start instead of a rolling 24 hou
   expect(report.period.from).toBe(start.toISOString());
   expect(report.salesTrend.reduce((sum, bucket) => sum + bucket.sales, 0)).toBe(50);
 });
-test('campaign audience requires accepted notifications and respects segments', () => {
+test('campaign audience requires active notifications and respects segments', () => {
   const customers: any[] = [
-    { createdAt: now, orders: [{ createdAt: now }], pushSubscriptions: [{}], marketingConsent: true, fcmTokens: [] },
-    { createdAt: now, orders: Array.from({ length: 3 }, (_, i) => ({ createdAt: new Date(+now - i * 86400000) })), pushSubscriptions: [{}], marketingConsent: true, fcmTokens: [{}] },
-    { createdAt: now, orders: [{ createdAt: new Date(+now - 60 * 86400000) }], pushSubscriptions: [{}], marketingConsent: true, fcmTokens: [] },
-    { createdAt: now, orders: [{ createdAt: now }], pushSubscriptions: [{}], marketingConsent: false, fcmTokens: [{}] },
+    { createdAt: now, orders: [{ createdAt: now }], pushSubscriptions: [{}], marketingConsent: false, fcmTokens: [] },
+    { createdAt: now, orders: Array.from({ length: 3 }, (_, i) => ({ createdAt: new Date(+now - i * 86400000) })), pushSubscriptions: [{}], fcmTokens: [{}] },
+    { createdAt: now, orders: [{ createdAt: new Date(+now - 60 * 86400000) }], pushSubscriptions: [{}], fcmTokens: [] },
     { createdAt: now, orders: [{ createdAt: now }], pushSubscriptions: [], marketingConsent: true, fcmTokens: [] },
   ];
   expect(filterCampaignAudience(customers, 'subscribed', now)).toHaveLength(3);

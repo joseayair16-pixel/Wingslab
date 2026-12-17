@@ -10,8 +10,13 @@ export default function CardPaymentResultModal() {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const next = takeCardPaymentResult();
-    if (next) setResult(next);
+    const sync = () => {
+      const next = takeCardPaymentResult();
+      if (next) setResult(next);
+    };
+    sync();
+    window.addEventListener('wl:card-payment-result', sync);
+    return () => window.removeEventListener('wl:card-payment-result', sync);
   }, []);
 
   useEffect(() => {

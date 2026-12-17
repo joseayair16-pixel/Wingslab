@@ -1,9 +1,8 @@
-import { WINGSLAB_BUSINESS } from '@sadel/shared';
 import { PageHeader } from '../../../components/PageHeader';
 import { CardPaymentLoading } from './CardPaymentLoading';
 
 export default function LoadingCardPayment() {
-  const back = `/restaurantes/${encodeURIComponent(WINGSLAB_BUSINESS.restaurantId)}?checkout=true`;
+  const back = '/?checkout=true';
   return (
     <main className="wl-page-shell min-h-[100dvh]">
       <PageHeader backHref={back} backLabel="Volver" backReplace />

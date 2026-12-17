@@ -9,7 +9,7 @@ import { urlToKey, deleteImages } from '../services/storage.service';
 import { buildRestaurantInsights } from '../services/restaurant-insights';
 import { calendarReportRange } from '../services/report-calendar';
 import { RESTAURANT_ID } from '../config/single-restaurant';
-import { audienceCount, cancelCampaign, createCampaign, duplicateCampaign, getLoyaltyConfiguration, listCampaigns, prepareCampaign, saveLoyaltyConfiguration, sendCampaign, updateCampaign } from '../services/restaurant-marketing.service';
+import { audienceCount, cancelCampaign, createCampaign, deleteCampaign, duplicateCampaign, getLoyaltyConfiguration, listCampaigns, prepareCampaign, saveLoyaltyConfiguration, sendCampaign, updateCampaign } from '../services/restaurant-marketing.service';
 import { isVapidConfigured } from '../services/notification.service';
 import { previewInPerson, quoteInPerson, recentVisits, registerInPerson, registerInPersonStamp, voidInPerson } from '../services/loyalty-inperson.service';
 import { listManualReviewPayments, listManualReviewPaymentsPage, manualReviewDecisionSchema, resolveManualReviewPayment } from '../services/checkout-manual-review';
@@ -507,6 +507,10 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       if (!params.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_ID', message: 'Campaña no válida.' } });
       try { return reply.send({ success: true, data: await sendCampaign(params.data.id) }); }
       catch (error: any) { return reply.status(error.statusCode || 400).send({ success: false, error: { code: error.code || 'CAMPAIGN_SEND_FAILED', message: error.message || 'No se pudo enviar la campaña.' } }); }
+    });
+    restaurant.delete('/restaurant-panel/campanas/:id', async (request, reply) => {
+      const params = z.object({ id: z.string().uuid() }).safeParse(request.params); if (!params.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_ID', message: 'Campaña no válida.' } });
+      try { return reply.send({ success: true, data: await deleteCampaign(params.data.id) }); } catch (error: any) { return reply.status(error.statusCode || 400).send({ success: false, error: { code: error.code || 'CAMPAIGN_DELETE_FAILED', message: error.message } }); }
     });
     restaurant.post('/restaurant-panel/campanas/:id/cancelar', async (request, reply) => {
       const params = z.object({ id: z.string().uuid() }).safeParse(request.params); if (!params.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_ID', message: 'Campaña no válida.' } });

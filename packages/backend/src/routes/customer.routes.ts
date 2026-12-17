@@ -372,25 +372,6 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       return reply.send({ success: true, data: quote });
     });
 
-    customerPanel.get('/customer/marketing-consent', async (request, reply) => {
-      const user = getAuthenticatedUser(request);
-      const consent = await prisma.marketingConsent.findUnique({ where: { userId: user.sub }, select: { enabled: true, grantedAt: true, revokedAt: true } });
-      return reply.send({ success: true, data: consent || { enabled: false, grantedAt: null, revokedAt: null } });
-    });
-
-    customerPanel.put('/customer/marketing-consent', async (request, reply) => {
-      const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body);
-      if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_CONSENT', message: 'Indica si autorizas o revocas las campañas comerciales.' } });
-      const user = getAuthenticatedUser(request), now = new Date();
-      const consent = await prisma.marketingConsent.upsert({
-        where: { userId: user.sub },
-        create: { userId: user.sub, enabled: parsed.data.enabled, grantedAt: parsed.data.enabled ? now : null, revokedAt: parsed.data.enabled ? null : now },
-        update: { enabled: parsed.data.enabled, ...(parsed.data.enabled ? { grantedAt: now, revokedAt: null } : { revokedAt: now }) },
-        select: { enabled: true, grantedAt: true, revokedAt: true },
-      });
-      return reply.send({ success: true, data: consent });
-    });
-
     customerPanel.get('/customer/profile', async (request, reply) => {
       const user = getAuthenticatedUser(request);
       const customer = await prisma.customer.findUnique({

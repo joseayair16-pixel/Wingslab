@@ -61,13 +61,13 @@ export function buildRestaurantInsights(orders: InsightOrder[], days: number, no
 }
 
 export type CampaignSegment = 'subscribed' | 'new' | 'frequent' | 'inactive';
-export function filterCampaignAudience<T extends { createdAt: Date | string; orders: Array<{ createdAt: Date | string }>; pushSubscriptions: unknown[]; marketingConsent: boolean; fcmTokens?: unknown[] }>(
+export function filterCampaignAudience<T extends { createdAt: Date | string; orders: Array<{ createdAt: Date | string }>; pushSubscriptions: unknown[]; fcmTokens?: unknown[] }>(
   customers: T[], segment: CampaignSegment, now = new Date()) {
   const since30 = now.getTime() - 30 * 86400000, since90 = now.getTime() - 90 * 86400000;
   return customers.filter(customer => {
-    // Device permission and commercial consent are separate, explicit choices.
-    // Campaigns currently dispatch Web Push only.
-    if (!customer.marketingConsent || !customer.pushSubscriptions.length) return false;
+    // Accepting notifications in general is the opt-in for order notices and
+    // restaurant promotions. Campaigns currently dispatch Web Push only.
+    if (!customer.pushSubscriptions.length) return false;
     const dates = customer.orders.map(o => new Date(o.createdAt).getTime());
     const last = dates.length ? Math.max(...dates) : 0;
     if (segment === 'new') return dates.length === 1 && dates[0] >= since30;

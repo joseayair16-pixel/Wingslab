@@ -11,12 +11,13 @@ import { fetchCardPaymentConfig, isCardPaymentEnabled } from '../../../lib/card-
 import { scheduledTimeError } from '../../../lib/scheduled-order';
 import { restaurantAvailabilityValidationMessage } from '../../../lib/checkout-validation';
 import { clearLegacyCheckoutProfile, readCheckoutProfile, writeCheckoutProfile } from '../../../lib/checkout-profile-storage';
+import { customerLocationFromCoordinates, readCustomerLocation, writeCustomerLocation, type CustomerLocation } from '../../../lib/customer-location';
+import { isNativePlatform, nativeGetCurrentPosition } from '../../../lib/native';
 import { giftExtrasCents, isGiftSelectionCurrent, loyaltySelectionNeedsReview } from '../../../lib/loyaltyGift';
 import { CustomerNavigation } from '../../../components/CustomerNavigation';
 import { CartIcon } from '../../../components/CartIcon';
 
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
 import { AuthUser, clearStoredSession, readStoredSession, requestJson, submitReview, getOrderStatusLabel, isRestaurant, ApiRequestError, isSessionInvalidError, setGlobalSessionExpiredHandler, forceSessionExpired, logoutStoredSession } from '@sadel/shared';
 import { installSocketRecovery } from '../../../../../shared/src/socket-recovery';
 import { MenuPromotions } from '../../../components/MenuPromotions';
@@ -37,7 +38,8 @@ import { cartOwnerForUser } from '../../../lib/cart-owner';
 import { finishCartRecovery, inspectCartRecovery, type RecoverySession } from '../../../lib/cart-recovery';
 import { LoyaltyOfferLine, LoyaltyOfferModal } from '../../../components/LoyaltyOffer';
 import ImageZoomLightbox from '../../../components/ImageZoomLightbox';
-import { setCardCheckoutDraft } from '../../../lib/card-checkout-draft';
+import { setCardCheckoutDraft, type CardCheckoutDraft } from '../../../lib/card-checkout-draft';
+import CardPaymentCheckout from '../../../components/CardPaymentCheckout';
 import SavedCardSelector from '../../../components/SavedCardSelector';
 import type { SavedCard } from '../../../lib/savedCards';
 import { createPlacesSource, fetchSelectedPlaceFields } from '../../../lib/places';
@@ -861,7 +863,6 @@ export default function RestaurantPage({
   // 'desenvuelven' con use() (un solo resultado, estable entre renders).
   const urlParams = { restaurantId: WINGSLAB_BUSINESS.restaurantId };
   const urlSearchParams = searchParams ? use(searchParams) : undefined;
-  const router = useRouter();
   const [apiBase, setApiBase] = useState(defaultApiBase);
   const [cardPaymentsEnabled, setCardPaymentsEnabled] = useState(false);
   const [token, setToken] = useState('');
@@ -1240,6 +1241,7 @@ export default function RestaurantPage({
   }, []);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(() => urlSearchParams?.checkout === 'true');
+  const [cardCheckoutDraft, setCardCheckoutDraftState] = useState<CardCheckoutDraft | null>(null);
   const [showCardSessionNotice, setShowCardSessionNotice] = useState(() => urlSearchParams?.cardNotice === 'unavailable');
   const cardSessionNoticeRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -1484,6 +1486,69 @@ export default function RestaurantPage({
       setCheckoutForm(current => ({ ...current, ...saved }));
     }
   }, [checkoutOwner]);
+
+  // Ubicación real del comensal para calcular la distancia de entrega. Antes
+  // solo se leía localStorage.userLocation (que esta app nunca escribía) y se
+  // caía al Zócalo por defecto del formulario, mostrando distancias falsas.
+  const [customerLocation, setCustomerLocation] = useState<CustomerLocation | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const storage = window.localStorage;
+    const stored = readCustomerLocation(storage);
+    if (stored) setCustomerLocation(stored);
+
+    function applyPosition(position: GeolocationPosition) {
+      if (cancelled) return;
+      const coords = customerLocationFromCoordinates(position.coords.latitude, position.coords.longitude);
+      if (!coords) return;
+      const accuracy = position.coords.accuracy;
+      const next: CustomerLocation = {
+        ...coords,
+        ...(Number.isFinite(accuracy) ? { accuracy } : {}),
+        address: stored?.address || 'Ubicación actual',
+        ts: Date.now(),
+      };
+      writeCustomerLocation(storage, next);
+      setCustomerLocation(next);
+    }
+
+    async function resolveLocation() {
+      if (isNativePlatform()) {
+        try {
+          const position = await nativeGetCurrentPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+          if (position) {
+            applyPosition(position);
+            return;
+          }
+        } catch { /* Respaldo con el navegador. */ }
+      }
+      if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+      // Si ya hay una ubicación guardada, solo se refresca cuando el permiso
+      // ya fue concedido (no volver a pedirlo en cada carga).
+      if (typeof navigator.permissions?.query === 'function') {
+        try {
+          const permission = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+          if (permission.state === 'denied') return;
+          if (permission.state === 'prompt' && stored) return;
+        } catch { /* iOS Safari no soporta permissions.query. */ }
+      }
+
+      await new Promise<void>((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            applyPosition(position);
+            resolve();
+          },
+          () => resolve(),
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+        );
+      });
+    }
+
+    void resolveLocation();
+    return () => { cancelled = true; };
+  }, []);
 
   const openProductPreview = useCallback((product: CustomerProduct) => {
     const imgs = product.images?.length ? product.images : product.image ? [product.image] : [];
@@ -2466,7 +2531,7 @@ export default function RestaurantPage({
   }, [apiBase, sessionUser?.id, token]);
 
   useEffect(() => {
-    if (!isCheckoutOpen || showMaxCashModal || showGpsCashModal || deliveryErrorModal || locationNotice || isPushReminderModalOpen || showCardSessionNotice || transientNotice) {
+    if (!isCheckoutOpen || cardCheckoutDraft || showMaxCashModal || showGpsCashModal || deliveryErrorModal || locationNotice || isPushReminderModalOpen || showCardSessionNotice || transientNotice) {
       return;
     }
 
@@ -2480,7 +2545,7 @@ export default function RestaurantPage({
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
     };
-  }, [closeCheckout, isCheckoutOpen, showMaxCashModal, showGpsCashModal, deliveryErrorModal, locationNotice, isPushReminderModalOpen, showCardSessionNotice, transientNotice]);
+  }, [closeCheckout, isCheckoutOpen, cardCheckoutDraft, showMaxCashModal, showGpsCashModal, deliveryErrorModal, locationNotice, isPushReminderModalOpen, showCardSessionNotice, transientNotice]);
 
   useEffect(() => {
     if (locationNotice && locationNoticeRef.current && !locationNoticeRef.current.open) {
@@ -2626,7 +2691,7 @@ export default function RestaurantPage({
   }, [isCheckoutOpen, isAddingNewAddress, newAddressStep, showMapForAddress, checkoutForm.latitude, checkoutForm.longitude, teardownCheckoutMap]);
 
   useEffect(() => {
-    if (!isCheckoutOpen || !token) return;
+    if (!token) return;
     let cancelled = false;
     const generation = checkoutGeneration.current;
 
@@ -2677,7 +2742,7 @@ export default function RestaurantPage({
 
     loadAddresses();
     return () => { cancelled = true; };
-  }, [isCheckoutOpen, token, apiBase, checkoutOwner]);
+  }, [token, apiBase, checkoutOwner]);
 
   useEffect(() => {
     const shouldLockScroll = isCartOpen || isCheckoutOpen;
@@ -2849,57 +2914,23 @@ export default function RestaurantPage({
   const distanceKm = useMemo(() => {
     if (!restaurant || !restaurant.latitude || !restaurant.longitude) return null;
 
-    let customerLat = NaN;
-    let customerLng = NaN;
-
-    // Si el checkout no está abierto, usamos por defecto la ubicación activa del usuario (userLocation).
-    if (!isCheckoutOpen) {
-      if (typeof window !== 'undefined') {
-        try {
-          const locStr = window.localStorage.getItem('userLocation');
-          if (locStr) {
-            const loc = JSON.parse(locStr);
-            if (loc && loc.latitude && loc.longitude) {
-              customerLat = loc.latitude;
-              customerLng = loc.longitude;
-            }
-          }
-        } catch (e) {}
-      }
-    }
-
-    // Si está en el proceso de checkout o no se encontró la ubicación activa en localStorage,
-    // usamos las coordenadas del formulario/perfil guardado.
-    if (isNaN(customerLat) || isNaN(customerLng)) {
-      customerLat = parseFloat(checkoutForm.latitude);
-      customerLng = parseFloat(checkoutForm.longitude);
-    }
-
-    // Si las coordenadas resultantes son las del Zócalo (por defecto), intentamos rellenar con userLocation
-    if (customerLat === 19.4326 && customerLng === -99.1332) {
-      if (typeof window !== 'undefined') {
-        try {
-          const locStr = window.localStorage.getItem('userLocation');
-          if (locStr) {
-            const loc = JSON.parse(locStr);
-            if (loc && loc.latitude && loc.longitude) {
-              customerLat = loc.latitude;
-              customerLng = loc.longitude;
-            }
-          }
-        } catch (e) {}
-      }
-    }
-
-    if (isNaN(customerLat) || isNaN(customerLng)) return null;
+    // Coordenadas reales del formulario (dirección guardada o elegida). El
+    // Zócalo centinela se descarta para no mostrar distancias falsas.
+    const formLocation = customerLocationFromCoordinates(checkoutForm.latitude, checkoutForm.longitude);
+    // Durante checkout manda la dirección de entrega elegida; fuera de él,
+    // la ubicación activa del comensal (GPS guardado) y luego la dirección.
+    const origin = isCheckoutOpen
+      ? (formLocation ?? customerLocation)
+      : (customerLocation ?? formLocation);
+    if (!origin) return null;
 
     return calculateHaversineDistance(
-      customerLat,
-      customerLng,
+      origin.latitude,
+      origin.longitude,
       restaurant.latitude,
       restaurant.longitude
     );
-  }, [restaurant, checkoutForm.latitude, checkoutForm.longitude, isCheckoutOpen]);
+  }, [restaurant, checkoutForm.latitude, checkoutForm.longitude, isCheckoutOpen, customerLocation]);
 
   // Envío dinámico recalculado con la distancia efectiva (dirección de entrega real
   // durante el checkout), usando la misma fórmula que el backend. El preview del
@@ -3860,10 +3891,12 @@ function triggerHaptic(pattern: number | number[] = 10) {
         },
       } : {}),
     };
-    setCardCheckoutDraft({ body, userId: sessionUser.id, restaurantId: urlParams.restaurantId, cartSnapshot: paymentCartSnapshot, savedCard: selectedSavedCard, savedCardsAvailable });
-    // Keep the checkout visible until the payment route replaces it. Closing it
-    // first exposes the storefront between the two screens on slower devices.
-    startCardPaymentTransition(() => router.push('/pago/tarjeta'));
+    const draft: CardCheckoutDraft = { body, userId: sessionUser.id, restaurantId: urlParams.restaurantId, cartSnapshot: paymentCartSnapshot, savedCard: selectedSavedCard, savedCardsAvailable };
+    setCardCheckoutDraft(draft);
+    // El pago se monta dentro del mismo documento: una navegación completa
+    // (recarga, caché de Amplify o PWA) perdería el borrador en memoria y
+    // devolvería al checkout con cardNotice=unavailable.
+    startCardPaymentTransition(() => setCardCheckoutDraftState(draft));
   }
 
   async function createOrder() {
@@ -4280,7 +4313,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
   return (
     <main
       className="wl-storefront min-h-[100dvh] text-neutral-900"
-      data-order-overlay={isCartOpen || isCheckoutOpen || !!customizingProduct || showAuthModal || isPushReminderModalOpen ? 'open' : undefined}
+      data-order-overlay={isCartOpen || isCheckoutOpen || !!customizingProduct || showAuthModal || isPushReminderModalOpen || !!cardCheckoutDraft ? 'open' : undefined}
     >
       {showCardSessionNotice && (
         <dialog
@@ -5235,7 +5268,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
         onApply={applyLoyalty}
       />}
 
-      <div ref={checkoutLayerRef} aria-hidden={!isCheckoutOpen} inert={!isCheckoutOpen} className={`wl-checkout-layer fixed inset-0 z-50 transition-opacity duration-300 ${isCheckoutOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+      <div ref={checkoutLayerRef} aria-hidden={!isCheckoutOpen || !!cardCheckoutDraft} inert={!isCheckoutOpen || !!cardCheckoutDraft} className={`wl-checkout-layer fixed inset-0 z-50 transition-opacity duration-300 ${isCheckoutOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
         <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={closeCheckout} />
         <div
           ref={checkoutRef}
@@ -6796,10 +6829,10 @@ function triggerHaptic(pattern: number | number[] = 10) {
                       {promotion.multi && <small className="wl-featured-saving">Ahorra {formatCurrency((product.discountPrice ?? product.price) * ((product.promoBuyQuantity ?? 0) - (product.promoPayQuantity ?? 0)))}</small>}
                       {quantity > 0 ? (
                         <span className="wl-featured-quantity" aria-label={`${quantity} de ${product.name} en el carrito`}>
-                          <button type="button" aria-label={productItems.length > 1 ? `Abrir carrito para quitar una variante de ${product.name}` : `Quitar uno de ${product.name}`} disabled={!cartFlowReady} onClick={() => {
+                          <button type="button" aria-label={productItems.length > 1 ? `Abrir carrito para quitar una variante de ${product.name}` : quantity === 1 ? `Eliminar ${product.name} del carrito` : `Quitar uno de ${product.name}`} disabled={!cartFlowReady} onClick={() => {
                             if (productItems.length > 1) setIsCartOpen(true);
                             else decreaseQuantityForProduct(product.id);
-                          }}><Minus aria-hidden="true" /></button>
+                          }}>{quantity === 1 ? <Trash2 aria-hidden="true" /> : <Minus aria-hidden="true" />}</button>
                           <span aria-live="polite">{quantity}</span>
                           <button type="button" aria-label={`Agregar otro ${product.name}`} disabled={!available || !cartFlowReady} onClick={() => addToCart(product)}><Plus aria-hidden="true" /></button>
                         </span>
@@ -6948,11 +6981,11 @@ function triggerHaptic(pattern: number | number[] = 10) {
         )}
 
         {restaurant && (
-          <div className="border-t border-black/5 pt-8 pb-4 mt-8">
-            <p className="text-center text-sm font-semibold text-neutral-500 mb-4">
-              Síguenos en redes sociales
+          <div className="wl-social-footer">
+            <p className="wl-social-title">
+              Síguenos en nuestras redes sociales
             </p>
-            <div className="flex items-center justify-center gap-4 min-h-[48px]">
+            <div className="wl-social-links">
               {restaurant.instagram && (
                 <a
                   href={restaurant.instagram}
@@ -7775,6 +7808,36 @@ function triggerHaptic(pattern: number | number[] = 10) {
             </div>
           </div>
         </dialog>
+      )}
+
+      {cardCheckoutDraft && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pago con tarjeta"
+          className="fixed inset-0 z-[200] overflow-y-auto overscroll-contain bg-white text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+        >
+          <CardPaymentCheckout
+            draft={cardCheckoutDraft}
+            backHref="/?checkout=true"
+            onBack={(event) => {
+              event.preventDefault();
+              setCardCheckoutDraft(null);
+              setCardCheckoutDraftState(null);
+              window.dispatchEvent(new Event('wl:refresh-saved-cards'));
+            }}
+            onUnavailable={() => {
+              setCardCheckoutDraft(null);
+              setCardCheckoutDraftState(null);
+              setShowCardSessionNotice(true);
+            }}
+            onVerified={() => {
+              setCardCheckoutDraftState(null);
+              closeCheckout();
+              setIsCartOpen(false);
+            }}
+          />
+        </div>
       )}
     </main>
   );

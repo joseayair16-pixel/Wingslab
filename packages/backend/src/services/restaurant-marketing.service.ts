@@ -37,22 +37,21 @@ export async function listCampaigns(): Promise<Campaign[]> {
 }
 export async function audienceCount(segment: CampaignSegment, now = new Date()): Promise<number> {
   const customers = await prisma.customer.findMany({
-    where: { user: { status: 'ACTIVE', marketingConsent: { is: { enabled: true, grantedAt: { not: null }, revokedAt: null } }, pushSubscriptions: { some: {} } } },
+    where: { user: { status: 'ACTIVE', pushSubscriptions: { some: {} } } },
     select: { createdAt: true, orders: { where: { restaurantId: RESTAURANT_ID, status: { in: ['DELIVERED', 'COMPLETED', 'PICKED_UP'] } }, select: { createdAt: true } },
-      user: { select: { marketingConsent: { select: { enabled: true, grantedAt: true, revokedAt: true } }, pushSubscriptions: { select: { id: true, updatedAt: true } } } } },
+      user: { select: { pushSubscriptions: { select: { id: true, updatedAt: true } } } } },
   });
   return filterCampaignAudience(customers.map(c => ({ createdAt: c.createdAt, orders: c.orders,
-    marketingConsent: c.user.marketingConsent?.enabled === true && !!c.user.marketingConsent.grantedAt && c.user.marketingConsent.revokedAt === null,
     pushSubscriptions: c.user.pushSubscriptions })), segment, now).length;
 }
 async function campaignRecipients(segment: CampaignSegment, now = new Date()) {
   const customers = await prisma.customer.findMany({
-    where: { user: { status: 'ACTIVE', marketingConsent: { is: { enabled: true, grantedAt: { not: null }, revokedAt: null } }, pushSubscriptions: { some: {} } } },
+    where: { user: { status: 'ACTIVE', pushSubscriptions: { some: {} } } },
     select: { id: true, createdAt: true, orders: { where: { restaurantId: RESTAURANT_ID, status: { in: ['DELIVERED', 'COMPLETED', 'PICKED_UP'] } }, select: { createdAt: true } },
-      user: { select: { id: true, marketingConsent: { select: { enabled: true, grantedAt: true, revokedAt: true } }, pushSubscriptions: { select: { id: true } } } } },
+      user: { select: { id: true, pushSubscriptions: { select: { id: true } } } } },
   });
   const eligible = new Set(filterCampaignAudience(customers.map(c => ({ id: c.id, userId: c.user.id, createdAt: c.createdAt,
-    orders: c.orders, marketingConsent: c.user.marketingConsent?.enabled === true && !!c.user.marketingConsent.grantedAt && c.user.marketingConsent.revokedAt === null,
+    orders: c.orders,
     pushSubscriptions: c.user.pushSubscriptions })), segment, now).map(c => c.id));
   return customers.filter(c => eligible.has(c.id)).flatMap(c => c.user.pushSubscriptions.map(subscription => ({ userId: c.user.id, subscriptionId: subscription.id })));
 }
@@ -104,7 +103,7 @@ export async function prepareCampaign(id: string): Promise<Campaign> {
     if (!['DRAFT', 'SCHEDULED'].includes(list[index].status)) throw Object.assign(new Error('La campaña ya fue procesada.'), { statusCode: 409, code: 'CAMPAIGN_LOCKED' });
     if (list[index].scheduledAt && new Date(list[index].scheduledAt) > new Date()) throw Object.assign(new Error('La campaña todavía no alcanza su fecha programada.'), { statusCode: 409, code: 'CAMPAIGN_NOT_DUE' });
     const count = await audienceCount(list[index].segment);
-    if (!count) throw Object.assign(new Error('No hay clientes con consentimiento comercial y Web Push vigente en este segmento.'), { statusCode: 409, code: 'EMPTY_CAMPAIGN_AUDIENCE' });
+    if (!count) throw Object.assign(new Error('No hay clientes con notificaciones activas en este segmento.'), { statusCode: 409, code: 'EMPTY_CAMPAIGN_AUDIENCE' });
     if (!isVapidConfigured()) throw Object.assign(new Error('Web Push no está configurado en este entorno.'), { statusCode: 503, code: 'PUSH_PROVIDER_NOT_CONFIGURED' });
     list[index] = { ...list[index], status: 'DRAFT', recipientCount: count, blockedReason: null, updatedAt: new Date().toISOString() };
     await writeSetting(tx, CAMPAIGNS_KEY, list); return list[index];
@@ -118,7 +117,7 @@ export async function sendCampaign(id: string): Promise<Campaign> {
     throw Object.assign(new Error('La campaña todavía no alcanza su fecha programada.'), { statusCode: 409, code: 'CAMPAIGN_NOT_DUE' });
   }
   const recipients = await campaignRecipients(initial.segment);
-  if (!recipients.length) throw Object.assign(new Error('No hay clientes con consentimiento comercial y Web Push vigente en este segmento.'), { statusCode: 409, code: 'EMPTY_CAMPAIGN_AUDIENCE' });
+  if (!recipients.length) throw Object.assign(new Error('No hay clientes con notificaciones activas en este segmento.'), { statusCode: 409, code: 'EMPTY_CAMPAIGN_AUDIENCE' });
   const claimed = await withSettingLock(CAMPAIGNS_KEY, async (tx, current) => {
     const list: Campaign[] = Array.isArray(current) ? current : [], index = list.findIndex(c => c.id === id);
     if (index < 0) throw Object.assign(new Error('Campaña no encontrada.'), { statusCode: 404, code: 'CAMPAIGN_NOT_FOUND' });
@@ -135,11 +134,11 @@ export async function sendCampaign(id: string): Promise<Campaign> {
   let sent = 0, failed = 0;
   for (const recipient of recipients) {
     // Recheck the user and exact subscription just before delivery so revocation
-    // or unsubscribe after audience calculation prevents a commercial push.
+    // or revoke notifications after audience calculation prevents a commercial push.
     let current: { id: string } | null;
     try {
       current = await prisma.pushSubscription.findFirst({
-        where: { id: recipient.subscriptionId, userId: recipient.userId, user: { status: 'ACTIVE', marketingConsent: { is: { enabled: true, grantedAt: { not: null }, revokedAt: null } } } },
+        where: { id: recipient.subscriptionId, userId: recipient.userId, user: { status: 'ACTIVE' } },
         select: { id: true },
       });
     } catch {
@@ -165,6 +164,16 @@ export async function sendCampaign(id: string): Promise<Campaign> {
     list[index] = { ...list[index], status, recipientCount: sent + failed, blockedReason: null,
       metrics: { ...list[index].metrics, sent, failed, opened: null, conversions: null, measurement: 'web_push' }, updatedAt: new Date().toISOString() };
     await writeSetting(tx, CAMPAIGNS_KEY, list); return list[index];
+  });
+}
+export async function deleteCampaign(id: string): Promise<{ id: string }> {
+  return withSettingLock(CAMPAIGNS_KEY, async (tx, current) => {
+    const list: Campaign[] = Array.isArray(current) ? current : [];
+    const campaign = list.find(c => c.id === id);
+    if (!campaign) throw Object.assign(new Error('Campaña no encontrada.'), { statusCode: 404, code: 'CAMPAIGN_NOT_FOUND' });
+    if (campaign.status === 'SENDING') throw Object.assign(new Error('No se puede eliminar una campaña mientras se está enviando.'), { statusCode: 409, code: 'CAMPAIGN_SENDING' });
+    await writeSetting(tx, CAMPAIGNS_KEY, list.filter(c => c.id !== id));
+    return { id };
   });
 }
 export async function cancelCampaign(id: string): Promise<Campaign> {

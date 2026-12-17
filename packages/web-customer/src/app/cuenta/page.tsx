@@ -25,59 +25,10 @@ const storageKey = 'sadel.customer';
 function OrderNotificationSettings({ token }: { token: string }) {
   const { isSubscribed, subscribe, needsIosInstall, pushSupportIssue, permissionDenied } = usePushNotifications();
 
-  return <section className="wl-profile-card p-4" aria-label="Notificaciones de pedidos">
-    <h2 className="font-bold">Notificaciones de pedidos</h2>
-    <p className="mt-1 text-sm" role="status">{isSubscribed ? 'Activadas en este dispositivo.' : permissionDenied ? 'Permiso bloqueado. Actívalo en Ajustes → Notificaciones para recibir los avisos.' : needsIosInstall ? 'Añade WingsLab a la pantalla de inicio y ábrelo desde allí para activar los avisos.' : pushSupportIssue || 'Recibe avisos de tus pedidos aunque no tengas WingsLab abierto.'}</p>
+  return <section className="wl-profile-card p-4" aria-label="Notificaciones">
+    <h2 className="font-bold">Notificaciones</h2>
+    <p className="mt-1 text-sm" role="status">{isSubscribed ? 'Activadas en este dispositivo. Recibirás avisos de tus pedidos, ofertas y promociones.' : permissionDenied ? 'Permiso bloqueado. Actívalo en Ajustes → Notificaciones para recibir los avisos.' : needsIosInstall ? 'Añade WingsLab a la pantalla de inicio y ábrelo desde allí para activar los avisos.' : pushSupportIssue || 'Recibe avisos de tus pedidos, ofertas y promociones aunque no tengas WingsLab abierto.'}</p>
     {!isSubscribed && !needsIosInstall && !pushSupportIssue && !permissionDenied && <PushActivationButton activate={() => subscribe(token)} className="wl-profile-add mt-2 min-h-11" />}
-  </section>;
-}
-
-function MarketingConsentSettings({ apiBase, token }: { apiBase: string; token: string }) {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void requestJson<{ data?: { enabled?: boolean } }>({ apiBase, path: '/customer/marketing-consent', token })
-      .then(result => { if (active) setEnabled(result.data?.enabled === true); })
-      .catch(() => { if (active) setError('No se pudo consultar tu preferencia. Intenta de nuevo.'); });
-    return () => { active = false; };
-  }, [apiBase, token, attempt]);
-  const update = async (next: boolean) => {
-    if (busy) return;
-    setBusy(true); setError('');
-    try {
-      const result = await requestJson<{ data?: { enabled?: boolean } }>({
-        apiBase, path: '/customer/marketing-consent', token,
-        options: { method: 'PUT', body: JSON.stringify({ enabled: next }) },
-      });
-      setEnabled(result.data?.enabled === true);
-    } catch {
-      setError('No se pudo guardar tu preferencia. Intenta de nuevo.');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <section className="wl-profile-card p-4" aria-label="Preferencias de promociones">
-    <div className="wl-marketing-consent-head">
-      <h2 className="font-bold">Ofertas y promociones</h2>
-      {enabled === null && !error
-        ? <span className="wl-marketing-consent-loading" role="status">Cargando…</span>
-        : enabled !== null && <button
-          type="button"
-          className="wl-marketing-consent-toggle"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Recibir ofertas y promociones"
-          disabled={busy}
-          onClick={() => void update(!enabled)}
-        >
-          <span>{busy ? 'Guardando…' : enabled ? 'Activadas' : 'Desactivadas'}</span>
-          <span className="wl-theme-switch" aria-hidden="true"><i /></span>
-        </button>}
-    </div>
-    {error && <p className="wl-marketing-consent-error" role="alert">{error}<button type="button" disabled={busy} onClick={() => { setError(''); setEnabled(null); setAttempt(value => value + 1); }}>Reintentar</button></p>}
   </section>;
 }
 const moneyFormatter = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -729,7 +680,7 @@ export default function CustomerAccount() {
               )}
             </section>
 
-            <section className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Un pedido completado equivale a un sello. No cuentan cancelaciones ni pedidos en reparto. Puedes elegir usar el premio en la compra que completa la tarjeta o guardarlo para después.</p>{loyalty.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}<p>{loyalty.redemptionEnabled ? 'Puedes agregar o quitar la recompensa en el carrito. Solo se usa una recompensa por pedido y se valida al confirmar.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></section>
+            <section className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Ganas 1 sello por cada pedido completado. Los pedidos en camino lo suman al entregarse; los cancelados no cuentan.</p>{loyalty.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}<p>{loyalty.redemptionEnabled ? 'Puedes usar tu premio en el carrito al completar la tarjeta o guardarlo para después. Solo se aplica una recompensa por pedido.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></section>
           </>}
         </>}
         {section === 'perfil' && <>
@@ -795,7 +746,6 @@ export default function CustomerAccount() {
 
             <div className="wl-profile-side">
               {token && <OrderNotificationSettings key={user?.id} token={token} />}
-              {token && <MarketingConsentSettings apiBase={apiBase} token={token} />}
               <section className="wl-profile-card wl-profile-logout-card" aria-label="Sesión">
                 <button type="button" className="wl-profile-logout" onClick={logout}>
                   <LogOut aria-hidden="true" /> Cerrar sesión de forma segura

@@ -984,6 +984,7 @@ html.dark .wl-menu-manager-product:hover { background:var(--wl-admin-muted); }
 .wl-campaign-row-actions { display:flex; flex-wrap:wrap; gap:5px; }
 .wl-campaign-row-actions button { display:inline-flex; align-items:center; gap:4px; min-height:32px; padding:0 8px; border:1px solid var(--wl-admin-border); border-radius:8px; font-size:11px; font-weight:700; }
 .wl-campaign-row-actions button:hover { background:var(--wl-admin-muted); }
+.wl-campaign-row-actions button.is-danger { color:#b30d13; }
 .wl-campaign-send-unavailable { display:inline-flex; min-height:32px; align-items:center; padding:0 8px; border:1px solid #f1d6a6; border-radius:8px; background:#fff8e9; color:#78531b; font-size:10px; font-weight:750; }
 .wl-campaign-draft-hint { margin-top:16px; padding:11px 13px; border:1px solid var(--wl-admin-border); border-radius:11px; background:var(--wl-admin-muted); color:var(--wl-admin-secondary); font-size:11px; line-height:1.5; }
 .wl-campaign-row-actions svg { width:13px; height:13px; }

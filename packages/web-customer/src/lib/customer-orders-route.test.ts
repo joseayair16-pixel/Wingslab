@@ -5,10 +5,12 @@ const projectFile = (file: string) => fs.readFileSync(path.resolve(__dirname, '.
 describe('customer orders route', () => {
   test('verified payment returns home and offers the orders section', () => {
     const page = source('app/pago/tarjeta/page.tsx');
+    const checkout = source('components/CardPaymentCheckout.tsx');
     const modal = source('components/CardPaymentResultModal.tsx');
-    expect(page).toContain("router.replace('/')");
+    expect(page).toContain('CardPaymentCheckout');
+    expect(checkout).toContain("router.replace('/')");
     expect(modal).toContain('/cuenta#pedidos');
-    expect(page).not.toContain('href="/pedidos"');
+    expect(checkout).not.toContain('href="/pedidos"');
   });
   test('legacy /pedidos links redirect instead of returning 404', () => {
     const config = projectFile('next.config.js');
@@ -16,10 +18,18 @@ describe('customer orders route', () => {
     expect(config).toContain("destination: '/cuenta#pedidos'");
   });
   test('an unavailable card session returns to checkout with an informational dialog', () => {
-    const page = source('app/pago/tarjeta/page.tsx');
+    const checkout = source('components/CardPaymentCheckout.tsx');
     const storefront = source('app/restaurantes/[restaurantId]/Storefront.tsx');
-    expect(page).toContain('router.replace(`${back}&cardNotice=unavailable`)');
+    expect(checkout).toContain('cardNotice=unavailable');
     expect(storefront).toContain('card-session-notice-title');
     expect(storefront).toContain("url.searchParams.delete('cardNotice')");
+  });
+
+  test('card payment stays in the same document and the legacy route preserves its notice', () => {
+    const storefront = source('app/restaurantes/[restaurantId]/Storefront.tsx');
+    const legacy = source('app/restaurantes/[restaurantId]/page.tsx');
+    expect(storefront).toContain('<CardPaymentCheckout');
+    expect(storefront).not.toContain("router.push('/pago/tarjeta')");
+    expect(legacy).toContain("'cardNotice'");
   });
 });
