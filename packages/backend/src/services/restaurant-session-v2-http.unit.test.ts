@@ -102,6 +102,40 @@ describe('fachada HTTP v2 aislada', () => {
     expect(fetcher.mock.calls[0][0]).toBe('/api/orders');
   });
 
+  it('renueva antes de pedir si el token ya venció, sin marcar actividad reciente', async () => {
+    jest.spyOn(userActivity, 'hasRecentUserActivity').mockReturnValue(false);
+    const fetcher = jest.fn()
+      .mockResolvedValueOnce(reply(200, { success: true, data: { token: 'new', refreshToken: 'next' } }))
+      .mockResolvedValueOnce(reply(200));
+    const f = fixture(fetcher);
+    f.set({ generation: 'a', revision: '1', token: 'old', refresh: 'refresh-old',
+      tokenExpiresAt: Date.now() - 1 });
+    expect((await f.http.request('/orders')).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/auth/refresh');
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).activity).toBe(false);
+    expect(fetcher.mock.calls[1][0]).toBe('/api/orders');
+    expect(new Headers(fetcher.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer new');
+  });
+
+  it('comparte un solo refresh anticipado entre las cargas iniciales concurrentes', async () => {
+    jest.spyOn(userActivity, 'hasRecentUserActivity').mockReturnValue(false);
+    const gate = deferred<Response>();
+    const fetcher = jest.fn(async (url: any, init: any) => {
+      if (url === '/api/auth/refresh') return gate.promise;
+      return reply(new Headers(init.headers).get('Authorization') === 'Bearer old' ? 401 : 200);
+    });
+    const f = fixture(fetcher as any);
+    f.set({ generation: 'a', revision: '1', token: 'old', refresh: 'refresh-old',
+      tokenExpiresAt: Date.now() - 1 });
+    const requests = ['/api/orders', '/api/profile'].map(path => f.http.request(path));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(fetcher.mock.calls.filter(c => c[0] === '/api/auth/refresh')).toHaveLength(1);
+    gate.resolve(reply(200, { success: true, data: { token: 'new', refreshToken: 'next' } }));
+    expect((await Promise.all(requests)).map(response => response.status)).toEqual([200, 200]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it('comparte refresh entre 401 concurrentes y reintenta cada petición una vez', async () => {
     const gate = deferred<Response>();
     const fetcher = jest.fn(async (url: any, init: any) => {

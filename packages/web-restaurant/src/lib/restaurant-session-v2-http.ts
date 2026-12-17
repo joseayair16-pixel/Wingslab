@@ -130,9 +130,15 @@ export function createRestaurantSessionV2Http<S extends RestaurantHttpSession>(o
       return send(url(path), { ...init, headers });
     };
     let session = snapshot;
-    if (hasRecentUserActivity() && (activityRefreshDue(session.generation) ||
-        (typeof session.tokenExpiresAt === 'number' && Date.now() + 120_000 >= session.tokenExpiresAt))) {
-      if (activityRefreshDue(session.generation)) markActivityRefreshAttempt(session.generation);
+    const expiresAt = session.tokenExpiresAt;
+    const expiringSoon = typeof expiresAt === 'number' && Date.now() + 120_000 >= expiresAt;
+    // Un access token ya vencido se renueva antes de lanzar la petición para
+    // evitar 401 innecesarios al cargar el panel. Si no hay interacción
+    // reciente, el refresh viaja con activity=false y no prolonga la sesión.
+    const expired = typeof expiresAt === 'number' && Date.now() >= expiresAt;
+    const recentActivity = hasRecentUserActivity();
+    if (expired || (recentActivity && (activityRefreshDue(session.generation) || expiringSoon))) {
+      if (recentActivity && activityRefreshDue(session.generation)) markActivityRefreshAttempt(session.generation);
       const fresh = await renew(session);
       if (!fresh) throw new RestaurantSessionMissingError();
       session = fresh;
