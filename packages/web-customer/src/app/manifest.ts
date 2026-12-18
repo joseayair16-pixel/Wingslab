@@ -16,19 +16,19 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ['food', 'shopping', 'lifestyle'],
     icons: [
       {
-        src: '/wingslab-oficial-192.png?v=2',
+        src: '/wingslab-oficial-192.png?v=3',
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/wingslab-oficial-512.png?v=2',
+        src: '/wingslab-oficial-512.png?v=3',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/wingslab-oficial-maskable-512.png?v=2',
+        src: '/wingslab-oficial-maskable-512.png?v=3',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',
@@ -41,7 +41,7 @@ export default function manifest(): MetadataRoute.Manifest {
         url: '/?tab=pedidos',
         icons: [
           {
-            src: '/wingslab-oficial-192.png?v=2',
+            src: '/wingslab-oficial-192.png?v=3',
             sizes: '192x192',
             type: 'image/png',
           },
