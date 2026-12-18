@@ -20,7 +20,8 @@ const url = '/wingslab/restaurant/delivery/reassignment-capability';
 const flags = ['WINGSLAB_DRIVER_DELIVERY_API_ENABLED', 'WINGSLAB_QR_CLAIM_BEARER_PROTECTION',
   'WINGSLAB_QR_CLAIM_MIGRATION_ENABLED', 'WINGSLAB_DRIVER_DELIVERY_REASSIGN_LAB',
   'WINGSLAB_DRIVER_DELIVERY_RELEASE_LAB', 'WINGSLAB_RELEASE_LEGACY_WRITERS_CONTROLLED',
-  'WINGSLAB_RELEASE_LOCAL_PRODUCTION_MODE', 'WINGSLAB_ENVIRONMENT', 'WINGSLAB_PROFILE', 'NODE_ENV'] as const;
+  'WINGSLAB_RELEASE_LOCAL_PRODUCTION_MODE', 'WINGSLAB_DRIVER_DELIVERY_RAILWAY_ENABLED',
+  'WINGSLAB_DEPLOYMENT_TARGET', 'WINGSLAB_ENVIRONMENT', 'WINGSLAB_PROFILE', 'NODE_ENV'] as const;
 
 describe('capacidad de reasignación', () => {
   const saved = Object.fromEntries(flags.map(key => [key, process.env[key]]));
@@ -69,6 +70,19 @@ describe('capacidad de reasignación', () => {
     const authorization = await start();
     const response = await app.inject({ method: 'GET', url: '/wingslab/restaurant/delivery/release-capability', headers: { authorization } });
     expect(response.json().data.enabled).toBe(expected);
+  });
+  test('release en Railway staging se habilita solo con sus banderas explícitas', async () => {
+    Object.assign(process.env, {
+      NODE_ENV: 'production', WINGSLAB_ENVIRONMENT: 'staging', WINGSLAB_PROFILE: 'railway',
+      WINGSLAB_DEPLOYMENT_TARGET: 'railway', WINGSLAB_DRIVER_DELIVERY_RAILWAY_ENABLED: '1',
+    });
+    delete process.env.WINGSLAB_DRIVER_DELIVERY_RELEASE_LAB;
+    const authorization = await start();
+    expect((await app.inject({ method: 'GET', url: '/wingslab/restaurant/delivery/release-capability', headers: { authorization } })).json().data.enabled).toBe(false);
+    process.env.WINGSLAB_DRIVER_DELIVERY_RELEASE_LAB = '1';
+    await app.close();
+    const enabledAuthorization = await start();
+    expect((await app.inject({ method: 'GET', url: '/wingslab/restaurant/delivery/release-capability', headers: { authorization: enabledAuthorization } })).json().data.enabled).toBe(true);
   });
   test('interlock general cerrado devuelve false aunque las banderas estén activas', async () => {
     jest.mocked(accountDeliverySecurityInterlockSatisfied).mockReturnValue(false);

@@ -42,7 +42,7 @@ export function useTicketDeliveryAssignment(apiBase: string, token: string, orde
   return { result: result.scope === scope ? result.value : { state: 'loading' } as TicketAssignmentResult, retry: () => setAttempt(value => value + 1) };
 }
 
-export function TicketDeliveryAssignment({ result, retry, onRelease }: { result: TicketAssignmentResult; retry: () => void; onRelease?: () => void }) {
+export function TicketDeliveryAssignment({ result, retry, onReassign, onRelease }: { result: TicketAssignmentResult; retry: () => void; onReassign?: () => void; onRelease?: () => void }) {
   return (
     <section aria-label="Asignación de reparto" className="my-3 rounded-2xl border border-neutral-200/80 bg-neutral-50/70 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-800/60">
       <div className="flex flex-wrap items-center gap-2.5">
@@ -55,8 +55,13 @@ export function TicketDeliveryAssignment({ result, retry, onRelease }: { result:
           {result.state === 'ready' && result.assignment && <p className="mt-0.5 text-xs text-neutral-600 dark:text-zinc-300">{result.assignment.status === 'IN_TRANSIT' ? 'En entrega' : 'Asignado · pendiente de recogida'}</p>}
         </div>
         {result.state === 'error' && <button type="button" onClick={retry} className="flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700 dark:text-red-300"><RefreshCw className="h-4 w-4" aria-hidden="true" /> Reintentar</button>}
-        {onRelease && <button type="button" onClick={onRelease} className="min-h-11 shrink-0 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-700 shadow-sm transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 active:scale-[0.98] dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-300">Liberar pedido</button>}
       </div>
+      {(onReassign || onRelease) && (
+        <div className="mt-2.5 flex flex-wrap gap-2 border-t border-neutral-200/70 pt-2.5 dark:border-zinc-700">
+          {onReassign && <button type="button" onClick={onReassign} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 text-xs font-bold text-red-700 shadow-sm transition hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 active:scale-[0.98] dark:border-red-900 dark:bg-zinc-900 dark:text-red-300 dark:hover:bg-red-950/40"><Bike className="h-4 w-4" aria-hidden="true" />Cambiar repartidor</button>}
+          {onRelease && <button type="button" onClick={onRelease} className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-700 shadow-sm transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 active:scale-[0.98] dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-300">Liberar pedido</button>}
+        </div>
+      )}
     </section>
   );
 }

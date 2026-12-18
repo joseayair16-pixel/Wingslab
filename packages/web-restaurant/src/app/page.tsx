@@ -1097,7 +1097,7 @@ function RestaurantSessionV2Validation() {
     };
   }, []);
 
-  if (!ready) return <SaDelLoader fullScreen className="bg-white" />;
+  if (!ready) return <SaDelLoader fullScreen />;
   if (unavailable || (session && !restaurantSessionV2PanelReady)) {
     return <main role="status">Modo de validación no disponible</main>;
   }
@@ -5923,7 +5923,7 @@ function LegacyHome({ v2, v2Login }: {
   ];
 
   if (checkingAuth) {
-    return <SaDelLoader fullScreen className="bg-white" />;
+    return <SaDelLoader fullScreen />;
   }
 
 
@@ -11644,8 +11644,8 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
   const { uncertainAssignments, setUncertainAssignments, onGenerateAssignmentQr, onRefreshAssignmentOrders } = props;
   const [reassign, setReassign] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
   const [release, setRelease] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
-  const reassignOrder = periodOrders.find((order: OrderItem) => order.id === reassign?.orderId);
-  const releaseOrder = periodOrders.find((order: OrderItem) => order.id === release?.orderId);
+  const reassignOrder = periodOrders.find((order: OrderItem) => order.id === reassign?.orderId) || (selectedOrderForTicket?.id === reassign?.orderId ? selectedOrderForTicket : null);
+  const releaseOrder = periodOrders.find((order: OrderItem) => order.id === release?.orderId) || (selectedOrderForTicket?.id === release?.orderId ? selectedOrderForTicket : null);
   const capability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery && ordersView === 'current', refreshAssignments, onRefreshAssignmentOrders);
   const releaseCapability = useReassignCapability(apiBase, token, profile?.id, !!profile?.hasOwnDelivery && ordersView === 'current', refreshAssignments, onRefreshAssignmentOrders, 'release');
    useEffect(() => { incrementRef(choiceEpoch); setChoiceOrderId(null); setAssignOrderId(null); return () => { incrementRef(choiceEpoch); }; }, [apiBase, token, profile?.id, ordersView, orderModalId]);
@@ -11918,8 +11918,12 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                     <TicketReading order={order} prepCountdown={prepCountdown} />
                                     {hasOwnDelivery && order.fulfillmentType !== 'PICKUP' && !order.driver && !order.supportRestaurant?.name && ['PREPARING', 'READY', 'IN_TRANSIT'].includes(order.status) && token && (
                                       <TicketDeliveryAssignment result={assignment.result} retry={assignment.retry}
+                                        onReassign={capability.enabled && order.restaurantId === profile?.id && orderAssignments.state === 'ready' && assignment.result.state === 'ready' && assignment.result.assignment?.claimVersion === orderAssignments.assignments[order.id]?.claimVersion && periodOrders.some((current: OrderItem) => current.id === order.id && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) ? () => {
+                                          const current = periodOrders.find((item: OrderItem) => item.id === order.id) || order;
+                                          if (current?.restaurantId === profile?.id && orderAssignments.state === 'ready' && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) setReassign({ orderId: current.id, observed: orderAssignments.assignments[current.id] });
+                                        } : undefined}
                                         onRelease={releaseCapability.enabled && order.restaurantId === profile?.id && orderAssignments.state === 'ready' && assignment.result.state === 'ready' && assignment.result.assignment?.claimVersion === orderAssignments.assignments[order.id]?.claimVersion && periodOrders.some((current: OrderItem) => current.id === order.id && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) ? () => {
-                                          const current = periodOrders.find((item: OrderItem) => item.id === order.id);
+                                          const current = periodOrders.find((item: OrderItem) => item.id === order.id) || order;
                                           if (current?.restaurantId === profile?.id && orderAssignments.state === 'ready' && canReassignDriver(current, orderAssignments, uncertainAssignments[current.id])) setRelease({ orderId: current.id, observed: orderAssignments.assignments[current.id] });
                                         } : undefined} />
                                     )}

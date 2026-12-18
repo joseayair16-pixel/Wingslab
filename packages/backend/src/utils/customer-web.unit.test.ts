@@ -1,4 +1,4 @@
-import { buildCustomerDeliveryUrl } from './customer-web';
+import { buildCustomerDeliveryUrl, getCustomerWebUrl } from './customer-web';
 import { getWingslabCustomerUrl } from '@sadel/shared';
 
 jest.mock('@sadel/shared', () => ({
@@ -6,11 +6,34 @@ jest.mock('@sadel/shared', () => ({
 }));
 
 describe('buildCustomerDeliveryUrl', () => {
+  const saved = {
+    CUSTOMER_WEB_URL: process.env.CUSTOMER_WEB_URL,
+    WEBAPP_URL: process.env.WEBAPP_URL,
+  };
+
   beforeEach(() => {
+    delete process.env.CUSTOMER_WEB_URL;
+    delete process.env.WEBAPP_URL;
     jest.mocked(getWingslabCustomerUrl).mockReturnValue('http://127.0.0.1:3103');
   });
 
-  it('keeps existing delivery links on the customer origin during migration', () => {
+  afterAll(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('prefers the configured backend customer origin', () => {
+    process.env.CUSTOMER_WEB_URL = 'https://customer.example.com/';
+    expect(getCustomerWebUrl()).toBe('https://customer.example.com');
+    expect(buildCustomerDeliveryUrl('delivery_token-123')).toBe(
+      'https://customer.example.com/reparto/ver/delivery_token-123',
+    );
+    expect(getWingslabCustomerUrl).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the shared customer origin when no backend URL is set', () => {
     expect(buildCustomerDeliveryUrl('delivery_token-123')).toBe(
       'http://127.0.0.1:3103/reparto/ver/delivery_token-123',
     );

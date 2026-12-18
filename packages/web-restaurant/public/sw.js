@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-restaurant-v16';
+const CACHE_NAME = 'wingslab-restaurant-v17';
 const PRECACHE_URLS = [
   '/',
   '/sounds/notifica-v2.mp3',

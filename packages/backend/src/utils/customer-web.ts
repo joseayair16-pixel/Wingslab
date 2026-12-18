@@ -12,6 +12,8 @@ import { getWingslabCustomerUrl } from '@sadel/shared';
 export const DEFAULT_CUSTOMER_WEB_URL = '';
 
 export function getCustomerWebUrl(): string {
+  const configured = (process.env.CUSTOMER_WEB_URL || process.env.WEBAPP_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
   return getWingslabCustomerUrl();
 }
 

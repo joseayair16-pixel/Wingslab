@@ -63,7 +63,9 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
   const reassignEnabled = enabled && process.env.WINGSLAB_DRIVER_DELIVERY_REASSIGN_LAB === '1';
   const releaseEnabled = enabled && (process.env.NODE_ENV !== 'production' ||
     (process.env.WINGSLAB_ENVIRONMENT === 'local' && process.env.WINGSLAB_PROFILE === 'container' &&
-      process.env.WINGSLAB_RELEASE_LOCAL_PRODUCTION_MODE === '1')) &&
+      process.env.WINGSLAB_RELEASE_LOCAL_PRODUCTION_MODE === '1') ||
+    (process.env.WINGSLAB_ENVIRONMENT === 'staging' && process.env.WINGSLAB_PROFILE === 'railway' &&
+      process.env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' && process.env.WINGSLAB_DRIVER_DELIVERY_RAILWAY_ENABLED === '1')) &&
     process.env.WINGSLAB_DRIVER_DELIVERY_RELEASE_LAB === '1' &&
     process.env.WINGSLAB_RELEASE_LEGACY_WRITERS_CONTROLLED === '1';
   const options = { preHandler: (request: FastifyRequest, reply: FastifyReply) => guard(request, reply, enabled),

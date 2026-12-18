@@ -20,7 +20,7 @@ export const driverManifest: MetadataRoute.Manifest = {
   start_url: '/reparto/',
   scope: '/reparto/',
   display: 'standalone',
-  background_color: '#ffffff',
+  background_color: '#f20d12',
   theme_color: '#ffffff',
   categories: ['business', 'productivity', 'navigation'],
   icons: [
