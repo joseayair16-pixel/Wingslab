@@ -115,6 +115,10 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
     welcomeRef.current = null;
     setWelcome(null);
     onSuccess(current.token, current.user);
+    // Avisar hasta que la vista ya tiene el estado de sesión actualizado. Si
+    // se avisara antes del onSuccess, la reconciliación push podría rotar el
+    // token y la vista restauraría después el token anterior.
+    window.dispatchEvent(new Event('sadel:session-changed'));
   }, [onSuccess]);
 
   useEffect(() => {
@@ -201,7 +205,6 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         replaceRefreshToken: true,
         user: payload.data.user,
       });
-      window.dispatchEvent(new Event('sadel:session-changed'));
 
       beginWelcome('login', payload.data.token, payload.data.user);
     } catch (requestError) {
@@ -339,7 +342,6 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         replaceRefreshToken: true,
         user: payload.data.user,
       });
-      window.dispatchEvent(new Event('sadel:session-changed'));
 
       beginWelcome('register', payload.data.token, payload.data.user);
     } catch (requestError) {

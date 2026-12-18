@@ -1056,6 +1056,52 @@ html.dark .wl-checkout-fulfillment--delivery { background:#482428; border-color:
 .wl-stamp-circle { display:grid; place-items:center; width:100%; max-width:68px; aspect-ratio:1; border-radius:50%; border:1.5px dashed #88878a; color:#c5c3c0; font-size:18px; }
 .wl-stamp-circle img { width:90%; height:auto; }
 .is-stamped .wl-stamp-circle { background:#bb0a0e; border:2px solid #ff7e81; transform:rotate(-10deg); box-shadow:inset 0 0 0 3px #bb0a0e,inset 0 0 0 4px #ff7e81; }
+/* Modal de detalle de sello: identidad WingsLab, limpio y legible en claro/oscuro. */
+.wl-stamp-modal { position:relative; width:100%; max-width:400px; max-height:100%; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--wl-border); border-radius:30px; background:var(--wl-surface); color:var(--wl-text); box-shadow:0 30px 90px rgba(15,10,10,.34); }
+.wl-stamp-modal-hero { position:relative; overflow:hidden; padding:16px 20px 20px; background:radial-gradient(circle at 100% 0%,#e33a3f 0%,transparent 45%),linear-gradient(135deg,#c20d13 0%,#9e080d 100%); color:#fff; }
+.wl-stamp-modal-hero::before { content:''; position:absolute; right:-28px; bottom:-56px; width:154px; height:154px; border-radius:50%; background:#ffffff12; pointer-events:none; }
+.wl-stamp-modal-hero::after { content:''; position:absolute; left:34%; top:-58px; width:96px; height:96px; border-radius:50%; background:#00000012; pointer-events:none; }
+.wl-stamp-modal-top { position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.wl-stamp-modal-brand { display:flex; align-items:center; gap:9px; min-width:0; }
+.wl-stamp-modal-brand img { display:block; width:112px; height:auto; }
+.wl-stamp-modal-brand span { border-left:1px solid #ffffff4d; padding-left:9px; color:#ffe8e8; font-size:10px; font-weight:800; letter-spacing:.12em; line-height:1.2; text-transform:uppercase; white-space:nowrap; }
+.wl-stamp-modal-close { display:grid; place-items:center; width:40px; height:40px; flex:none; border:0; border-radius:50%; background:#ffffff26; color:#fff; transition:background .15s,transform .15s; }
+.wl-stamp-modal-close:hover { background:#ffffff3d; }
+.wl-stamp-modal-close:active { transform:scale(.94); }
+.wl-stamp-modal-close svg { width:19px; height:19px; }
+.wl-stamp-modal-summary { position:relative; z-index:1; display:flex; align-items:center; gap:14px; margin-top:18px; }
+.wl-stamp-modal-medal { position:relative; display:grid; place-items:center; width:62px; height:62px; flex:none; border-radius:50%; border:1.5px dashed #ffffffb8; background:#ffffff1a; color:#fff; box-shadow:inset 0 0 0 4px #ffffff12; transform:rotate(-6deg); }
+.wl-stamp-modal-medal svg { width:27px; height:27px; stroke-width:1.8; }
+.wl-stamp-modal .wl-stamp-modal-kicker { display:block; margin:0; color:#ffd5d6; font-size:10px; font-weight:800; letter-spacing:.16em; line-height:1.3; text-transform:uppercase; }
+.wl-stamp-modal-summary h2 { margin:3px 0 0; color:#fff; font-size:25px; line-height:1.05; font-weight:900; letter-spacing:-.035em; }
+.wl-stamp-modal .wl-stamp-modal-subtitle { display:block; margin-top:4px; color:#ffe7e7; font-size:12px; line-height:1.4; }
+.wl-stamp-modal-body { padding:20px; }
+.wl-stamp-modal-source { display:flex; align-items:center; gap:10px; min-width:0; }
+.wl-stamp-modal-source-icon { display:grid; place-items:center; width:36px; height:36px; flex:none; border-radius:12px; background:#fff0ef; color:#bb0a0e; }
+.wl-stamp-modal-source-icon svg { width:18px; height:18px; stroke-width:2; }
+.wl-stamp-modal-source-copy { min-width:0; flex:1; }
+.wl-stamp-modal-source-copy strong { display:block; color:var(--wl-text); font-size:13px; font-weight:800; line-height:1.3; }
+.wl-stamp-modal-source-copy small { display:block; margin-top:1px; color:var(--wl-text-muted); font-size:11px; line-height:1.35; }
+.wl-stamp-modal-status { flex:none; border:1px solid #cfe7d7; border-radius:999px; padding:5px 9px; background:#f0faf3; color:#1b6b42; font-size:10px; font-weight:800; line-height:1; }
+.wl-stamp-modal-details { display:grid; gap:0; margin:14px 0 0; padding:2px 14px; border:1px solid var(--wl-border); border-radius:18px; background:var(--wl-surface-muted); }
+.wl-stamp-modal-row { display:flex; align-items:baseline; justify-content:space-between; gap:16px; border-bottom:1px solid var(--wl-border); padding:10px 0; font-size:12px; }
+.wl-stamp-modal-row:last-child { border-bottom:0; }
+.wl-stamp-modal-row dt { margin:0; color:var(--wl-text-muted); font-weight:600; }
+.wl-stamp-modal-row dd { margin:0; color:var(--wl-text); text-align:right; font-weight:750; overflow-wrap:anywhere; }
+.wl-stamp-modal-total { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; border-radius:16px; padding:12px 14px; background:#fff4f3; color:#a8070b; }
+.wl-stamp-modal-total span { font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+.wl-stamp-modal-total strong { font-size:20px; font-weight:900; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.wl-stamp-modal-empty { border:1px dashed var(--wl-border); border-radius:18px; padding:16px; background:var(--wl-surface-muted); color:var(--wl-text-muted); font-size:13px; line-height:1.55; text-align:center; }
+.wl-stamp-modal-footer { display:grid; gap:11px; margin-top:16px; }
+.wl-stamp-modal-note { color:var(--wl-text-muted); font-size:10px; font-weight:800; letter-spacing:.09em; line-height:1.4; text-align:center; text-transform:uppercase; }
+.wl-stamp-modal-done { min-height:46px; border:0; border-radius:16px; background:#bb0a0e; color:#fff; font-size:13px; font-weight:800; box-shadow:0 10px 20px -12px rgba(187,10,14,.75); transition:background .15s,transform .15s; }
+.wl-stamp-modal-done:hover { background:#94070b; }
+.wl-stamp-modal-done:active { transform:scale(.98); }
+.wl-stamp-modal-done:focus-visible, .wl-stamp-modal-close:focus-visible { outline:2px solid #bb0a0e; outline-offset:2px; }
+html.dark .wl-stamp-modal .wl-stamp-modal-source-icon { background:#451a1b; color:#fca5a5; }
+html.dark .wl-stamp-modal .wl-stamp-modal-status { border-color:#275a3d; background:#163326; color:#86efac; }
+html.dark .wl-stamp-modal .wl-stamp-modal-total { background:#3a1a1c; color:#ffb2b5; }
+html.dark .wl-stamp-modal .wl-stamp-modal-close:focus-visible, html.dark .wl-stamp-modal .wl-stamp-modal-done:focus-visible { outline-color:#ff999b; }
 .wl-reward-summary { display:flex; gap:13px; padding:20px 0; border-bottom:1px solid var(--wl-border); }
 .wl-reward-summary > svg { flex:none; width:26px; height:26px; color:#f20d12; }
 .wl-reward-summary h3 { font-size:17px; font-weight:800; margin:5px 0; }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { io } from 'socket.io-client';
-import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound, Check } from 'lucide-react';
+import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound, Check, Store } from 'lucide-react';
 import { getWingslabApiUrl, getWingslabSocketUrl, getOrderStatusLabel, readStoredSession, persistStoredSession, requestJson, clearStoredSession, logoutStoredSession, forceSessionExpired, setGlobalSessionExpiredHandler, flushPendingDeviceUnpair, type AuthUser } from '@sadel/shared';
 import { installSocketRecovery } from '../../../../shared/src/socket-recovery';
 import { AuthModal } from '../../components/AuthModal';
@@ -903,21 +903,55 @@ export default function CustomerAccount() {
       </dialog>
     )}
     {!authOpen && !detailOpen && !selectedStamp && !showLoyaltyQr && <CustomerNavigation active={section} onAuthenticated={(nextToken, nextUser) => { setToken(nextToken); setUser(nextUser); }} onLogout={logout} />}
-    {selectedStamp && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-neutral-950/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-sm" onClick={() => setSelectedStamp(null)}>
-      <section role="dialog" aria-modal="true" aria-labelledby="stamp-detail-title" className="max-h-full w-full max-w-sm overflow-y-auto rounded-[28px] border border-neutral-200 bg-white p-5 text-neutral-950 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 sm:p-6" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center gap-3">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-neutral-950 text-white dark:bg-zinc-700"><Award aria-hidden="true" className="h-6 w-6" /></span>
-          <div className="min-w-0 flex-1"><p className="text-xs font-semibold text-neutral-500 dark:text-zinc-400">Tu tarjeta de lealtad</p><h2 id="stamp-detail-title" className="mt-0.5 text-lg font-extrabold tracking-tight">Sello {selectedStamp.index + 1}</h2></div>
-          <button autoFocus type="button" aria-label="Cerrar detalle del sello" onClick={() => setSelectedStamp(null)} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600 dark:text-zinc-400 dark:hover:bg-zinc-800"><X aria-hidden="true" className="h-5 w-5" /></button>
+    {selectedStamp && <div className="fixed inset-0 z-[90] flex items-end justify-center bg-neutral-950/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-md sm:items-center" onClick={() => setSelectedStamp(null)}>
+      <section role="dialog" aria-modal="true" aria-labelledby="stamp-detail-title" className="wl-stamp-modal" onClick={event => event.stopPropagation()}>
+        <div className="wl-stamp-modal-hero">
+          <div className="wl-stamp-modal-top">
+            <div className="wl-stamp-modal-brand">
+              <img src={officialLogo.src} alt="WingsLab" />
+              <span>Lealtad</span>
+            </div>
+            <button autoFocus type="button" aria-label="Cerrar detalle del sello" onClick={() => setSelectedStamp(null)} className="wl-stamp-modal-close">
+              <X aria-hidden="true" />
+            </button>
+          </div>
+          <div className="wl-stamp-modal-summary">
+            <span className="wl-stamp-modal-medal" aria-hidden="true"><Award /></span>
+            <div className="min-w-0">
+              <span className="wl-stamp-modal-kicker">Tarjeta de lealtad WingsLab</span>
+              <h2 id="stamp-detail-title">Sello {selectedStamp.index + 1}</h2>
+              <span className="wl-stamp-modal-subtitle">Un sello WingsLab a tu nombre</span>
+            </div>
+          </div>
         </div>
-        {selectedStamp.detail ? <div className="mt-5 rounded-2xl border border-neutral-100 bg-neutral-50 p-4 dark:border-zinc-700 dark:bg-zinc-800/70">
-          <p className="text-sm font-bold">{selectedStamp.detail.source === 'IN_PERSON' ? 'Compra en tienda' : selectedStamp.detail.order ? 'Pedido asociado' : 'Información del pedido no disponible'}</p>
-          <dl className="mt-3 space-y-2.5 text-sm">
-            {selectedStamp.detail.earnedAt && <div className="flex justify-between gap-4"><dt className="text-neutral-500 dark:text-zinc-400">Fecha del sello</dt><dd className="text-right font-medium">{formatOrderDate(selectedStamp.detail.earnedAt)}</dd></div>}
-            {selectedStamp.detail.order && <><div className="flex justify-between gap-4"><dt className="text-neutral-500 dark:text-zinc-400">Pedido</dt><dd className="break-all text-right font-semibold">{selectedStamp.detail.order.number ? `#${String(selectedStamp.detail.order.number).padStart(2, '0')}` : selectedStamp.detail.order.reference}</dd></div><div className="flex justify-between gap-4"><dt className="text-neutral-500 dark:text-zinc-400">Estado</dt><dd className="text-right font-medium">{getOrderStatusLabel(selectedStamp.detail.order.status)}</dd></div><div className="flex justify-between gap-4 border-t border-neutral-200 pt-2.5 dark:border-zinc-700"><dt className="font-semibold">Total</dt><dd className="font-extrabold tabular-nums">{money(selectedStamp.detail.order.total)}</dd></div></>}
-            {selectedStamp.detail.source === 'IN_PERSON' && selectedStamp.detail.visitTotal != null && <div className="flex justify-between gap-4 border-t border-neutral-200 pt-2.5 dark:border-zinc-700"><dt className="font-semibold">Total</dt><dd className="font-extrabold tabular-nums">{money(selectedStamp.detail.visitTotal)}</dd></div>}
-          </dl>
-        </div> : <p className="mt-5 text-sm leading-6 text-neutral-600 dark:text-zinc-300">No hay información individual disponible para este sello.</p>}
+        <div className="wl-stamp-modal-body">
+          {selectedStamp.detail ? <>
+            <div className="wl-stamp-modal-source">
+              <span className="wl-stamp-modal-source-icon" aria-hidden="true">
+                {selectedStamp.detail.source === 'IN_PERSON' ? <Store /> : <ReceiptText />}
+              </span>
+              <span className="wl-stamp-modal-source-copy">
+                <strong>{selectedStamp.detail.source === 'IN_PERSON' ? 'Compra en tienda' : selectedStamp.detail.order ? 'Pedido asociado' : 'Información del pedido no disponible'}</strong>
+                <small>{selectedStamp.detail.source === 'IN_PERSON' ? 'Compra registrada en caja WingsLab' : selectedStamp.detail.order ? 'Sello ganado por tu pedido' : 'Consulta el detalle en tu historial'}</small>
+              </span>
+              {selectedStamp.detail.order && <span className="wl-stamp-modal-status">{getOrderStatusLabel(selectedStamp.detail.order.status)}</span>}
+            </div>
+            <dl className="wl-stamp-modal-details">
+              {selectedStamp.detail.earnedAt && <div className="wl-stamp-modal-row"><dt>Fecha del sello</dt><dd>{formatOrderDate(selectedStamp.detail.earnedAt)}</dd></div>}
+              {selectedStamp.detail.order && <>
+                <div className="wl-stamp-modal-row"><dt>Pedido</dt><dd>{selectedStamp.detail.order.number ? `#${String(selectedStamp.detail.order.number).padStart(2, '0')}` : selectedStamp.detail.order.reference}</dd></div>
+                <div className="wl-stamp-modal-row"><dt>Estado</dt><dd>{getOrderStatusLabel(selectedStamp.detail.order.status)}</dd></div>
+              </>}
+              {selectedStamp.detail.source === 'IN_PERSON' && <div className="wl-stamp-modal-row"><dt>Origen</dt><dd>Tienda WingsLab</dd></div>}
+            </dl>
+            {selectedStamp.detail.order && <div className="wl-stamp-modal-total"><span>Total del pedido</span><strong>{money(selectedStamp.detail.order.total)}</strong></div>}
+            {selectedStamp.detail.source === 'IN_PERSON' && selectedStamp.detail.visitTotal != null && <div className="wl-stamp-modal-total"><span>Total de compra</span><strong>{money(selectedStamp.detail.visitTotal)}</strong></div>}
+          </> : <div className="wl-stamp-modal-empty">No hay información individual disponible para este sello.</div>}
+          <div className="wl-stamp-modal-footer">
+            <div className="wl-stamp-modal-note">WingsLab · Gracias por tu preferencia</div>
+            <button type="button" className="wl-stamp-modal-done" onClick={() => setSelectedStamp(null)}>Entendido</button>
+          </div>
+        </div>
       </section>
     </div>}
     {addressToDelete && <div className="wl-auth wl-address-delete-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-address-title" aria-describedby="delete-address-description" onClick={() => { if (!deletingAddressId) setAddressToDelete(null); }} onKeyDown={(event) => { if (event.key === 'Escape' && !deletingAddressId) setAddressToDelete(null); }}>
@@ -1083,6 +1117,6 @@ export default function CustomerAccount() {
         </form>
       </div>
     )}
-    <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} apiBase={apiBase} onSuccess={(nextToken, nextUser) => { persistStoredSession({ storageKey, apiBase, token: nextToken, user: nextUser }); setToken(nextToken); setUser(nextUser); setAuthOpen(false); window.dispatchEvent(new Event('sadel:session-changed')); }} />
+    <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} apiBase={apiBase} onSuccess={(nextToken, nextUser) => { const stored = readStoredSession(storageKey); persistStoredSession({ storageKey, apiBase, token: stored.token || nextToken, user: stored.user || nextUser }); setToken(stored.token || nextToken); setUser(stored.user || nextUser); setAuthOpen(false); }} />
   </main>;
 }

@@ -1134,10 +1134,12 @@ export default function RestaurantPage({
   }, [apiBase]);
 
   const handleLoginSuccess = useCallback((newToken: string, newUser: AuthUser) => {
-    setToken(newToken);
-    setSessionUser(newUser);
+    // El token pudo rotar durante la bienvenida (p. ej. por otra pestaña o
+    // reconciliación de push). Adoptar siempre el vigente de la sesión actual.
+    const stored = readStoredSession(storageKey);
+    setToken(stored.token || newToken);
+    setSessionUser(stored.user || newUser);
     setShowAuthModal(false);
-    window.dispatchEvent(new Event('sadel:session-changed'));
 
     if (newUser.status && newUser.status !== 'ACTIVE') {
       showTransientNotice({

@@ -976,10 +976,11 @@ export async function requestJson<T>(params: {
           !refreshConfig.isCurrent(currentToken!, refreshedCredential ?? resolveRefreshToken(refreshConfig))) {
         staleSession = true;
       }
-      // Otra solicitud de esta misma sesión pudo completar la rotación mientras
-      // esta respuesta 401 estaba en vuelo. Reintenta solo cuando la familia no
-      // cambió y ya se publicó un access token nuevo; nunca adopta otra sesión.
-      if (staleSession && !response.ok && response.status === 401 && !staleCredentialRetried &&
+      // Otra solicitud de la misma sesión (p. ej. la reconciliación push justo
+      // después de iniciar sesión) pudo rotar el access token mientras esta
+      // respuesta estaba en vuelo. Reintenta una vez con el token más reciente
+      // de la MISMA sesión; nunca adopta credenciales de otra sesión/cuenta.
+      if (staleSession && !staleCredentialRetried &&
           refreshConfig?.storageKey && requestSessionId &&
           readLocalStorageValue(`${refreshConfig.storageKey}.sessionId`) === requestSessionId) {
         const latest = readStoredSession(refreshConfig.storageKey);

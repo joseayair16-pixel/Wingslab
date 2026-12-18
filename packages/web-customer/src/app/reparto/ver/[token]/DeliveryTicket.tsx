@@ -2056,6 +2056,70 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
 
           {/* ── INICIO ── */}
           <div hidden={section !== 'inicio'}>
+            <section aria-labelledby="shift-heading" className={`mt-4 rounded-[24px] border p-4 ${cardBg} ${darkMode ? 'border-zinc-800' : 'border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'}`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Route className={`h-4 w-4 ${darkMode ? 'text-red-400' : 'text-red-700'}`} aria-hidden="true" />
+                  <h2 id="shift-heading" className={`text-sm font-extrabold tracking-tight ${textPrimary}`}>Tu jornada</h2>
+                </div>
+                <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${darkMode ? 'border-zinc-700 bg-zinc-800/70 text-zinc-200' : 'border-neutral-200 bg-white text-neutral-700'}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${activeList.length > 0 ? 'bg-emerald-500' : 'bg-neutral-400'}`} />
+                  {accountMode && error ? 'No disponible' : activeList.length > 0 ? 'En curso' : accountMode ? 'Sin pendientes' : 'Sin pendientes locales'}
+                </span>
+              </div>
+              {accountMode ? (
+                error ? (
+                  <p className={`mt-3 rounded-2xl p-3 text-sm leading-relaxed ${darkMode ? 'bg-zinc-800/70 text-zinc-300' : 'bg-neutral-100 text-neutral-700'}`}>
+                    No se pudo consultar la ruta de cuenta.
+                  </p>
+                ) : (
+                  <>
+                    <div className={`mt-3 grid grid-cols-3 divide-x ${darkMode ? 'divide-zinc-800' : 'divide-neutral-100'}`}>
+                      {[
+                        { label: 'Activos', value: activeList.length, detail: 'En ruta' },
+                        { label: 'Entregadas', value: todayCount ?? '—', detail: 'Hoy' },
+                        { label: 'Distancia', value: driverPos ? kmDriven.toFixed(1) : '—', detail: driverPos ? 'km · sesión' : 'Sin GPS' },
+                      ].map(({ label, value, detail }) => (
+                        <div key={label} className="min-w-0 px-3 first:pl-0 last:pr-0">
+                          <p className={`text-[10px] font-bold uppercase tracking-wide ${textTertiary}`}>{label}</p>
+                          <p className={`mt-0.5 text-xl font-black leading-tight tracking-tight tabular-nums ${textPrimary}`}>{value}</p>
+                          <p className={`mt-0.5 truncate text-[10px] ${textSecondary}`}>{detail}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {totalDeliveredAmount > 0 && (
+                      <p className={`mt-3 border-t pt-2.5 text-[11px] ${darkMode ? 'border-zinc-800 text-zinc-400' : 'border-neutral-100 text-neutral-500'}`}>
+                        Total de pedidos finalizados:{' '}
+                        <span className={`font-extrabold ${darkMode ? 'text-zinc-200' : 'text-neutral-700'}`}>
+                          ${totalDeliveredAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                        </span>{' '}
+                        · no es ganancia
+                      </p>
+                    )}
+                  </>
+                )
+              ) : (
+                <>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {[
+                      { label: 'Pendientes locales', value: activeList.length },
+                      { label: 'Finalizadas locales', value: completedList.length },
+                      { label: 'Desde el escaneo', value: deliveries.length ? shiftTimeLabel : '—' },
+                      { label: 'Distancia GPS', value: driverPos ? `${kmDriven.toFixed(1)} km` : '—' },
+                    ].map(({ label, value }) => (
+                      <div key={label} className={`rounded-2xl border px-3 py-2.5 ${darkMode ? 'border-zinc-800 bg-zinc-900/50' : 'border-neutral-100 bg-neutral-50'}`}>
+                        <p className={`text-[10px] font-bold uppercase tracking-wide ${textTertiary}`}>{label}</p>
+                        <p className={`mt-0.5 text-lg font-black leading-tight tabular-nums ${textPrimary}`}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <p className={`mt-3 text-[11px] leading-relaxed ${textSecondary}`}>
+                    Los registros locales son temporales y no equivalen al historial de hoy. El GPS solo acumula distancia mientras se recibe ubicación; se reinicia al recargar.
+                  </p>
+                </>
+              )}
+            </section>
+
             {accountMode && available.message && (
               <p role="status" className={`mt-3 rounded-2xl border px-4 py-3 text-sm font-medium ${darkMode ? 'border-amber-900/40 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                 {available.message}
@@ -2280,70 +2344,6 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                 )}
               </div>
             )}
-
-            <section aria-labelledby="shift-heading" className={`mt-4 rounded-[24px] border p-4 ${cardBg} ${darkMode ? 'border-zinc-800' : 'border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Route className={`h-4 w-4 ${darkMode ? 'text-red-400' : 'text-red-700'}`} aria-hidden="true" />
-                  <h2 id="shift-heading" className={`text-sm font-extrabold tracking-tight ${textPrimary}`}>Tu jornada</h2>
-                </div>
-                <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${darkMode ? 'border-zinc-700 bg-zinc-800/70 text-zinc-200' : 'border-neutral-200 bg-white text-neutral-700'}`}>
-                  <span className={`h-1.5 w-1.5 rounded-full ${activeList.length > 0 ? 'bg-emerald-500' : 'bg-neutral-400'}`} />
-                  {accountMode && error ? 'No disponible' : activeList.length > 0 ? 'En curso' : accountMode ? 'Sin pendientes' : 'Sin pendientes locales'}
-                </span>
-              </div>
-              {accountMode ? (
-                error ? (
-                  <p className={`mt-3 rounded-2xl p-3 text-sm leading-relaxed ${darkMode ? 'bg-zinc-800/70 text-zinc-300' : 'bg-neutral-100 text-neutral-700'}`}>
-                    No se pudo consultar la ruta de cuenta.
-                  </p>
-                ) : (
-                  <>
-                    <div className={`mt-3 grid grid-cols-3 divide-x ${darkMode ? 'divide-zinc-800' : 'divide-neutral-100'}`}>
-                      {[
-                        { label: 'Activos', value: activeList.length, detail: 'En ruta' },
-                        { label: 'Entregadas', value: todayCount ?? '—', detail: 'Hoy' },
-                        { label: 'Distancia', value: driverPos ? kmDriven.toFixed(1) : '—', detail: driverPos ? 'km · sesión' : 'Sin GPS' },
-                      ].map(({ label, value, detail }) => (
-                        <div key={label} className="min-w-0 px-3 first:pl-0 last:pr-0">
-                          <p className={`text-[10px] font-bold uppercase tracking-wide ${textTertiary}`}>{label}</p>
-                          <p className={`mt-0.5 text-xl font-black leading-tight tracking-tight tabular-nums ${textPrimary}`}>{value}</p>
-                          <p className={`mt-0.5 truncate text-[10px] ${textSecondary}`}>{detail}</p>
-                        </div>
-                      ))}
-                    </div>
-                    {totalDeliveredAmount > 0 && (
-                      <p className={`mt-3 border-t pt-2.5 text-[11px] ${darkMode ? 'border-zinc-800 text-zinc-400' : 'border-neutral-100 text-neutral-500'}`}>
-                        Total de pedidos finalizados:{' '}
-                        <span className={`font-extrabold ${darkMode ? 'text-zinc-200' : 'text-neutral-700'}`}>
-                          ${totalDeliveredAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
-                        </span>{' '}
-                        · no es ganancia
-                      </p>
-                    )}
-                  </>
-                )
-              ) : (
-                <>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    {[
-                      { label: 'Pendientes locales', value: activeList.length },
-                      { label: 'Finalizadas locales', value: completedList.length },
-                      { label: 'Desde el escaneo', value: deliveries.length ? shiftTimeLabel : '—' },
-                      { label: 'Distancia GPS', value: driverPos ? `${kmDriven.toFixed(1)} km` : '—' },
-                    ].map(({ label, value }) => (
-                      <div key={label} className={`rounded-2xl border px-3 py-2.5 ${darkMode ? 'border-zinc-800 bg-zinc-900/50' : 'border-neutral-100 bg-neutral-50'}`}>
-                        <p className={`text-[10px] font-bold uppercase tracking-wide ${textTertiary}`}>{label}</p>
-                        <p className={`mt-0.5 text-lg font-black leading-tight tabular-nums ${textPrimary}`}>{value}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <p className={`mt-3 text-[11px] leading-relaxed ${textSecondary}`}>
-                    Los registros locales son temporales y no equivalen al historial de hoy. El GPS solo acumula distancia mientras se recibe ubicación; se reinicia al recargar.
-                  </p>
-                </>
-              )}
-            </section>
 
             {completedList.length > 0 && (
               <div className="mt-6">
