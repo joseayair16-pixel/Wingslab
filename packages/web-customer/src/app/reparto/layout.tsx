@@ -11,7 +11,7 @@ import type { Metadata, Viewport } from 'next';
 export const metadata: Metadata = {
   applicationName: 'RepartoWL',
   title: {
-    default: 'Repartidor | WingsLab',
+    default: 'Repartidor',
     template: '%s | WingsLab Repartidor',
   },
   description:

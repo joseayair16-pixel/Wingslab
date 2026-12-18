@@ -33,6 +33,7 @@ test('official browser and PWA icons exist at their declared sizes', async () =>
     restaurantManifest.icons.map(icon => icon.src),
     ['/app-icon-192.png', '/app-icon-512.png', '/app-icon-512.png'],
   );
+  assert.equal(restaurantManifest.theme_color, '#f6f6f4');
   const customerLayout = read('packages/web-customer/src/app/layout.tsx');
   assert.match(customerLayout, /app-icon-192\.png/);
   assert.match(customerLayout, /apple-touch-icon-180\.png/);
