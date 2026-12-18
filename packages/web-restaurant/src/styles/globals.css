@@ -299,8 +299,9 @@ html.dark .wl-eta-option:hover:not(:disabled) { border-color:#db777a; background
 .wl-order-detail-actions .wl-order-detail-action-group button:disabled { cursor:not-allowed; border-color:#e4e4e7; background:#f4f4f5; color:#a1a1aa; box-shadow:none; }
 .wl-order-detail-actions .wl-order-action-cancel { border-color:#fecaca; background:#fff7f7; color:#a5262b; }
 .wl-order-detail-actions .wl-order-action-cancel:hover:not(:disabled) { border-color:#fda4af; background:#fff1f2; }
-.wl-order-detail-actions .wl-order-action-assign { border-color:#a7f3d0; background:#ecfdf5; color:#047857; }
-.wl-order-detail-actions .wl-order-action-assign:hover:not(:disabled) { border-color:#6ee7b7; background:#d1fae5; }
+.wl-order-detail-actions .wl-order-action-assign { min-height:40px; padding:8px 14px; border-color:#a7080d; border-radius:12px; background:#bb0a0e; color:#fff; font-size:12px; font-weight:800; box-shadow:0 4px 12px rgb(187 10 14 / .22); }
+.wl-order-detail-actions .wl-order-action-assign svg { flex:none; width:16px; height:16px; }
+.wl-order-detail-actions .wl-order-action-assign:hover:not(:disabled) { border-color:#87070a; background:#94070b; color:#fff; }
 .wl-order-detail-actions .wl-order-action-qr { border-color:#d4d4d8; background:#f4f4f5; color:#27272a; }
 .wl-order-detail-actions .wl-order-action-qr:hover:not(:disabled) { border-color:#a1a1aa; background:#e9e9ec; }
 .wl-order-detail-actions .wl-order-detail-action-group button[data-tone="success"]:not(:disabled) { border-color:#047857; background:#047857; color:#fff; box-shadow:0 3px 9px rgb(4 120 87 / .2); }
@@ -310,8 +311,8 @@ html.dark .wl-eta-option:hover:not(:disabled) { border-color:#db777a; background
 .wl-order-detail-actions .wl-order-action-assign:disabled { cursor:not-allowed; opacity:.6; }
 html.dark .wl-order-detail-actions .wl-order-action-cancel { border-color:#80454a; background:#321d20; color:#ffb2b5; }
 html.dark .wl-order-detail-actions .wl-order-action-cancel:hover { background:#402226; }
-html.dark .wl-order-detail-actions .wl-order-action-assign { border-color:#176b50; background:#12372d; color:#a7f3d0; }
-html.dark .wl-order-detail-actions .wl-order-action-assign:hover { background:#174536; }
+html.dark .wl-order-detail-actions .wl-order-action-assign { border-color:#dc2626; background:#bb0a0e; color:#fff; }
+html.dark .wl-order-detail-actions .wl-order-action-assign:hover { border-color:#ef4444; background:#dc2626; }
 html.dark .wl-order-detail-actions .wl-order-action-qr { border-color:#55555d; background:#303036; color:#f4f4f5; }
 html.dark .wl-order-detail-actions .wl-order-action-qr:hover { background:#414148; }
 html.dark .wl-order-detail-actions .wl-order-detail-action-group button[data-tone="danger"]:not(:disabled) { border-color:#80454a; background:#321d20; color:#ffb2b5; }

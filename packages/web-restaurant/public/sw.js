@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-restaurant-v15';
+const CACHE_NAME = 'wingslab-restaurant-v16';
 const PRECACHE_URLS = [
   '/',
   '/sounds/notifica-v2.mp3',
@@ -140,10 +140,10 @@ self.addEventListener('fetch', function (event) {
 
   const url = new URL(event.request.url);
 
-  // Navigation (HTML): network-first, fallback a la app shell cacheada
+  // Navigation (HTML): network-first sin caché HTTP, fallback a la app shell cacheada
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).then(function (networkResponse) {
+      fetch(event.request, { cache: 'no-store' }).then(function (networkResponse) {
         return networkResponse;
       }).catch(function () {
         return caches.match(event.request).then(function (cached) {

@@ -1203,7 +1203,16 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
     if (accountMode) {
       const command = isCash ? { action: 'deliver' as const, cashReceived: true as const } : { action: 'deliver' as const, pin };
       const confirmed = await accountController.current?.act(targetToken, command);
-      if (confirmed) { setPin(''); setShowConfirmModal(false); setModalOpenedFromDashboard(false); }
+      if (confirmed) {
+        setPin('');
+        setShowConfirmModal(false);
+        setModalOpenedFromDashboard(false);
+        setSelectedToken(null);
+        setClaimConfirmation(false);
+        setReviewPickupToken(null);
+        setConfirmedPickupToken(null);
+        triggerHaptic([100, 50, 100, 50, 200]);
+      }
       return;
     }
 

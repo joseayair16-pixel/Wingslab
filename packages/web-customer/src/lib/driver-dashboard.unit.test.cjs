@@ -81,7 +81,8 @@ test('account PIN is kept on failure, cleared on success, cancellation and unaut
   const account = deliver.slice(deliver.indexOf('if (accountMode)'), deliver.indexOf('\n    try {'));
   assert.match(account, /await accountController\.current\?\.act\(targetToken, command\)/);
   assert.doesNotMatch(account.slice(0, account.indexOf('await accountController')), /setPin\(''\)/);
-  assert.match(account, /if \(confirmed\) \{ setPin\(''\)/);
+  assert.match(account, /if \(confirmed\) \{\s*setPin\(''\)/);
+  assert.match(account, /if \(confirmed\) \{[\s\S]*setSelectedToken\(null\)/);
   assert.match(ticket, /state\.status === 'unauthorized'\) setPin\(''\)/);
   const modal = ticket.slice(ticket.indexOf('{showConfirmModal &&'));
   assert.equal((modal.match(/setPin\(''\);\s*setShowConfirmModal\(false\)/g) || []).length, 2);

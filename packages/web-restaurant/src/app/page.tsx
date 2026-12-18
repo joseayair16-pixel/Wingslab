@@ -11841,7 +11841,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                           const countdownTone = isLate ? 'is-late' : preparationActive && !order.scheduledDeliveryAt && prepMinutes <= 5 ? 'is-urgent' : '';
                           const productCount = countOrderProducts(order);
                           const paymentLabel = order.paymentMethod === 'CASH' ? 'Efectivo' : order.paymentMethod === 'CREDIT_CARD' ? 'Tarjeta' : order.paymentMethod ? 'Pago anterior' : 'Pago no indicado';
-                          const paymentSummary = order.paymentStatus === 'COMPLETED' ? `${paymentLabel} · pagado` : order.paymentStatus === 'PENDING' && order.paymentMethod === 'CASH' ? 'Efectivo · pendiente' : paymentLabel;
+                          const paymentSummary = paymentLabel;
                           const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' });
                           const orderDate = order.createdAt ? new Date(order.createdAt) : null;
                           const isToday = orderDate && Number.isFinite(orderDate.getTime()) && localDay.format(orderDate) === localDay.format(new Date(kitchenClockNow));
@@ -12417,7 +12417,10 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                     </button>
                                   )}
                                   {!isHelper && hasOwnDelivery && order.restaurantId === profile?.id && (canAssignDriver(order, orderAssignments, uncertainAssignments[order.id]) || (orderAssignments.state === 'loading' && previousAssignments && canAssignDriver(order, { state: 'ready', assignments: previousAssignments }, uncertainAssignments[order.id]))) && (
-                                    <button type="button" onClick={() => setChoiceOrderId(order.id)} disabled={orderAssignments.state !== 'ready'} className="wl-order-action-assign min-h-11 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Asignar reparto</button>
+                                    <button type="button" onClick={() => setChoiceOrderId(order.id)} disabled={orderAssignments.state !== 'ready'} className="wl-order-action-assign inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-red-700 px-5 py-2.5 text-sm font-bold text-white shadow-[0_8px_20px_-10px_rgba(185,28,28,0.85)] transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-50">
+                                      <Bike aria-hidden="true" className="h-[18px] w-[18px]" />
+                                      Asignar reparto
+                                    </button>
                                   )}
                                   {!hasOwnDelivery && ((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && order.status === 'READY' && !order.driver && !order.deliveredByRestaurant) && (
                                     <button

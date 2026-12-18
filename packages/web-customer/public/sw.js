@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v25';
+const CACHE_NAME = 'wingslab-customer-v26';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
@@ -380,10 +380,11 @@ self.addEventListener('fetch', function (event) {
   if (requestUrl.pathname.startsWith('/_next/static/') && requestUrl.searchParams.has('v')) return;
   if (isLocalDev && requestUrl.pathname.startsWith('/_next/')) return;
 
-  // Navigation (HTML pages): network-first, fallback to cache
+  // Navigation (HTML pages): network-first and bypass the browser HTTP cache
+  // so a deployed app shell/version update is picked up immediately.
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).then(function (networkResponse) {
+      fetch(event.request, { cache: 'no-store' }).then(function (networkResponse) {
         return networkResponse;
       }).catch(function () {
         // En local el HTML cacheado suele ser de una compilación anterior: servirlo

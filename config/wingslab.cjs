@@ -76,6 +76,16 @@ function frontendConfig(role) {
           key: 'Content-Security-Policy',
           value: `default-src 'self'; connect-src 'self' ${api} ${socket.replace('http:', 'ws:')} https://res.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://apis.google.com https://www.googleapis.com https://www.google.com https://www.recaptcha.net https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com${role === 'customer' ? ' https://www.gstatic.com https://api.mercadopago.com https://api-static.mercadopago.com https://api.mercadolibre.com https://sdk.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com data:' : ''}; img-src 'self' data: blob: ${api} https://res.cloudinary.com https://www.gstatic.com https://www.google.com https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com${role === 'customer' ? ' https://http2.mlstatic.com https://secure-fields.mercadopago.com https://www.mercadolibre.com https://www.mercadolivre.com' : ''}; script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''} https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://apis.google.com https://maps.googleapis.com https://maps.gstatic.com${role === 'customer' ? ' https://sdk.mercadopago.com https://www.mercadopago.com/v2/security.js' : ''}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob:; worker-src 'self' blob:; frame-src https://www.google.com https://www.recaptcha.net https://maps.google.com https://*.firebaseapp.com https://*.web.app${role === 'customer' ? ' https://mercadopago.com https://www.mercadopago.com https://www.mercadopago.com.mx https://*.mercadopago.com https://secure-fields.mercadopago.com https://secure-fields-stg.mercadopago.com' : ''}; object-src 'none'; base-uri 'self'; form-action 'self'`,
          }] },
+        // El shell de la app debe revalidarse siempre para no quedar atrapado
+        // en una versión anterior después de un despliegue.
+        ...(role === 'customer'
+          ? [
+            { source: '/reparto', headers: [{ key: 'Cache-Control', value: 'private, no-cache, no-store, max-age=0, must-revalidate' }] },
+            { source: '/reparto/:path*', headers: [{ key: 'Cache-Control', value: 'private, no-cache, no-store, max-age=0, must-revalidate' }] },
+          ]
+          : [
+            { source: '/', headers: [{ key: 'Cache-Control', value: 'private, no-cache, no-store, max-age=0, must-revalidate' }] },
+          ]),
         // Los sonidos llevan versión en el nombre: se pueden cachear para siempre.
         { source: '/sounds/:path*', headers: [{
           key: 'Cache-Control',
