@@ -1180,8 +1180,8 @@ html.dark .wl-menu .wl-products-list .wl-product-row-stepper button:hover:not(:d
 }
 
 /* Encabezados de categoría con más presencia y separación clara entre secciones. */
-.wl-menu .wl-category { margin-bottom:0; padding-bottom:18px; }
-.wl-menu .wl-category + .wl-category { padding-top:18px; border-top:1px solid var(--wl-border); }
+.wl-menu .wl-category { margin-bottom:0; padding-top:20px; padding-bottom:18px; }
+.wl-menu .wl-category + .wl-category { padding-top:20px; border-top:1px solid var(--wl-border); }
 .wl-category > .wl-section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; height:auto; min-height:40px; margin:0 0 14px; padding-bottom:11px; border-bottom:1px solid var(--wl-border); }
 .wl-category > .wl-section-heading h2 { display:flex; align-items:center; gap:10px; min-width:0; color:var(--wl-text); font-size:clamp(21px,4.8vw,25px); font-weight:850; line-height:1.15; letter-spacing:-.035em; }
 .wl-category > .wl-section-heading h2::before { display:block; width:4px; height:22px; flex:none; border-radius:999px; background:linear-gradient(180deg,#f20d12,#b1080c); box-shadow:0 2px 6px rgba(187,10,14,.22); content:''; }
@@ -1189,8 +1189,8 @@ html.dark .wl-menu .wl-products-list .wl-product-row-stepper button:hover:not(:d
 html.dark .wl-category > .wl-section-heading h2::before { background:linear-gradient(180deg,#ff777a,#bb0a0e); box-shadow:none; }
 html.dark .wl-category > .wl-section-heading .wl-category-product-count { border-color:#6d393d; background:#351c20; color:#ffbfc0; box-shadow:none; }
 @media(min-width:768px) {
-  .wl-menu .wl-category { padding-bottom:24px; }
-  .wl-menu .wl-category + .wl-category { padding-top:24px; }
+  .wl-menu .wl-category { padding-top:26px; padding-bottom:24px; }
+  .wl-menu .wl-category + .wl-category { padding-top:26px; }
   .wl-category > .wl-section-heading { margin-bottom:16px; padding-bottom:12px; }
   .wl-category > .wl-section-heading h2 { font-size:26px; }
 }
