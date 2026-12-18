@@ -124,9 +124,13 @@ function enrichPushPayload(payload: NotificationPayload): NotificationPayload {
   const orderId = typeof data.orderId === 'string' ? data.orderId.trim() : '';
   if (orderId && !data.url) data.url = `/?orderId=${encodeURIComponent(orderId)}`;
   const event = typeof data.event === 'string' ? data.event : '';
-  // Un tag estable por pedido evita pilas de estados obsoletos; los tags
-  // explícitos (chat, propuestas, etc.) se respetan tal cual.
-  const tag = payload.tag || (orderId && event !== 'order:driver-location' ? `order-${orderId}` : undefined);
+  // Tag por pedido + evento: Android puede reemplazar en silencio una
+  // notificación con el mismo tag aunque `renotify` esté activo. Separar los
+  // estados garantiza que cada aviso relevante vuelva a alertar. Los tags
+  // explícitos (ETA actualizada, chat, propuestas, etc.) se respetan tal cual.
+  const tag = payload.tag || (orderId && event !== 'order:driver-location'
+    ? `order-${orderId}-${event || 'update'}`
+    : undefined);
   return { ...payload, ...(tag ? { tag } : {}), data };
 }
 

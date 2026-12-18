@@ -862,7 +862,13 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           title: isScheduledOrder ? 'Actualizamos tu entrega programada' : 'Actualizamos tu hora estimada',
           body: isScheduledOrder
             ? `Tu entrega programada se recorrió ${parsedBody.data.additionalMinutes} min. Nueva hora acordada: ${nextTimeLabel}.`
-            : `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agrego ${parsedBody.data.additionalMinutes} min para preparar bien tu pedido.${order.estimatedDeliveryTime ? ` Nueva ETA: ${new Date(order.estimatedDeliveryTime).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}.` : ''}`,
+            : `${getBusinessArticleCapitalized(order.restaurant?.businessType)} ${getBusinessRef(order.restaurant?.businessType)} agregó ${parsedBody.data.additionalMinutes} min para preparar bien tu pedido.${order.estimatedDeliveryTime ? ` Nueva ETA: ${new Date(order.estimatedDeliveryTime).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}.` : ''}`,
+          // Tag único por ajuste acumulado: cada vez que el restaurante agrega
+          // tiempo se muestra una notificación nueva y vuelve a alertar en
+          // Android, sin quedar reemplazada en silencio por la anterior.
+          tag: `order-${order.id}-eta-${order.etaExtendedMinutes ?? Date.now()}`,
+          vibrate: [500, 200, 500],
+          requireInteraction: false,
           data: {
             orderId: order.id,
             event: 'order:eta-updated',
