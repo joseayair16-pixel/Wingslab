@@ -3400,7 +3400,11 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
               <button
                 type="button"
                 onClick={() => { triggerHaptic([40]); setNavOpenFor('delivery'); }}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 py-3 text-sm font-bold text-white shadow-[0_8px_20px_-10px_rgba(185,28,28,0.8)] transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 active:scale-[0.98]"
+                className={`flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold shadow-sm transition active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 ${
+                  darkMode
+                    ? 'border-red-900/60 bg-red-950/20 text-red-300 hover:bg-red-950/40'
+                    : 'border-red-200 bg-white text-red-700 hover:bg-red-50'
+                }`}
               >
                 <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
@@ -3568,7 +3572,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
         </div>}
 
         {/* ── CONFIRMAR ENTREGA + PIN ── */}
-        {!ownDeliveryAwaitingPickup && <div className={`mt-3 rounded-[24px] border p-3 ${cardBg} ${cardBorder}`}>
+        {!ownDeliveryAwaitingPickup && currentArrived && <div className={`mt-3 rounded-[24px] border p-3 ${cardBg} ${cardBorder}`}>
           <form onSubmit={handleDeliver} className="space-y-4">
             {error && (
               <div className={`rounded-xl px-4 py-3 text-xs font-semibold text-center flex items-center justify-center gap-2 border ${
@@ -3583,7 +3587,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
 
             <button
               type="submit"
-              disabled={submitting || accountBusy || (accountMode && !currentArrived)}
+              disabled={submitting || accountBusy}
               className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-red-700 py-4 text-white shadow-[0_10px_22px_-12px_rgba(185,28,28,0.9)] transition hover:bg-red-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
             >
               {submitting ? (

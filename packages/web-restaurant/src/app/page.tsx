@@ -11847,6 +11847,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                           const isToday = orderDate && Number.isFinite(orderDate.getTime()) && localDay.format(orderDate) === localDay.format(new Date(kitchenClockNow));
                           const summaryDate = isToday && orderDate ? `Hoy · ${new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit' }).format(orderDate)}` : order.createdAt ? formatDate(order.createdAt) : 'Fecha no disponible';
                           const summaryAssignment = orderAssignments.state === 'ready' ? orderAssignments.assignments[order.id] : undefined;
+                          const hasAssignedDriver = Boolean(order.driver || summaryAssignment || uncertainAssignments[order.id] || (orderAssignments.state === 'loading' && previousAssignments?.[order.id]));
                           const deliveryLabel = order.fulfillmentType !== 'DELIVERY' ? null
                             : order.driver?.user?.name ? `Repartidor: ${order.driver.user.name}`
                             : summaryAssignment ? `Repartidor: ${summaryAssignment.driverName}`
@@ -12436,7 +12437,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                       {activeActionKey === `${order.id}:asumirReparto` ? 'Procesando...' : 'Generar QR de reparto'}
                                     </button>
                                   )}
-                                  {['READY', 'IN_TRANSIT'].includes(order.status) && order.deliveredByRestaurant && !isHelper && !order.supportRestaurantId && (hasOwnDelivery || !order.driver) && (
+                                  {['READY', 'IN_TRANSIT'].includes(order.status) && order.deliveredByRestaurant && !isHelper && !order.supportRestaurantId && !hasAssignedDriver && (hasOwnDelivery || !order.driver) && (
                                     <button
                                       type="button"
                                       onClick={async () => {
@@ -12483,7 +12484,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                     </button>
                                   )}
 
-                                  {isHelper && !['DELIVERED', 'COMPLETED', 'REJECTED', 'CANCELLED', 'PENDING'].includes(order.status) && (
+                                  {isHelper && !hasAssignedDriver && !['DELIVERED', 'COMPLETED', 'REJECTED', 'CANCELLED', 'PENDING'].includes(order.status) && (
                                     <button
                                       type="button"
                                       onClick={async () => {
