@@ -2331,6 +2331,13 @@ export default function RestaurantPage({
     }
 
     const getSocketToken = () => readStoredSession(storageKey).token || '';
+    // Si el access token ya venció, esperar a que requestJson lo renueve y
+    // publique sadel:token-refreshed; este efecto se re-ejecuta con el nuevo
+    // token y evita un rechazo UNAUTHORIZED inicial del socket.
+    const socketSession = readStoredSession(storageKey);
+    if (socketSession.tokenExpiresAt !== null && Date.now() + 120_000 >= socketSession.tokenExpiresAt) {
+      return;
+    }
     const socket = io(getWingslabSocketUrl(), {
       path: '/socket.io',
       // Polling permite conectarse incluso si el proxy local bloquea el upgrade WS.

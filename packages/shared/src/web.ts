@@ -913,38 +913,67 @@ export async function requestJson<T>(params: {
     }
   }
 
-  // Solo una interacción reciente justifica una renovación anticipada. Los
-  // sondeos de fondo conservan la recuperación reactiva sin fingir actividad.
-  if (sessionRequest && refreshConfig?.storageKey && hasRecentUserActivity() &&
-      needsActivityRefresh(refreshConfig.storageKey) && currentToken) {
+  // Renovación anticipada:
+  // - con interacción reciente, para no prolongar sesiones inactivas;
+  // - si el access token ya venció/está por vencer, para evitar ráfagas de
+  //   401 al abrir la app y reconectar sockets con un token caducado.
+  const storedBeforeRequest = sessionRequest && refreshConfig?.storageKey && currentToken
+    ? readStoredSession(refreshConfig.storageKey)
+    : null;
+  const storedTokenNearExpiry = Boolean(
+    storedBeforeRequest &&
+    storedBeforeRequest.tokenExpiresAt !== null &&
+    Date.now() + 120_000 >= storedBeforeRequest.tokenExpiresAt,
+  );
+  const activityRefreshWanted = Boolean(
+    sessionRequest && refreshConfig?.storageKey && currentToken &&
+    hasRecentUserActivity() && needsActivityRefresh(refreshConfig.storageKey),
+  );
+  if (sessionRequest && refreshConfig?.storageKey && currentToken &&
+      (activityRefreshWanted || storedTokenNearExpiry)) {
     const previousRefresh = resolveRefreshToken(refreshConfig);
     const matches = !refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken, previousRefresh);
     if (matches) {
-      try {
-        window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`, String(Date.now()));
-      } catch { /* Cross-tab coordination still protects the refresh. */ }
+      if (activityRefreshWanted) {
+        try {
+          window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`, String(Date.now()));
+        } catch { /* Cross-tab coordination still protects the refresh. */ }
+      }
       const fresh = await ensureFreshAccessToken({
         apiBase: params.apiBase,
         storageKey: refreshConfig.storageKey,
         skewMs: 120_000,
         timeoutMs,
-        force: true,
-        isActive: hasRecentUserActivity,
+        force: activityRefreshWanted,
+        isActive: () => true,
       });
-      if (fresh.ok && fresh.refreshed) {
-        const applied = !refreshConfig.isCurrent || refreshConfig.isCurrent(fresh.token, fresh.refreshToken);
-        if (!applied) throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
-        currentToken = fresh.token;
-        refreshedCredential = fresh.refreshToken;
-        refreshConfig.onRefreshed(fresh.token, fresh.refreshToken);
-        try {
-          window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAt`, String(Date.now()));
-          window.localStorage.removeItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`);
-        } catch { /* The session remains usable if storage is unavailable. */ }
-      } else if (!fresh.ok && fresh.definitive &&
-                 (!refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken, previousRefresh))) {
-        refreshConfig.onRefreshFailed();
-        throw new ApiRequestError({ message: 'Tu sesión expiró. Vuelve a iniciar sesión.', status: 401, kind: 'auth' });
+      if (fresh.ok) {
+        if (fresh.refreshed) {
+          const applied = !refreshConfig.isCurrent || refreshConfig.isCurrent(fresh.token, fresh.refreshToken);
+          if (!applied) throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
+          refreshConfig.onRefreshed(fresh.token, fresh.refreshToken);
+        }
+        if (fresh.token && fresh.token !== currentToken) {
+          const applied = !refreshConfig.isCurrent || refreshConfig.isCurrent(fresh.token, fresh.refreshToken);
+          if (!applied) throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
+          currentToken = fresh.token;
+          refreshedCredential = fresh.refreshToken;
+        }
+        if (activityRefreshWanted) {
+          try {
+            window.localStorage.setItem(`${refreshConfig.storageKey}.activityRefreshAt`, String(Date.now()));
+            window.localStorage.removeItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`);
+          } catch { /* The session remains usable if storage is unavailable. */ }
+        }
+      } else {
+        if (activityRefreshWanted) {
+          try { window.localStorage.removeItem(`${refreshConfig.storageKey}.activityRefreshAttemptAt`); } catch { /* noop */ }
+        }
+        if (fresh.definitive &&
+            (!refreshConfig.isCurrent || refreshConfig.isCurrent(currentToken, previousRefresh))) {
+          refreshConfig.onRefreshFailed();
+          throw new ApiRequestError({ message: 'Tu sesión expiró. Vuelve a iniciar sesión.', status: 401, kind: 'auth' });
+        }
       }
     }
   }
