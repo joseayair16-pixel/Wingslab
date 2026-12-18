@@ -557,7 +557,6 @@ const MenuProductRow = memo(function MenuProductRow({ product, mounted, restaura
             ) : multiBuy.isMultiBuy ? (
               <div className="wl-product-row-multibuy">
                 <span>{formatCurrency(multiBuy.basePrice)}</span>
-                <p>Llevando {multiBuy.buy}: {formatCurrency(multiBuy.effectiveUnitPrice)} c/u</p>
               </div>
             ) : product.discountPrice ? (
               <div className="wl-product-row-compare">
