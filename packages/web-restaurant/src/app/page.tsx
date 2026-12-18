@@ -9552,12 +9552,12 @@ function LegacyHome({ v2, v2Login }: {
                                      </div>
                                    ) : menuLayout === 'list' ? (
                                      <div className="flex flex-col gap-2">
-                                       {category.products.slice(0, 4).map((product) => {
+                                       {category.products.map((product) => {
                                          const available = product.isAvailable !== false;
                                          const price = product.discountPrice ?? (product.sellBy === 'WEIGHT' ? product.unitPrice ?? product.price : product.price);
                                          return (
-                                           <article key={product.id} className="flex min-w-0 gap-3 rounded-2xl border border-black/[0.05] bg-white p-3 shadow-[0_2px_8px_rgba(48,32,23,.06)]">
-                                             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-neutral-50">
+                                           <article key={product.id} className="flex min-w-0 gap-3 rounded-2xl border border-black/[0.05] bg-white p-3 shadow-[0_4px_14px_rgba(48,32,23,.06)]">
+                                             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-black/[0.04] bg-[#f7f5f3]">
                                                {product.image ? (
                                                  <>
                                                    <div
@@ -9566,11 +9566,6 @@ function LegacyHome({ v2, v2Login }: {
                                                    >
                                                      <img src={product.image} alt={product.name} className="h-full w-full object-contain" style={{ objectPosition: product.imagePosition || undefined }} loading="lazy" />
                                                    </div>
-                                                   {product.discountPrice != null && product.discountPrice > 0 && (
-                                                     <div className="absolute left-1.5 top-1.5 z-10 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-extrabold text-white shadow-sm">
-                                                       -{Math.round((1 - product.discountPrice / product.price) * 100)}%
-                                                     </div>
-                                                   )}
                                                    {product.promoType === 'MULTI_BUY' && product.promoBuyQuantity && product.promoPayQuantity && (
                                                      <div className="absolute right-1.5 top-1.5 z-10 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-extrabold text-white shadow-sm">
                                                        {product.promoBuyQuantity}×{product.promoPayQuantity}
@@ -9584,18 +9579,18 @@ function LegacyHome({ v2, v2Login }: {
                                                  <div className="flex h-full w-full items-center justify-center text-[9px] text-neutral-400">Sin fotografía</div>
                                                )}
                                              </div>
-                                             <div className="flex min-w-0 flex-1 flex-col">
+                                             <div className="flex min-w-0 flex-1 flex-col gap-2">
                                                <div className="flex flex-col gap-0.5">
-                                                 <h3 className="line-clamp-2 text-sm font-bold leading-tight text-neutral-900">{product.name}</h3>
+                                                 <h3 className="line-clamp-2 text-[15px] font-bold leading-tight tracking-[-0.015em] text-neutral-900">{product.name}</h3>
                                                  {product.description && <p className="line-clamp-2 text-xs leading-relaxed text-neutral-500">{product.description}</p>}
-                                                 <div className="mt-1 flex items-baseline gap-1.5">
-                                                   <span className={`text-base font-black tracking-[-0.02em] ${product.discountPrice != null && product.discountPrice > 0 ? 'text-[#bb0a0e]' : 'text-neutral-950'}`}>{formatCurrency(price)}</span>
+                                               </div>
+                                               <div className="mt-auto flex items-center justify-between gap-2">
+                                                 <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+                                                   <span className={`text-[17px] font-black tracking-[-0.02em] ${product.discountPrice != null && product.discountPrice > 0 ? 'text-[#bb0a0e]' : 'text-neutral-950'}`}>{formatCurrency(price)}</span>
                                                    {product.discountPrice != null && product.discountPrice > 0 && <span className="text-[11px] text-neutral-400 line-through">{formatCurrency(product.price)}</span>}
                                                    {product.sellBy === 'WEIGHT' && <span className="text-[10px] text-neutral-400">/kg</span>}
                                                  </div>
-                                               </div>
-                                               <div className="mt-auto flex justify-end pt-3">
-                                                 <span className={`inline-flex min-h-10 items-center rounded-xl px-4 text-[11px] font-bold ${available ? 'bg-neutral-900 text-white' : 'bg-neutral-200 text-neutral-500'}`}>
+                                                 <span className={`inline-flex min-h-10 min-w-[78px] shrink-0 items-center justify-center rounded-xl px-4 text-[11px] font-extrabold ${available ? 'bg-[#bb0a0e] text-white shadow-[0_4px_12px_rgba(187,10,14,.2)]' : 'bg-neutral-200 text-neutral-500'}`}>
                                                    {available ? 'Agregar' : 'Agotado'}
                                                  </span>
                                                </div>

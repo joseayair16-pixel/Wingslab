@@ -535,9 +535,6 @@ const MenuProductRow = memo(function MenuProductRow({ product, mounted, restaura
         ) : (
           <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
         )}
-        {product.discountPrice && (
-          <div className="wl-product-row-badge is-discount">-{Math.round((1 - product.discountPrice / product.price) * 100)}%</div>
-        )}
         {multiBuy.isMultiBuy && (
           <div className="wl-product-row-badge is-multi">{multiBuy.buy}x{multiBuy.pay}</div>
         )}
@@ -551,6 +548,8 @@ const MenuProductRow = memo(function MenuProductRow({ product, mounted, restaura
               <span>{product.description}</span>
             </button>
           )}
+        </div>
+        <div className="wl-product-row-footer">
           <div className="wl-product-row-price">
             {product.sellBy === 'WEIGHT' ? (
               <span>{formatCurrency(product.unitPrice || product.price)}<small>/kg</small></span>
@@ -568,23 +567,23 @@ const MenuProductRow = memo(function MenuProductRow({ product, mounted, restaura
               <span>{formatCurrency(product.price)}</span>
             )}
           </div>
-        </div>
-        <div className="wl-product-row-action">
-          {quantity > 0 ? (
-            <div className="wl-product-row-stepper" role="group" aria-label={`Cantidad de ${product.name}`}>
-              <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} aria-label={`Quitar una unidad de ${product.name}`}>
-                {quantity === 1 ? <Trash2 aria-hidden="true" /> : <Minus aria-hidden="true" strokeWidth={2.5} />}
+          <div className="wl-product-row-action">
+            {quantity > 0 ? (
+              <div className="wl-product-row-stepper" role="group" aria-label={`Cantidad de ${product.name}`}>
+                <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} aria-label={`Quitar una unidad de ${product.name}`}>
+                  {quantity === 1 ? <Trash2 aria-hidden="true" /> : <Minus aria-hidden="true" strokeWidth={2.5} />}
+                </button>
+                <span>{quantity}</span>
+                <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} aria-label={`Agregar una unidad de ${product.name}`}>
+                  <Plus aria-hidden="true" strokeWidth={2.5} />
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="wl-product-row-add" aria-label={`Agregar ${product.name} al carrito`}>
+                Agregar
               </button>
-              <span>{quantity}</span>
-              <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} aria-label={`Agregar una unidad de ${product.name}`}>
-                <Plus aria-hidden="true" strokeWidth={2.5} />
-              </button>
-            </div>
-          ) : (
-            <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="wl-product-row-add" aria-label={`Agregar ${product.name} al carrito`}>
-              Agregar
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </article>
