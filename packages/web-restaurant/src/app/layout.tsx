@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   },
   description:
     'Administra pedidos, menú, promociones y reparto propio de WingsLab en Ciudad Altamirano, Guerrero.',
-  applicationName: 'WingsLab Restaurante',
+  applicationName: 'RestauranteWL',
   category: 'business',
   robots: {
     index: false,
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'WingsLab Restaurante',
+    title: 'RestauranteWL',
   },
   other: {
     'mobile-web-app-capable': 'yes',

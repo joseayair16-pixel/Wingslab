@@ -4,7 +4,7 @@ import { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'WingsLab | Alitas y sándwiches',
+    name: 'WingsLab',
     short_name: 'WingsLab',
     description: WINGSLAB_PUBLIC_PROFILE.seoDescription,
     lang: 'es-MX',

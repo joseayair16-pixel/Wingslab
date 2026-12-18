@@ -12,8 +12,8 @@ import type { MetadataRoute } from 'next';
  */
 export const driverManifest: MetadataRoute.Manifest = {
   id: '/reparto/',
-  name: 'WingsLab Repartidor',
-  short_name: 'Repartidor',
+  name: 'RepartoWL',
+  short_name: 'RepartoWL',
   description:
     'Consulta tus repartos asignados, confirma recogida, sigue la ruta y registra la entrega.',
   lang: 'es-MX',

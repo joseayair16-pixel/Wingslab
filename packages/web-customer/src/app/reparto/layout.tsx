@@ -9,7 +9,7 @@ import type { Metadata, Viewport } from 'next';
  * segmento, que es lo que permite instalar las dos apps por separado.
  */
 export const metadata: Metadata = {
-  applicationName: 'WingsLab Repartidor',
+  applicationName: 'RepartoWL',
   title: {
     default: 'Repartidor | WingsLab',
     template: '%s | WingsLab Repartidor',
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Repartidor',
+    title: 'RepartoWL',
   },
   robots: {
     index: false,
