@@ -13,6 +13,7 @@ test('official browser and PWA icons exist at their declared sizes', async () =>
     ['wingslab-oficial-16.png', 16], ['wingslab-oficial-32.png', 32],
     ['wingslab-oficial-180.png', 180], ['wingslab-oficial-192.png', 192],
     ['wingslab-oficial-512.png', 512], ['wingslab-oficial-maskable-512.png', 512],
+    ['app-icon-192.png', 192], ['app-icon-512.png', 512],
   ]) {
     const meta = await sharp(path.join(publicDir, name)).metadata();
     assert.equal(meta.width, size, name);
@@ -22,9 +23,22 @@ test('official browser and PWA icons exist at their declared sizes', async () =>
   const apple = await sharp(path.join(publicDir, 'wingslab-oficial-180.png')).metadata();
   assert.equal(apple.hasAlpha, false);
   const manifest = read('packages/web-customer/src/app/manifest.ts');
-  assert.match(manifest, /wingslab-oficial-maskable-512\.png/);
+  assert.match(manifest, /src: '\/app-icon-192\.png'/);
+  assert.match(manifest, /src: '\/app-icon-512\.png'/);
   assert.match(manifest, /purpose: 'maskable'/);
-  assert.match(read('packages/web-customer/src/app/layout.tsx'), /wingslab-oficial-180\.png/);
+  assert.doesNotMatch(manifest, /wingslab-oficial-|wingslab-pwa-/);
+  assert.match(read('packages/web-customer/src/lib/driver-manifest.ts'), /src: '\/app-icon-512\.png'/);
+  const restaurantManifest = JSON.parse(read('packages/web-restaurant/public/manifest.json'));
+  assert.deepEqual(
+    restaurantManifest.icons.map(icon => icon.src),
+    ['/app-icon-192.png', '/app-icon-512.png', '/app-icon-512.png'],
+  );
+  const customerLayout = read('packages/web-customer/src/app/layout.tsx');
+  assert.match(customerLayout, /app-icon-192\.png/);
+  assert.match(customerLayout, /apple-touch-icon-180\.png/);
+  assert.doesNotMatch(customerLayout, /wingslab-oficial-(?:16|32|180|192)\.png/);
+  // Chrome solo detecta el manifiesto dentro de <head>; evitar streaming a <body>.
+  assert.match(read('packages/web-customer/next.config.js'), /htmlLimitedBots:\s*\/\.\*\/,/);
 });
 
 test('Android customer adaptive icon resources have correct dimensions', async () => {

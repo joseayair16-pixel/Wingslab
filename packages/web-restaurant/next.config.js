@@ -16,6 +16,8 @@ module.exports = (phase) => {
     ...frontendConfig('restaurant'),
     allowedDevOrigins: ['127.0.0.1', 'localhost'],
     devIndicators: false,
+    // Mantener el <link rel="manifest"> en <head> para que Chrome instale como app.
+    htmlLimitedBots: /.*/,
     reactStrictMode: true,
     turbopack: {},
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',

@@ -5,6 +5,10 @@ const nextConfig = {
   ...frontendConfig('customer'),
   allowedDevOrigins: ['127.0.0.1', 'localhost'],
   devIndicators: false,
+  // Chrome solo detecta el manifiesto PWA si <link rel="manifest"> está en <head>.
+  // Sin esto, Next puede emitir los metadatos en streaming dentro de <body> y la
+  // instalación cae a un acceso directo del navegador en lugar de abrir standalone.
+  htmlLimitedBots: /.*/,
   reactStrictMode: true,
   // El alias apunta al fuente TS (no al dist CJS) para que react-refresh no
   // procese módulos CJS. Solo aplica al build de producción, que usa webpack:
