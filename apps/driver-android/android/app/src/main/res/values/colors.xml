@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Identidad heredada de WingsLab (azul). Pendiente de alinear con la paleta de WingsLab. -->
-    <color name="colorPrimary">#0284C7</color>
-    <color name="colorPrimaryDark">#0369A1</color>
-    <color name="colorAccent">#38BDF8</color>
+    <!-- Identidad WingsLab: rojo de marca y barras claras (cohesión con la PWA). -->
+    <color name="colorPrimary">#B91C1C</color>
+    <color name="colorPrimaryDark">#7F1D1D</color>
+    <color name="colorAccent">#DC2626</color>
     <!-- Fondo del status bar / barra de navegación (cohesión con la web) -->
-    <color name="statusBarColor">#0369A1</color>
+    <color name="statusBarColor">#FFFFFF</color>
     <color name="navigationBarColor">#FFFFFF</color>
-    <!-- Fondo de la ventana mientras carga el WebView (coincide con la variable CSS app-bg, #f6f6f4) -->
-    <color name="windowBackground">#F6F6F4</color>
+    <!-- Fondo de la ventana mientras carga el WebView -->
+    <color name="windowBackground">#F6F6F7</color>
 </resources>

@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { isNativePlatform } from '../lib/native';
 
 export default function ServiceWorkerRegister() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    // La APK nativa carga la app remota; el service worker de la PWA no debe
+    // interceptar ni retener versiones viejas dentro del WebView.
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || isNativePlatform()) return;
 
     let registration: ServiceWorkerRegistration | null = null;
 

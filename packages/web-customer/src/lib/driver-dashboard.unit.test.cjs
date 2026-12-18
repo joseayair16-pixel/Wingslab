@@ -39,7 +39,7 @@ test('legacy token page and scanner remain connected to the shared view', () => 
 test('session timers and delayed failures check for replacement before redirecting or clearing', () => {
   const page = read('page.tsx');
   const access = read('acceso/page.tsx');
-  const available = read('AvailableDeliveries.tsx');
+  const available = read('use-available-deliveries.ts');
   assert.match(page, /window\.setTimeout\(\(\) => setAttempt/);
   assert.ok(page.indexOf('driverSessionReplaced(localStorage, expected)') < page.indexOf('clearDriverSession(localStorage)'));
   assert.match(access, /driverSessionReplaced\(localStorage, current\)/);

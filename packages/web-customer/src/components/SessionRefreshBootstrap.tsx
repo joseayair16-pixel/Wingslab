@@ -2,6 +2,7 @@
 
 import { forceSessionExpired, readStoredSession, setDefaultRefreshConfig } from '@sadel/shared';
 import { useEffect } from 'react';
+import { isNativePlatform } from '../lib/native';
 
 const storageKey = 'sadel.customer';
 
@@ -38,7 +39,7 @@ if (typeof window !== 'undefined') {
 
 export default function SessionRefreshBootstrap() {
   useEffect(() => {
-    if (!('serviceWorker' in navigator)) return;
+    if (isNativePlatform() || !('serviceWorker' in navigator)) return;
     const flush = () => {
       void navigator.serviceWorker.ready.then(registration => {
         registration.active?.postMessage({ type: 'FLUSH_PUSH_UNPAIRS' });

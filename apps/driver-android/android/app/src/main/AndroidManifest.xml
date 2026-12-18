@@ -57,6 +57,12 @@
     <!-- Internet (WebView + API + socket.io) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Escáner QR del panel (html5-qrcode usa getUserMedia en el WebView).
+         Sin declarar CAMERA, Capacitor no puede conceder la cámara al WebView. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
     <!-- Geolocalización en vivo del reparto propio/apoyo -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

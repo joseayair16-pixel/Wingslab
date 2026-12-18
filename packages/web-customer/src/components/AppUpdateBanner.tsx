@@ -1,5 +1,6 @@
 'use client';
 import { Download } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import {
@@ -25,12 +26,16 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000;
  * en el navegador no se renderiza nada.
  */
 export default function AppUpdateBanner() {
+  const pathname = usePathname() || '';
+  // El repartidor comparte este layout pero tiene su propio APK/versionado.
+  // Nunca debe mostrarle el banner de actualización del APK del comensal.
+  const isDriverRoute = pathname === '/reparto' || pathname.startsWith('/reparto/');
   const [update, setUpdate] = useState<PublishedVersion | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
-    if (!isNativePlatform()) return;
+    if (isDriverRoute || !isNativePlatform()) return;
 
     let cancelled = false;
 
@@ -53,9 +58,9 @@ export default function AppUpdateBanner() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [isDriverRoute]);
 
-  if (!update || dismissed) return null;
+  if (isDriverRoute || !update || dismissed) return null;
 
   const handleDownload = () => {
     setChecking(true);

@@ -13,6 +13,9 @@ const config: CapacitorConfig = {
   webDir: 'www',
   server: {
     url: appOrigin,
+    // La app del repartidor comparte dominio con el comensal y vive bajo
+    // /reparto/. Sin appStartPath el WebView abriría la tienda del comensal.
+    appStartPath: '/reparto/',
     cleartext: isLocalOrigin,
     androidScheme: 'https',
     errorPath: 'offline.html',

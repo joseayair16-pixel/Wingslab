@@ -20,7 +20,18 @@ export function isNativePlatform(): boolean {
 }
 
 function plugin(name: string): any {
-  return capacitor()?.Plugins?.[name] ?? null;
+  const cap = capacitor();
+  if (!cap) return null;
+  const existing = cap.Plugins?.[name];
+  if (existing) return existing;
+  if (isNativePlatform() && typeof cap.registerPlugin === 'function') {
+    try {
+      return cap.registerPlugin(name) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -62,6 +73,8 @@ export type AndroidBackButtonHandle = {
 export function setupAndroidBackButton(options: {
   isRoot: () => boolean;
   onFirstBackPress: () => void;
+  /** Maneja pantallas/modal internos sin depender del historial del WebView. */
+  onBack?: () => boolean | void;
   doublePressMs?: number;
 }): AndroidBackButtonHandle | null {
   let handle: { remove: () => void } | null = null;
@@ -73,6 +86,11 @@ export function setupAndroidBackButton(options: {
     const windowMs = Math.max(500, options.doublePressMs ?? 2000);
     const onBack = (event: { canGoBack?: boolean }) => {
       if (removed) return;
+      try {
+        if (options.onBack && options.onBack() === true) return;
+      } catch {
+        /* Si el manejador falla, conserva el comportamiento por defecto. */
+      }
       let root = true;
       try {
         root = options.isRoot();
