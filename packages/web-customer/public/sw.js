@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v21';
+const CACHE_NAME = 'wingslab-customer-v22';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).

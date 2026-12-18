@@ -24,8 +24,8 @@ export const driverManifest: MetadataRoute.Manifest = {
   theme_color: '#ffffff',
   categories: ['business', 'productivity', 'navigation'],
   icons: [
-    { src: '/wingslab-pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-    { src: '/wingslab-pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-    { src: '/wingslab-pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    { src: '/wingslab-oficial-192.png?v=2', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/wingslab-oficial-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/wingslab-oficial-maskable-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ],
 };

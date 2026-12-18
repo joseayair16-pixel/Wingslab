@@ -31,10 +31,10 @@ export const metadata: Metadata = {
     icon: [
       { url: '/wingslab-oficial-16.png', sizes: '16x16', type: 'image/png' },
       { url: '/wingslab-oficial-32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/wingslab-oficial-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/wingslab-oficial-192.png?v=2', sizes: '192x192', type: 'image/png' },
       { url: '/favicon.ico', sizes: 'any' },
     ],
-    apple: [{ url: '/wingslab-oficial-180.png', sizes: '180x180', type: 'image/png' }],
+    apple: [{ url: '/wingslab-oficial-180.png?v=2', sizes: '180x180', type: 'image/png' }],
     shortcut: '/wingslab-oficial-32.png',
   },
   appleWebApp: {
