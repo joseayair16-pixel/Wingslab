@@ -620,9 +620,7 @@ isPromoCarousel ? (
                                 </div>
                               )}
                               {getMultiBuyInfo(product).isMultiBuy && (
-                                <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                  <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                </div>
+                                <span className="wl-product-card-badge">{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
                               )}
                               <StockBadge avail={avail} />
                             </div>
@@ -631,10 +629,7 @@ isPromoCarousel ? (
                               {product.sellBy === 'WEIGHT' ? (
                                 <p className="mt-0.5 text-[11px] font-bold text-neutral-900 dark:text-white">{formatCurrency(product.unitPrice || product.price)}/kg</p>
                               ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                <div className="mt-0.5">
-                                  <p className="text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                  <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                </div>
+                                <p className="mt-0.5 text-xs font-bold text-neutral-900 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
                               ) : product.discountPrice ? (
                                 <div className="mt-0.5 flex items-baseline gap-1">
                                   <span className="text-xs font-bold text-rose-600">{formatCurrency(product.discountPrice)}</span>
@@ -686,9 +681,7 @@ isPromoCarousel ? (
                                   <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
+                                  <span className="wl-product-card-badge">{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
                                 )}
                                 <StockBadge avail={avail} />
                               </div>
@@ -700,10 +693,7 @@ isPromoCarousel ? (
                                     <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
                                   </p>
                                 ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                  <div className="mt-1">
-                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                  </div>
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
                                 ) : product.discountPrice ? (
                                   <div className="mt-1 flex items-baseline gap-2">
                                     <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
@@ -756,9 +746,7 @@ isPromoCarousel ? (
                                   <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
+                                  <span className="wl-product-card-badge">{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
                                 )}
                                 <StockBadge avail={avail} />
                               </div>
@@ -770,10 +758,7 @@ isPromoCarousel ? (
                                     <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
                                   </p>
                                 ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                  <div className="mt-1">
-                                    <p className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
-                                    <p className="truncate text-[9px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                  </div>
+                                  <p className="mt-1 text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</p>
                                 ) : product.discountPrice ? (
                                   <div className="mt-1 flex items-baseline gap-2">
                                     <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
@@ -863,9 +848,7 @@ isPromoCarousel ? (
                                   <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
-                                  <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                    <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
-                                  </div>
+                                  <span className="wl-product-card-badge">{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
                                 )}
                                 <StockBadge avail={avail} />
                               </div>
@@ -884,10 +867,7 @@ isPromoCarousel ? (
                                         <span className="ml-1 text-xs font-bold text-neutral-400 dark:text-zinc-500">/kg</span>
                                       </p>
                                     ) : getMultiBuyInfo(product).isMultiBuy ? (
-                                      <div className="mt-0.5">
-                                        <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</span>
-                                        <p className="truncate text-[10px] font-semibold text-emerald-600">Llevando {getMultiBuyInfo(product).buy}: {formatCurrency(getMultiBuyInfo(product).effectiveUnitPrice)} c/u</p>
-                                      </div>
+                                      <span className="text-base font-black tracking-[-0.02em] text-neutral-950 dark:text-white">{formatCurrency(getMultiBuyInfo(product).basePrice)}</span>
                                     ) : product.discountPrice ? (
                                       <div className="flex items-baseline gap-1.5">
                                         <span className="text-base font-black tracking-[-0.02em] text-rose-600">{formatCurrency(product.discountPrice)}</span>
@@ -7816,9 +7796,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 </div>
               )}
               {getMultiBuyInfo(previewProduct).isMultiBuy && (
-                <div className="absolute left-4 top-12 z-10 rounded-full bg-emerald-600/90 px-3 py-1 text-[11px] font-bold text-white shadow-lg backdrop-blur-sm">
-                  {getMultiBuyInfo(previewProduct).buy}x{getMultiBuyInfo(previewProduct).pay}
-                </div>
+                <span className="wl-product-card-badge">{getMultiBuyInfo(previewProduct).buy}x{getMultiBuyInfo(previewProduct).pay}</span>
               )}
               {previewProduct.images.length > 1 && (
                 <>
@@ -7877,13 +7855,12 @@ function triggerHaptic(pattern: number | number[] = 10) {
                     <p className="wl-product-current-price text-2xl font-bold">{formatCurrency(previewProduct.unitPrice || previewProduct.price)}<span className="text-base font-medium text-neutral-500 dark:text-zinc-400">/kg</span></p>
                   ) : getMultiBuyInfo(previewProduct).isMultiBuy ? (
                     <div className="space-y-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                        <span className="wl-product-current-price text-2xl font-bold">{formatCurrency(getMultiBuyInfo(previewProduct).basePrice)}</span>
-                        <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-500">{formatCurrency(getMultiBuyInfo(previewProduct).effectiveUnitPrice)} c/u llevando {getMultiBuyInfo(previewProduct).buy}</span>
+                      <span className="wl-product-current-price text-2xl font-bold">{formatCurrency(getMultiBuyInfo(previewProduct).basePrice)}</span>
+                      <div>
+                        <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
+                          Compra {getMultiBuyInfo(previewProduct).buy} paga {getMultiBuyInfo(previewProduct).pay} · ahorras {formatCurrency(getMultiBuyInfo(previewProduct).savingsPerGroup)}
+                        </span>
                       </div>
-                      <span className="inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
-                        Compra {getMultiBuyInfo(previewProduct).buy} paga {getMultiBuyInfo(previewProduct).pay} · ahorras {formatCurrency(getMultiBuyInfo(previewProduct).savingsPerGroup)}
-                      </span>
                     </div>
                   ) : previewProduct.discountPrice ? (
                     <div className="space-y-1">

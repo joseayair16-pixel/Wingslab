@@ -1347,6 +1347,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
         !showConfirmModal && !gpsConsentOpen && !gpsHelpOpen && !releasePrompt,
       onBack: () => {
         if (showAddModal) { closeAddModal(); return true; }
+        if (showOrderContents) { setShowOrderContents(false); return true; }
         if (gpsConsentOpen) {
           if (!gpsConsentBusy) { setGpsConsentOpen(false); setGpsConsentErrorCode(null); }
           return true;
@@ -1391,9 +1392,22 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
     });
     return () => { handle?.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedToken, section, showAddModal, showConfirmModal, gpsConsentOpen, gpsConsentBusy,
+  }, [selectedToken, section, showAddModal, showConfirmModal, showOrderContents, gpsConsentOpen, gpsConsentBusy,
     gpsHelpOpen, gpsActionBusy, releasePrompt, accountBusy, submitting, modalOpenedFromDashboard,
     reviewPickupToken, confirmedPickupToken]);
+
+  // Cerrar el contenido del pedido con Escape desde teclado.
+  useEffect(() => {
+    if (!showOrderContents) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setShowOrderContents(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showOrderContents]);
 
   // Arrancar el escáner HTML5-QRCode dentro del contenedor del modal.
   // Reutiliza la instancia existente si la hay: crear una nueva sobre el mismo
@@ -3834,8 +3848,8 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
       </main>
 
       {showOrderContents && (
-        <div className="fixed inset-0 z-[115] flex items-end justify-center bg-black/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="driver-order-contents-title" aria-describedby="driver-order-contents-description" onClick={() => setShowOrderContents(false)}>
-          <div className={`relative flex max-h-[min(88dvh,720px)] w-full max-w-md flex-col overflow-hidden rounded-[28px] border shadow-2xl ${darkMode ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-black/5 bg-white text-neutral-900'}`} onClick={event => event.stopPropagation()}>
+        <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="driver-order-contents-title" aria-describedby="driver-order-contents-description" onClick={() => setShowOrderContents(false)}>
+          <div className={`relative flex max-h-[min(86dvh,720px)] w-full max-w-md flex-col overflow-hidden rounded-[28px] border shadow-2xl ${darkMode ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-black/5 bg-white text-neutral-900'}`} onClick={event => event.stopPropagation()}>
             <div className={`shrink-0 border-b px-5 pb-4 pt-5 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
@@ -3857,17 +3871,39 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                 </button>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1">
               {currentTicket.items?.length ? currentTicket.items.map((item, index) => (
-                <div key={item.id || `${item.product?.name || 'item'}-${index}`} className={`flex items-start gap-3 border-b py-3.5 last:border-0 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
-                  <span className={`grid h-10 min-w-10 shrink-0 place-items-center rounded-xl px-2 text-xs font-black ${darkMode ? 'bg-red-950/50 text-red-300' : 'bg-red-50 text-red-700'}`} aria-label={`Cantidad: ${item.quantity}`}>×{item.quantity}</span>
-                  <div className="min-w-0 flex-1">
+                <div key={item.id || `${item.product?.name || 'item'}-${index}`} className={`flex items-start gap-3.5 border-b py-4 last:border-0 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
+                  <div className="relative shrink-0">
+                    <span className={`relative grid h-16 w-16 place-items-center overflow-hidden rounded-2xl ${darkMode ? 'bg-zinc-800 text-zinc-600' : 'bg-neutral-100 text-neutral-400'}`}>
+                      <Package className="h-6 w-6" aria-hidden="true" />
+                      {item.product?.image && (
+                        <img
+                          src={item.product.image}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          className="absolute inset-0 h-full w-full object-cover"
+                          onError={event => { event.currentTarget.style.display = 'none'; }}
+                        />
+                      )}
+                    </span>
+                    <span aria-label={`Cantidad: ${item.quantity}`} className={`absolute -bottom-1.5 -right-1.5 grid h-6 min-w-6 place-items-center rounded-full border-2 px-1.5 text-[11px] font-black leading-none shadow-sm ${darkMode ? 'border-zinc-900 bg-red-600 text-white' : 'border-white bg-red-700 text-white'}`}>
+                      ×{item.quantity}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1 pt-0.5">
                     <p className={`break-words text-sm font-extrabold leading-snug ${textPrimary}`}>{item.product?.name || 'Producto'}</p>
                     {item.weightG ? <p className={`mt-0.5 text-xs ${textSecondary}`}>{item.weightG} g</p> : null}
                     {item.options?.length > 0 && (
-                      <ul className={`mt-1.5 space-y-0.5 text-xs leading-relaxed ${textSecondary}`}>
-                        {item.options.map((option, optionIndex) => <li key={`${option.name}-${optionIndex}`}>• {option.name}</li>)}
-                      </ul>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {item.options.map((option, optionIndex) => (
+                          <span key={`${option.name}-${optionIndex}`} className={`rounded-lg px-2 py-1 text-[11px] font-semibold leading-tight ${darkMode ? 'bg-zinc-800 text-zinc-300' : 'bg-neutral-100 text-neutral-600'}`}>
+                            {option.name}
+                          </span>
+                        ))}
+                      </div>
                     )}
                     {item.specialInstructions && (
                       <p className={`mt-2 rounded-xl border px-2.5 py-2 text-xs font-medium leading-relaxed ${darkMode ? 'border-amber-900/40 bg-amber-950/25 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
