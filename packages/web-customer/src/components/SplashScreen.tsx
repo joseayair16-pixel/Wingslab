@@ -40,7 +40,7 @@ export default function SplashScreen() {
     } catch {
       // sessionStorage puede no estar disponible (modo privado/iframe).
     }
-    // Fondo rojo desde el primer frame, también en modo oscuro.
+    // Fondo neutro desde el primer frame (blanco en claro, oscuro en dark).
     document.documentElement.classList.add('wl-booting');
 
     let done = false;
