@@ -3461,8 +3461,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                           lat: currentTicket.restaurant.latitude,
                           lng: currentTicket.restaurant.longitude,
                           label: currentTicket.restaurant.name,
-                          emoji: '🏪',
-                          color: '#f59e0b',
+                          kind: 'restaurant',
                         }
                       : null
                   }
@@ -3470,8 +3469,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                     lat: addressObj.latitude,
                     lng: addressObj.longitude,
                     label: addressText,
-                    emoji: '🏠',
-                    color: '#ef4444',
+                    kind: 'delivery',
                   }}
                   userPos={driverPos}
                   height={220}

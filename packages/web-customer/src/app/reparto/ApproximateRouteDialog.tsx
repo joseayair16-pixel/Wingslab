@@ -47,7 +47,7 @@ export default function ApproximateRouteDialog({ latitude, longitude, neighborho
     </div>
     <div className="px-5 pb-5">
       {error ? <p role="alert" className="rounded-2xl bg-neutral-100 p-4 text-sm dark:bg-zinc-800">{error}</p>
-        : destination ? <div className="overflow-hidden rounded-2xl"><DeliveryRouteMap origin={{ lat: latitude, lng: longitude, label: 'Restaurante' }} destination={{ ...destination, label: 'Zona aproximada' }} height={320} /></div>
+        : destination ? <div className="overflow-hidden rounded-2xl"><DeliveryRouteMap origin={{ lat: latitude, lng: longitude, label: 'Restaurante WingsLab', kind: 'restaurant' }} destination={{ ...destination, label: 'Zona aproximada de entrega', kind: 'approximate' }} height={320} /></div>
           : <p role="status" className="rounded-2xl bg-neutral-100 p-4 text-sm dark:bg-zinc-800">Cargando mapa…</p>}
     </div>
   </dialog>;
