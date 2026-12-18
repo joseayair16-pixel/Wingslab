@@ -42,6 +42,8 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
   const firebaseIdTokenRef = useRef('');
   const [countdown, setCountdown] = useState(0);
   const [verificationSuccessNextStep, setVerificationSuccessNextStep] = useState<'create-password' | 'new-password' | null>(null);
+  const [welcome, setWelcome] = useState<{ token: string; user: AuthUser; mode: 'login' | 'register' } | null>(null);
+  const welcomeRef = useRef<{ token: string; user: AuthUser; mode: 'login' | 'register' } | null>(null);
   
   const [startingVerification, setStartingVerification] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
@@ -90,11 +92,43 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
       setOtpCode('');
       setCountdown(0);
       setVerificationSuccessNextStep(null);
+      welcomeRef.current = null;
+      setWelcome(null);
       setError('');
       setAuthMessage('');
       void clearFirebasePhoneVerification();
     }
   }, [isOpen]);
+
+  const beginWelcome = useCallback((mode: 'login' | 'register', token: string, user: AuthUser) => {
+    const next = { token, user, mode };
+    welcomeRef.current = next;
+    setWelcome(next);
+  }, []);
+
+  const finishWelcome = useCallback(() => {
+    const current = welcomeRef.current;
+    if (!current) return;
+    welcomeRef.current = null;
+    setWelcome(null);
+    onSuccess(current.token, current.user);
+  }, [onSuccess]);
+
+  useEffect(() => {
+    if (!welcome) return;
+    const timer = window.setTimeout(finishWelcome, 2200);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.key === 'Enter') {
+        event.preventDefault();
+        finishWelcome();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [welcome, finishWelcome]);
 
   useEffect(() => {
     if (!isOpen || !verificationSuccessNextStep) return;
@@ -165,7 +199,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         user: payload.data.user,
       });
 
-      onSuccess(payload.data.token, payload.data.user);
+      beginWelcome('login', payload.data.token, payload.data.user);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Teléfono o contraseña incorrectos.');
     } finally {
@@ -302,7 +336,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         user: payload.data.user,
       });
 
-      onSuccess(payload.data.token, payload.data.user);
+      beginWelcome('register', payload.data.token, payload.data.user);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo crear la cuenta.');
     } finally {
@@ -409,7 +443,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
     }
   }
 
-  return (
+  return (<>
     <div className="wl-auth fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-[fadeIn_0.2s_ease-out]" role="dialog" aria-modal="true" aria-label="Acceso a tu cuenta WingsLab">
       <div className="wl-auth-sheet relative w-full max-w-md overflow-hidden rounded-[24px] bg-white p-6 shadow-[0_32px_64px_-12px_rgba(0,0,0,0.14)] border border-black/[0.04] flex flex-col max-h-[90dvh] max-sm:max-h-[92dvh] max-sm:rounded-t-[32px] max-sm:rounded-b-none pb-[calc(1.5rem+env(safe-area-inset-bottom))] animate-[scaleUp_0.25s_cubic-bezier(0.16,1,0.3,1)] max-sm:animate-[slideUp_0.3s_cubic-bezier(0.16,1,0.3,1)]">
         {/* Close Button */}
@@ -717,7 +751,23 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         }
       `}</style>
     </div>
-  );
+    {welcome && <div
+      className="wl-session-feedback is-welcome"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wl-welcome-title"
+      onClick={finishWelcome}
+    >
+      <section className="wl-session-feedback-card" onClick={event => event.stopPropagation()}>
+        <span className="wl-session-feedback-icon" aria-hidden="true"><Check className="wl-session-feedback-check" strokeWidth={2.8} /></span>
+        <p className="wl-session-feedback-kicker">{welcome.mode === 'register' ? 'Cuenta creada' : 'Sesión iniciada'}</p>
+        <h2 id="wl-welcome-title">{welcome.user.name ? `¡Hola, ${welcome.user.name.trim().split(/\s+/)[0]}!` : '¡Bienvenido a WingsLab!'}</h2>
+        <p>{welcome.mode === 'register' ? 'Tu cuenta está lista para disfrutar de WingsLab.' : 'Qué gusto verte de nuevo por aquí.'}</p>
+        <button type="button" className="wl-session-feedback-button" autoFocus onClick={finishWelcome}>Continuar</button>
+        <span className="wl-session-feedback-progress" aria-hidden="true"><i /></span>
+      </section>
+    </div>}
+  </>);
 });
 
 function formatPhoneNumber(value: string) {

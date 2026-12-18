@@ -102,7 +102,24 @@ export async function registerWingslabDriverAccountRoutes(app: FastifyInstance) 
     const restaurant = await restaurantFor(request);
     if (!restaurant) return fail(reply, 403, 'FORBIDDEN', 'Restaurante no autorizado o inactivo.');
     const drivers = await prisma.driver.findMany({ where: { restaurantId: restaurant.id }, select: driverSelect, orderBy: { createdAt: 'desc' } });
-    return { success: true, data: drivers };
+    const userIds = drivers.map(driver => driver.user.id);
+    const deliveryStats = userIds.length ? await prisma.deliveryConfirmationAudit.groupBy({
+      by: ['actorUserId'],
+      where: {
+        restaurantId: restaurant.id,
+        actorUserId: { in: userIds },
+        actorType: 'AUTHENTICATED_DRIVER',
+        order: { restaurantId: restaurant.id, status: 'DELIVERED' },
+      },
+      _count: { _all: true },
+      _max: { confirmedAt: true },
+    }) : [];
+    const statsByUser = new Map(deliveryStats.map(row => [row.actorUserId, row]));
+    return { success: true, data: drivers.map(driver => ({
+      ...driver,
+      deliveriesConfirmed: statsByUser.get(driver.user.id)?._count._all ?? 0,
+      lastDeliveryAt: statsByUser.get(driver.user.id)?._max.confirmedAt ?? null,
+    })) };
   });
 
   app.get<{ Params: { id: string }; Querystring: { cursor?: string } }>('/wingslab/restaurant/drivers/:id/deliveries', { preHandler: ownerGuard }, async (request, reply) => {

@@ -11,7 +11,7 @@ import {
   mexicoCityTimeInputValue,
   mexicoCityWallTimeToDate,
 } from '../lib/mexico-city-time';
-import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, LayoutGrid, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Search, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpDown, Award, Bike, CalendarDays, Check, ChefHat, ChevronDown, CircleDot, ClipboardList, Clock, Home as HomeIcon, Info, Layers, LayoutGrid, Loader2, Lock, LogOut, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, RotateCcw, Search, Settings, ShoppingBag, SlidersHorizontal, Sparkles, Store, Tag, Trash2, Truck, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
@@ -8814,10 +8814,10 @@ function LegacyHome({ v2, v2Login }: {
                         void remoteLogout('Sesion cerrada. Regresaste al login.');
                       }
                     }}
-                    className="flex items-center gap-3 rounded-2xl border border-black/10 bg-white px-4 py-3 text-left text-sm font-semibold text-neutral-800 transition hover:border-black/15 hover:bg-neutral-50"
+                    className="wl-admin-logout-button"
                   >
-                    <OpenStorefrontIcon />
-                    <span>Cerrar sesion</span>
+                    <span className="wl-admin-logout-icon" aria-hidden="true"><LogOut /></span>
+                    <span className="wl-admin-logout-copy"><strong>Cerrar sesión</strong><small>Salir de tu cuenta</small></span>
                   </button>
                 </div>
               </div>
@@ -8908,7 +8908,7 @@ function LegacyHome({ v2, v2Login }: {
                   <div className="wl-settings">
                     <SectionHeader title="Repartidores" icon={<Bike />} />
                     <div className="wl-settings-main">
-                      <div className="wl-settings-content">
+                      <div className="wl-settings-content wl-drivers-content">
                         <DriverAccounts apiBase={apiBase} token={token} />
                       </div>
                     </div>
@@ -9053,7 +9053,7 @@ function LegacyHome({ v2, v2Login }: {
                 ) : null}
 
                 {activeSection === 'store' && profile ? (
-                    <div className={`wl-menu-manager w-full space-y-4 sm:space-y-6 ${isSelectionMode ? 'pb-32' : ''}`}>
+                    <div className={`wl-menu-manager w-full ${isSelectionMode ? 'pb-32' : ''}`}>
                       <header className="wl-orders-heading wl-menu-heading">
                         <div className="wl-orders-heading-copy">
                           <span className="wl-orders-heading-icon"><Store aria-hidden="true" /></span>
@@ -9063,10 +9063,22 @@ function LegacyHome({ v2, v2Login }: {
                       </header>
 
                       <div className="wl-menu-summary" aria-label="Resumen del menú cargado">
-                        <div><span>Categorías</span><strong>{categories.length}</strong></div>
-                        <div><span>Productos</span><strong>{products.length}</strong></div>
-                        <div><span>Disponibles</span><strong>{products.filter(product => product.isAvailable).length}</strong></div>
-                        <div><span>Agotados</span><strong>{products.filter(product => !product.isAvailable).length}</strong></div>
+                        <div className="wl-menu-stat is-categories">
+                          <div className="wl-menu-stat-head"><span>Categorías</span><span className="wl-menu-stat-icon" aria-hidden="true"><Layers /></span></div>
+                          <strong>{categories.length}</strong>
+                        </div>
+                        <div className="wl-menu-stat is-products">
+                          <div className="wl-menu-stat-head"><span>Productos</span><span className="wl-menu-stat-icon" aria-hidden="true"><Package /></span></div>
+                          <strong>{products.length}</strong>
+                        </div>
+                        <div className="wl-menu-stat is-available">
+                          <div className="wl-menu-stat-head"><span>Disponibles</span><span className="wl-menu-stat-icon" aria-hidden="true"><Check /></span></div>
+                          <strong>{products.filter(product => product.isAvailable).length}</strong>
+                        </div>
+                        <div className="wl-menu-stat is-soldout">
+                          <div className="wl-menu-stat-head"><span>Agotados</span><span className="wl-menu-stat-icon" aria-hidden="true"><AlertTriangle /></span></div>
+                          <strong>{products.filter(product => !product.isAvailable).length}</strong>
+                        </div>
                       </div>
 
                       <section className="wl-menu-appearance" aria-labelledby="wl-menu-appearance-title">
@@ -9074,13 +9086,13 @@ function LegacyHome({ v2, v2Login }: {
                           <span className="wl-menu-appearance-icon" aria-hidden="true"><LayoutGrid /></span>
                           <div>
                             <h2 id="wl-menu-appearance-title">Vista de productos</h2>
-                            <p>Elige cómo quieres que vean tus productos en el menú.</p>
+                            <p>Elige cómo ven tus productos.</p>
                           </div>
                         </div>
                         <div className="wl-menu-layout-options" role="radiogroup" aria-labelledby="wl-menu-appearance-title">
                           {([
                             { value: 'cards' as const, label: 'Tarjetas', description: 'Fotos grandes y compra rápida.' },
-                            { value: 'list' as const, label: 'Lista compacta', description: 'Más productos visibles de un vistazo.' },
+                            { value: 'list' as const, label: 'Lista compacta', description: 'Más productos a la vista.' },
                           ]).map((option) => {
                             const selected = menuLayout === option.value;
                             return (
@@ -9158,14 +9170,18 @@ function LegacyHome({ v2, v2Login }: {
                         </div>
                       </div>
 
-                      <section aria-label="Categorías del menú" className="wl-menu-manager-categories min-w-0 rounded-[22px] border border-neutral-200/80 bg-white py-4 shadow-[0_4px_20px_rgba(15,23,42,0.04)] sm:py-5">
-                        <div className="mb-3 flex items-center justify-between gap-3 px-4 sm:px-5">
-                          <div>
-                            <h2 className="text-sm font-bold text-neutral-950">Categorías del menú</h2>
+                      <section aria-label="Categorías del menú" className="wl-menu-manager-categories min-w-0">
+                        <div className="wl-category-section-head">
+                          <div className="wl-category-section-title">
+                            <span className="wl-category-section-icon" aria-hidden="true"><Layers /></span>
+                            <div>
+                              <h2>Categorías del menú</h2>
+                              <p>{storeCategories.length} {storeCategories.length === 1 ? 'categoría' : 'categorías'} · Edita, ordena y agrega</p>
+                            </div>
                           </div>
                           {!categoryOrderDraft && categories.length > 1 && (
-                            <button type="button" onClick={() => setCategoryOrderDraft([...categories])} className="min-h-11 shrink-0 rounded-xl bg-neutral-100 px-3 text-xs font-bold text-neutral-800 transition hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-500/20">
-                              Ordenar
+                            <button type="button" onClick={() => setCategoryOrderDraft([...categories])} className="wl-category-order-button">
+                              <ArrowUpDown aria-hidden="true" /> Ordenar
                             </button>
                           )}
                         </div>
@@ -9509,11 +9525,6 @@ function LegacyHome({ v2, v2Login }: {
                                     <article key={`preview-promo-${product.id}`} className="flex h-[82px] min-w-[200px] overflow-hidden rounded-2xl border border-[#f0dfd8] bg-white shadow-[0_3px_10px_rgba(95,35,23,.07)]">
                                       <div className="relative w-[66px] shrink-0 bg-neutral-50">
                                         {product.image && <img src={product.image} alt="" className="h-full w-full object-cover" />}
-                                        {product.discountPrice != null && product.discountPrice > 0 && (
-                                          <span className="absolute left-1 top-1 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[9px] font-black text-white">
-                                            -{Math.round((1 - product.discountPrice / product.price) * 100)}%
-                                          </span>
-                                        )}
                                       </div>
                                       <div className="flex min-w-0 flex-1 flex-col justify-center p-2">
                                         <strong className="truncate text-[10px] font-extrabold text-neutral-900">{product.name}</strong>
@@ -9557,7 +9568,7 @@ function LegacyHome({ v2, v2Login }: {
                                          const price = product.discountPrice ?? (product.sellBy === 'WEIGHT' ? product.unitPrice ?? product.price : product.price);
                                          return (
                                            <article key={product.id} className="flex min-w-0 gap-3 rounded-2xl border border-black/[0.05] bg-white p-3 shadow-[0_4px_14px_rgba(48,32,23,.06)]">
-                                             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-black/[0.04] bg-[#f7f5f3]">
+                                             <div className="relative h-28 w-28 shrink-0 self-center overflow-hidden rounded-2xl border border-black/[0.05] bg-gradient-to-br from-[#fbfaf9] to-[#efedea] p-1.5 shadow-[0_4px_12px_rgba(48,32,23,.08)]">
                                                {product.image ? (
                                                  <>
                                                    <div
@@ -9621,11 +9632,6 @@ function LegacyHome({ v2, v2Login }: {
                                                        loading="lazy"
                                                      />
                                                    </div>
-                                                   {product.discountPrice != null && product.discountPrice > 0 && (
-                                                    <div className="absolute left-1.5 top-1.5 z-10 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
-                                                       <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                                     </div>
-                                                   )}
                                                    {product.promoType === 'MULTI_BUY' && product.promoBuyQuantity && product.promoPayQuantity && (
                                                     <div className="absolute right-1.5 top-1.5 z-10 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
                                                        {product.promoBuyQuantity}×{product.promoPayQuantity}
@@ -10081,6 +10087,7 @@ function LegacyHome({ v2, v2Login }: {
                     <ThemeToggle darkMode={darkMode} onToggle={toggleDarkMode} />
                     <button
                       type="button"
+                      aria-label="Cerrar sesión"
                       onClick={() => {
                         const isBusinessOpen = profile?.isAcceptingOrders ?? false;
                         if (isBusinessOpen) {
@@ -10089,10 +10096,10 @@ function LegacyHome({ v2, v2Login }: {
                           void remoteLogout('Sesion cerrada. Regresaste al login.');
                         }
                       }}
-                      className="flex items-center gap-3 rounded-2xl border border-black/10 bg-white px-4 py-3 text-left text-sm font-semibold text-neutral-800 transition hover:border-black/15 hover:bg-neutral-50"
+                      className="wl-admin-logout-button"
                     >
-                      <OpenStorefrontIcon />
-                      Cerrar sesion
+                      <span className="wl-admin-logout-icon" aria-hidden="true"><LogOut /></span>
+                      <span className="wl-admin-logout-copy"><strong>Cerrar sesión</strong><small>Salir de tu cuenta</small></span>
                     </button>
                   </div>
                 </div>
@@ -10500,17 +10507,6 @@ function RestaurantNavIcon({ kind }: { kind: RestaurantPortalSection }) {
   return <Icon className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />;
 }
 
-function OpenStorefrontIcon() {
-  return (
-    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M4 10h16v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8Z" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M5 10V7l2-3h10l2 3v3" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M9 14h6" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M9 10c0 1.1-.9 2-2 2s-2-.9-2-2m8 0c0 1.1-.9 2-2 2s-2-.9-2-2m8 0c0 1.1-.9 2-2 2s-2-.9-2-2" />
-    </svg>
-  );
-}
-
 
 function WeightInputField({ label, value, onChange, placeholder }: {
   label: string;
@@ -10810,11 +10806,11 @@ function CategoryScroller({ children }: { children: ReactNode }) {
   return (
     <div>
       <div className="relative">
-        {edges.left && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-gradient-to-r from-white to-transparent" />}
-        <div ref={ref} tabIndex={0} role="region" aria-label="Lista desplazable de categorías" className="overflow-x-auto overscroll-x-contain pb-1 scrollbar-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500" style={{ WebkitOverflowScrolling: 'touch' }}>
+        {edges.left && <div aria-hidden="true" className="wl-category-scroll-fade is-left" />}
+        <div ref={ref} tabIndex={0} role="region" aria-label="Lista desplazable de categorías" className="wl-category-scroll overflow-x-auto overscroll-x-contain pb-1 scrollbar-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500" style={{ WebkitOverflowScrolling: 'touch' }}>
           {children}
         </div>
-        {edges.right && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-white to-transparent" />}
+        {edges.right && <div aria-hidden="true" className="wl-category-scroll-fade is-right" />}
       </div>
     </div>
   );
@@ -11707,10 +11703,19 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                         { label: 'En entrega', statuses: ['PICKED_UP', 'IN_TRANSIT'], Icon: Bike, tone: 'delivery' },
                         { label: 'Entregadas', statuses: ['DELIVERED', 'COMPLETED'], Icon: Check, tone: 'done' },
                       ].map(({ label, statuses, Icon, tone }) => (
-                        <div className={`wl-orders-stat wl-orders-stat--${tone}`} key={label}><Icon aria-hidden="true" /><div><span>{label}</span><strong>{profileLoadState === 'ready' && (!orderSyncError || periodOrders.length > 0) ? periodOrders.filter((order: any) => statuses.includes(order.status)).length : '—'}</strong></div></div>
+                        <div className={`wl-orders-stat wl-orders-stat--${tone}`} key={label}>
+                          <div className="wl-orders-stat-head">
+                            <span className="wl-orders-stat-label">{label}</span>
+                            <span className="wl-orders-stat-icon" aria-hidden="true"><Icon /></span>
+                          </div>
+                          <strong>{profileLoadState === 'ready' && (!orderSyncError || periodOrders.length > 0) ? periodOrders.filter((order: any) => statuses.includes(order.status)).length : '—'}</strong>
+                        </div>
                       ))}
                     </div>
-                    <p className="wl-orders-overview-note">Resumen de pedidos cargados: activos y finalizados de {ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes'}.{hasCarriedOverActiveOrders ? ' Incluye pedidos activos anteriores al periodo.' : ''}{orderSyncError ? ' Los datos podrían estar desactualizados.' : ''}</p>
+                    <p className="wl-orders-overview-note wl-orders-controls-note">
+                      <Info aria-hidden="true" />
+                      <span>Incluye pedidos activos y finalizados de {ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes'}.{hasCarriedOverActiveOrders ? ' Incluye pedidos activos anteriores al periodo.' : ''}{orderSyncError ? ' Los datos podrían estar desactualizados.' : ''}</span>
+                    </p>
                     {lastFailedAction ? (
                       <div className="mb-4 rounded-[28px] border border-rose-100 bg-rose-50 p-4">
                         <p className="text-sm font-semibold text-rose-800">Ultima accion fallida: {lastFailedAction.label}</p>
@@ -11728,46 +11733,77 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       </div>
                     ) : null}
                     <div className="wl-orders-toolbar">
-                      <label className="wl-orders-search"><span>Buscar pedidos</span><span className="wl-orders-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input type="search" placeholder="Orden, cliente o producto" value={ordersSearch} onChange={(event) => setOrdersSearch(event.target.value)} /></span></label>
-                      <label className="wl-orders-filter wl-orders-status">
-                        <span>Estado</span>
-                        <select
-                          value={selectedStatus}
-                          onChange={(event) => setSelectedStatus(event.target.value as 'ACTIVE' | 'REJECTED' | 'CANCELLED' | 'DELIVERED' | 'COMPLETED')}
-                        >
-                          {orderStatusOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="wl-orders-filter wl-orders-period"><span>Fecha</span><select value={ordersPeriod} onChange={(event) => setOrdersPeriod(event.target.value as 'today' | 'week' | 'month')}><option value="today">Hoy</option><option value="week">Esta semana</option><option value="month">Este mes</option></select></label>
-                      <label className="wl-orders-filter wl-orders-fulfillment-filter"><span>Tipo de entrega</span><select value={ordersFulfillment} onChange={(event) => setOrdersFulfillment(event.target.value as 'ALL' | 'DELIVERY' | 'PICKUP')}><option value="ALL">Todos los tipos</option><option value="DELIVERY">A domicilio</option><option value="PICKUP">Para recoger</option></select></label>
-
-                      <button
-                        type="button"
-                        onClick={() => void refreshOrders()}
-                        disabled={refreshingOrders || !sessionUser}
-                        className="wl-orders-refresh wl-orders-refresh-main"
-                      >
-                         <svg aria-hidden="true" className={`h-4 w-4 ${refreshingOrders ? 'motion-safe:animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.582m0 0a8.001 8.001 0 01-15.356-2m15.356 2H15" />
-                        </svg>
-                        <span>{refreshingOrders ? 'Sincronizando...' : 'Actualizar'}</span>
-                      </button>
-                      {selectedStatus !== 'ACTIVE' ? (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStatus('ACTIVE')}
-                           className="wl-orders-refresh wl-orders-active"
-                         >
-                          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                          Ver órdenes activas
-                        </button>
-                      ) : null}
+                      <div className="wl-orders-toolbar-head">
+                        <div className="wl-orders-toolbar-title">
+                          <span className="wl-orders-toolbar-icon" aria-hidden="true"><SlidersHorizontal /></span>
+                          <span>Buscar y filtrar</span>
+                        </div>
+                        <div className="wl-orders-toolbar-actions">
+                          {selectedStatus !== 'ACTIVE' ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedStatus('ACTIVE')}
+                              className="wl-orders-refresh wl-orders-active"
+                            >
+                              <RotateCcw aria-hidden="true" />
+                              <span>Ver órdenes activas</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void refreshOrders()}
+                            disabled={refreshingOrders || !sessionUser}
+                            className="wl-orders-refresh wl-orders-refresh-main"
+                          >
+                            <RefreshCw aria-hidden="true" className={refreshingOrders ? 'motion-safe:animate-spin' : ''} />
+                            <span>{refreshingOrders ? 'Sincronizando…' : 'Actualizar'}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="wl-orders-toolbar-fields">
+                        <label className="wl-orders-search"><span>Buscar pedidos</span><span className="wl-orders-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input type="search" placeholder="Orden, cliente o producto" value={ordersSearch} onChange={(event) => setOrdersSearch(event.target.value)} /></span></label>
+                        <label className="wl-orders-filter wl-orders-status">
+                          <span>Estado</span>
+                          <span className="wl-orders-select">
+                            <CircleDot aria-hidden="true" />
+                            <select
+                              value={selectedStatus}
+                              onChange={(event) => setSelectedStatus(event.target.value as 'ACTIVE' | 'REJECTED' | 'CANCELLED' | 'DELIVERED' | 'COMPLETED')}
+                            >
+                              {orderStatusOptions.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown aria-hidden="true" className="wl-orders-select-chevron" />
+                          </span>
+                        </label>
+                        <label className="wl-orders-filter wl-orders-period">
+                          <span>Fecha</span>
+                          <span className="wl-orders-select">
+                            <CalendarDays aria-hidden="true" />
+                            <select value={ordersPeriod} onChange={(event) => setOrdersPeriod(event.target.value as 'today' | 'week' | 'month')}>
+                              <option value="today">Hoy</option>
+                              <option value="week">Esta semana</option>
+                              <option value="month">Este mes</option>
+                            </select>
+                            <ChevronDown aria-hidden="true" className="wl-orders-select-chevron" />
+                          </span>
+                        </label>
+                        <label className="wl-orders-filter wl-orders-fulfillment-filter">
+                          <span>Tipo de entrega</span>
+                          <span className="wl-orders-select">
+                            <Truck aria-hidden="true" />
+                            <select value={ordersFulfillment} onChange={(event) => setOrdersFulfillment(event.target.value as 'ALL' | 'DELIVERY' | 'PICKUP')}>
+                              <option value="ALL">Todos los tipos</option>
+                              <option value="DELIVERY">A domicilio</option>
+                              <option value="PICKUP">Para recoger</option>
+                            </select>
+                            <ChevronDown aria-hidden="true" className="wl-orders-select-chevron" />
+                          </span>
+                        </label>
+                      </div>
                     </div>
                     </div>
                     {visibleOrders.length > 0 || selectedOrderForTicket ? (

@@ -80,7 +80,9 @@ function invalidBirthDate(reply: FastifyReply) {
 
 // Los dominios sintéticos no representan un correo de contacto utilizable.
 function isRealEmail(email?: string | null): boolean {
-  return Boolean(email && email.includes('@') && !email.endsWith('@sadel.local'));
+  if (!email || !email.includes('@')) return false;
+  const domain = email.split('@').pop()?.toLowerCase() || '';
+  return !(domain === 'sadel.local' || domain.endsWith('.invalid') || domain.endsWith('.test') || domain.endsWith('.local'));
 }
 
 function normalizeEmail(email: string): string {
@@ -1182,9 +1184,7 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
       const name = decoded.name || `Usuario ${decoded.phone.slice(-4)}`;
       const hashedPassword = await bcryptjs.hash(parsed.data.password, 10);
 
-      const email = isRealEmail(decoded.email)
-        ? normalizeEmail(decoded.email!)
-        : `${decoded.phone}@phone.wingslab.invalid`;
+      const email = isRealEmail(decoded.email) ? normalizeEmail(decoded.email!) : null;
 
       if (isRealEmail(email)) {
         const emailExists = await prisma.user.findFirst({

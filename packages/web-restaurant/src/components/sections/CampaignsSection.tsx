@@ -1,53 +1,420 @@
 'use client';
 
 import styles from './CampaignContent.module.css';
-import { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Copy, Eye, FileText, Info, Layers, Megaphone, Plus, Search, Tag, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CalendarClock, CircleAlert, CircleCheck, Copy, Eye, Layers, Megaphone,
+  Pencil, Plus, Save, Search, Send, Tag, Trash2, Users, X,
+} from 'lucide-react';
 import { restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
 import { useRestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-context';
 
-type Campaign = { id: string; title: string; body: string; segment: 'subscribed'|'new'|'frequent'|'inactive'; targetUrl: string; promoCode: string|null; status: string; scheduledAt: string|null; recipientCount: number|null; blockedReason: string|null; createdAt: string; metrics: { sent:number; failed:number; opened:number|null; conversions:number|null; measurement:string } };
-const segments = [{id:'subscribed',label:'Con notificaciones activas'}, {id:'new',label:'Nuevos (primera compra en 30 días)'}, {id:'frequent',label:'Frecuentes (3+ compras en 90 días)'}, {id:'inactive',label:'Inactivos (sin comprar en 30 días)'}] as const;
-export function CampaignsSection({ apiBase, token, transport: override }: { apiBase:string; token:string; transport?: RestaurantAuthenticatedTransport }) {
+type Campaign = {
+  id: string;
+  title: string;
+  body: string;
+  segment: 'subscribed' | 'new' | 'frequent' | 'inactive';
+  targetUrl: string;
+  promoCode: string | null;
+  status: string;
+  scheduledAt: string | null;
+  recipientCount: number | null;
+  blockedReason: string | null;
+  createdAt: string;
+  metrics: { sent: number; failed: number; opened: number | null; conversions: number | null; measurement: string };
+};
+
+const segments = [
+  { id: 'subscribed', label: 'Con notificaciones activas', short: 'Suscritos' },
+  { id: 'new', label: 'Nuevos · primera compra en 30 días', short: 'Nuevos' },
+  { id: 'frequent', label: 'Frecuentes · 3+ compras en 90 días', short: 'Frecuentes' },
+  { id: 'inactive', label: 'Inactivos · sin comprar en 30 días', short: 'Inactivos' },
+] as const;
+
+const statusLabels: Record<string, string> = {
+  DRAFT: 'Borrador',
+  SCHEDULED: 'Programada',
+  SENDING: 'Enviando',
+  SENT: 'Enviada',
+  PARTIAL: 'Entrega parcial',
+  FAILED: 'Falló',
+  WAITING_PROVIDER: 'Proveedor no disponible',
+  CANCELLED: 'Cancelada',
+};
+
+export function CampaignsSection({ apiBase, token, transport: override }: { apiBase: string; token: string; transport?: RestaurantAuthenticatedTransport }) {
   const transport = useRestaurantAuthenticatedTransport(override);
-   const [items,setItems]=useState<Campaign[]>([]),[editing,setEditing]=useState<string|null>(null),[title,setTitle]=useState(''),[body,setBody]=useState(''),[segment,setSegment]=useState<Campaign['segment']>('subscribed'),[audience,setAudience]=useState<number|null>(null),[pushAvailable,setPushAvailable]=useState<boolean|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false),[search,setSearch]=useState(''),[statusFilter,setStatusFilter]=useState('all'),[dateFilter,setDateFilter]=useState('all'),[audienceError,setAudienceError]=useState(false),[listLoading,setListLoading]=useState(true);
-  const request=useCallback(async(path:string,method='GET',payload?:unknown)=>{const r=await restaurantAuthenticatedRequest(transport,apiBase,token,path,{method,headers:payload?{'Content-Type':'application/json'}:{},...(payload?{body:JSON.stringify(payload)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error?.message||'No se pudo completar la acción.');return j.data;},[apiBase,token,transport]);
-  const load=useCallback(async()=>{try{setItems(await request('/restaurant-panel/campanas'));}catch(e:any){setError(e.message);}finally{setListLoading(false);}},[request]);
-  useEffect(()=>{void load();},[load]);
-   useEffect(()=>{let alive=true;setAudience(null);setAudienceError(false);void request('/restaurant-panel/campanas/preview','POST',{segment}).then(d=>{if(alive){setAudience(d.eligibleRecipients);setPushAvailable(d.pushEnabled===true)}}).catch(()=>{if(alive)setAudienceError(true)});return()=>{alive=false}},[segment,request]);
-  const save=async()=>{setSaving(true);setError('');setNotice('');try{await request(editing?`/restaurant-panel/campanas/${editing}`:'/restaurant-panel/campanas',editing?'PATCH':'POST',editing?{title,body,segment}:{title,body,segment,targetUrl:'/',promoCode:null,scheduledAt:null});setTitle('');setBody('');setEditing(null);setNotice('Borrador guardado. El envío push no está habilitado; no se envió ninguna notificación.');await load()}catch(e:any){setError(e.message)}finally{setSaving(false)}};
-  const edit=(c:Campaign)=>{setEditing(c.id);setTitle(c.title);setBody(c.body);setSegment(c.segment);window.scrollTo({top:0,behavior:'smooth'})};
-   const action=async(id:string,op:string,label:string)=>{setError('');setNotice('');try{const result=await request(`/restaurant-panel/campanas/${id}/${op}`,'POST',{});setNotice(op==='preparar-envio'?result.blockedReason==='PUSH_PROVIDER_NOT_CONFIGURED'?'Proveedor Web Push no configurado. No se envió nada.':label:label);await load()}catch(e:any){setError(e.message)}};
-   const send=async(c:Campaign)=>{const count=c.recipientCount??0;if(!window.confirm(`¿Enviar “${c.title}” a ${count} clientes con notificaciones activas? Se enviará a sus suscripciones push; esta acción transmite notificaciones reales.`))return;setSaving(true);setError('');setNotice('');try{const result=await request(`/restaurant-panel/campanas/${c.id}/enviar`,'POST',{});setNotice(`Envío terminado: ${result.metrics.sent} entregadas y ${result.metrics.failed} fallidas.`);await load()}catch(e:any){setError(e.message)}finally{setSaving(false)}};
-   const label=(s:string)=>({DRAFT:'Borrador',SCHEDULED:'Programada · envío manual',SENDING:'Enviando',SENT:'Enviada',PARTIAL:'Entrega parcial',FAILED:'Falló',WAITING_PROVIDER:'Proveedor no disponible',CANCELLED:'Cancelada'} as Record<string,string>)[s]||s;
-  const filteredItems = items.filter(c => {
-    const matchesSearch = `${c.title} ${c.body}`.toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es'));
-    const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
-    const matchesDate = dateFilter === 'all' || (c.createdAt && new Date(c.createdAt).getTime() >= Date.now() - Number(dateFilter) * 86400000);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const [items, setItems] = useState<Campaign[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [segment, setSegment] = useState<Campaign['segment']>('subscribed');
+  const [audience, setAudience] = useState<number | null>(null);
+  const [pushAvailable, setPushAvailable] = useState<boolean | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState('all');
+  const [audienceError, setAudienceError] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
+
+  const request = useCallback(async (path: string, method = 'GET', payload?: unknown) => {
+    const response = await restaurantAuthenticatedRequest(transport, apiBase, token, path, {
+      method,
+      headers: payload ? { 'Content-Type': 'application/json' } : {},
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    const json = await response.json();
+    if (!response.ok) throw Error(json.error?.message || 'No se pudo completar la acción.');
+    return json.data;
+  }, [apiBase, token, transport]);
+
+  const load = useCallback(async () => {
+    try {
+      setItems(await request('/restaurant-panel/campanas'));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setListLoading(false);
+    }
+  }, [request]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    let alive = true;
+    setAudience(null);
+    setAudienceError(false);
+    void request('/restaurant-panel/campanas/preview', 'POST', { segment })
+      .then((data) => {
+        if (!alive) return;
+        setAudience(data.eligibleRecipients);
+        setPushAvailable(data.pushEnabled === true);
+      })
+      .catch(() => { if (alive) setAudienceError(true); });
+    return () => { alive = false; };
+  }, [segment, request]);
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    const wasEditing = Boolean(editing);
+    try {
+      await request(
+        editing ? `/restaurant-panel/campanas/${editing}` : '/restaurant-panel/campanas',
+        editing ? 'PATCH' : 'POST',
+        editing ? { title, body, segment } : { title, body, segment, targetUrl: '/', promoCode: null, scheduledAt: null },
+      );
+      setTitle('');
+      setBody('');
+      setEditing(null);
+      setNotice(wasEditing ? 'Cambios guardados. No se envió ninguna notificación.' : 'Borrador guardado. No se envió ninguna notificación.');
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const edit = (campaign: Campaign) => {
+    setEditing(campaign.id);
+    setTitle(campaign.title);
+    setBody(campaign.body);
+    setSegment(campaign.segment);
+    setError('');
+    setNotice('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.setTimeout(() => titleRef.current?.focus(), 250);
+  };
+
+  const action = async (id: string, op: string, label: string) => {
+    setError('');
+    setNotice('');
+    try {
+      const result = await request(`/restaurant-panel/campanas/${id}/${op}`, 'POST', {});
+      setNotice(op === 'preparar-envio'
+        ? result.blockedReason === 'PUSH_PROVIDER_NOT_CONFIGURED'
+          ? 'Proveedor Web Push no configurado. No se envió nada.'
+          : label
+        : label);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const send = async (campaign: Campaign) => {
+    const count = campaign.recipientCount ?? 0;
+    if (!window.confirm(`¿Enviar “${campaign.title}” a ${count} clientes con notificaciones activas? Esta acción transmite notificaciones reales.`)) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request(`/restaurant-panel/campanas/${campaign.id}/enviar`, 'POST', {});
+      setNotice(`Envío terminado: ${result.metrics.sent} entregadas y ${result.metrics.failed} fallidas.`);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filteredItems = items.filter((campaign) => {
+    const matchesSearch = `${campaign.title} ${campaign.body}`.toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es'));
+    const matchesStatus = statusFilter === 'all' || campaign.status === statusFilter;
+    const matchesDate = dateFilter === 'all' || (campaign.createdAt && new Date(campaign.createdAt).getTime() >= Date.now() - Number(dateFilter) * 86400000);
     return matchesSearch && matchesStatus && matchesDate;
   });
-  const reset = () => { setEditing(null); setTitle(''); setBody(''); setSegment('subscribed'); };
-  const remove=async(c:Campaign)=>{if(!window.confirm(`¿Eliminar la campaña “${c.title}”? Esta acción no se puede deshacer.`))return;setError('');setNotice('');try{await request(`/restaurant-panel/campanas/${c.id}`,'DELETE');if(editing===c.id)reset();setNotice('Campaña eliminada.');await load()}catch(e:any){setError(e.message)}};
 
-  return <section className={`wl-campaigns ${styles.section}`} aria-labelledby="campaigns-title">
-     <header className={styles.header}><span className={styles.headerIcon}><Megaphone aria-hidden="true" /></span><div><h1 id="campaigns-title">Campañas</h1><p>Envía mensajes solo a clientes que tienen activadas las notificaciones en su dispositivo.</p></div></header>
-     <div className={`wl-campaign-notice ${pushAvailable?'is-connected':'is-blocked'}`} role="status"><Info aria-hidden="true"/><p>{pushAvailable?<><strong>Web Push conectado.</strong> Los envíos son manuales y requieren confirmación; no se envían al guardar.</>:<><strong>Web Push no disponible.</strong> Puedes guardar borradores, pero no enviar campañas.</>}</p></div>
-    {error && <div className="wl-campaign-feedback is-error" role="alert">{error}</div>}{notice && <div className="wl-campaign-feedback" role="status">{notice}</div>}
-     <div className="wl-campaign-workspace">
-      <div className="wl-campaign-card wl-campaign-editor"><div className="wl-campaign-card-heading"><span className="wl-campaign-heading-icon"><Plus aria-hidden="true"/></span><div><h2>{editing ? 'Editar campaña' : 'Nueva campaña'}</h2></div></div>
-        <div className="wl-campaign-fields">
-          <label>Título de la campaña <em>*</em><span className="wl-campaign-input"><Tag aria-hidden="true"/><input maxLength={65} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Ej. Promoción de alitas" /></span><small>{title.length}/65 caracteres</small></label>
-         <label>Segmento de clientes<span className="wl-campaign-input"><Users aria-hidden="true"/><select value={segment} onChange={e=>setSegment(e.target.value as Campaign['segment'])}>{segments.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></span><small>{audienceError ? 'No se pudo consultar la audiencia.' : audience===null ? 'Consultando audiencia…' : `${audience} clientes con notificaciones activas${audience===0?' · el cliente puede activarlas en Mi cuenta > Perfil > Notificaciones':''}`}</small></label>
-          <label className="wl-campaign-field-wide">Mensaje <em>*</em><span className="wl-campaign-input wl-campaign-textarea"><textarea maxLength={160} rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Cuéntales tu promoción, nuevo producto o alguna novedad…" /></span><small className="wl-campaign-counter">{body.length}/160</small></label>
+  const reset = () => {
+    setEditing(null);
+    setTitle('');
+    setBody('');
+    setSegment('subscribed');
+    setError('');
+  };
+
+  const clearFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setDateFilter('all');
+  };
+
+  const remove = async (campaign: Campaign) => {
+    if (!window.confirm(`¿Eliminar la campaña “${campaign.title}”? Esta acción no se puede deshacer.`)) return;
+    setError('');
+    setNotice('');
+    try {
+      await request(`/restaurant-panel/campanas/${campaign.id}`, 'DELETE');
+      if (editing === campaign.id) reset();
+      setNotice('Campaña eliminada.');
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const statusText = pushAvailable === null ? 'Comprobando Web Push…' : pushAvailable ? 'Web Push conectado' : 'Web Push no disponible';
+
+  return (
+    <section className={`wl-campaigns ${styles.section}`} aria-labelledby="campaigns-title">
+      <header className={styles.header}>
+        <span className={styles.headerIcon} aria-hidden="true"><Megaphone /></span>
+        <div className={styles.headerCopy}>
+          <h1 id="campaigns-title">Campañas</h1>
+          <p>Avisos push para clientes suscritos.</p>
         </div>
-         <p className="wl-campaign-draft-hint">Guardar no envía notificaciones. Las campañas programadas requieren envío manual cuando llegue la fecha.</p>
-        <div className="wl-campaign-actions">{editing && <button type="button" className="wl-campaign-button" onClick={reset}>Cancelar edición</button>}<button type="button" className="wl-campaign-button is-primary" disabled={saving||title.trim().length<3||body.trim().length<3} onClick={()=>void save()}><FileText aria-hidden="true"/>{saving?'Guardando…':editing?'Guardar cambios':'Guardar borrador'}</button></div>
+        <span className={`${styles.statusPill} ${pushAvailable ? styles.isConnected : pushAvailable === false ? styles.isBlocked : styles.isPending}`} role="status">
+          <i aria-hidden="true" />{statusText}
+        </span>
+      </header>
+
+      {pushAvailable === false && (
+        <div className={`${styles.feedback} ${styles.isWarning}`} role="status">
+          <CircleAlert aria-hidden="true" />
+          <p>Puedes guardar borradores, pero el envío push no está disponible.</p>
+        </div>
+      )}
+      {error && <div className={`${styles.feedback} ${styles.isError}`} role="alert"><CircleAlert aria-hidden="true" /><p>{error}</p></div>}
+      {notice && <div className={`${styles.feedback} ${styles.isSuccess}`} role="status"><CircleCheck aria-hidden="true" /><p>{notice}</p></div>}
+
+      <div className={styles.workspace}>
+        <form className={styles.editor} onSubmit={(event) => { event.preventDefault(); if (!saving && title.trim().length >= 3 && body.trim().length >= 3) void save(); }}>
+          <div className={styles.cardHead}>
+            <span className={styles.headingIcon} aria-hidden="true">{editing ? <Pencil /> : <Plus />}</span>
+            <div>
+              <h2>{editing ? 'Editar campaña' : 'Nueva campaña'}</h2>
+              <p>{editing ? 'Ajusta el mensaje y guarda los cambios.' : 'Redacta el aviso y revisa la vista previa.'}</p>
+            </div>
+            {editing && <span className={styles.editingBadge}>Editando</span>}
+          </div>
+
+          <div className={styles.fields}>
+            <label className={styles.field}>
+              <span className={styles.labelRow}>Título <em>*</em><small>{title.length}/65</small></span>
+              <span className={styles.input}>
+                <Tag aria-hidden="true" />
+                <input ref={titleRef} maxLength={65} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ej. Promoción de alitas" />
+              </span>
+            </label>
+            <label className={styles.field}>
+              <span className={styles.labelRow}>Segmento</span>
+              <span className={styles.input}>
+                <Users aria-hidden="true" />
+                <select value={segment} onChange={(event) => setSegment(event.target.value as Campaign['segment'])}>
+                  {segments.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </span>
+              <span className={styles.audience} role="status">
+                <Users aria-hidden="true" />
+                {audienceError
+                  ? 'No se pudo consultar la audiencia.'
+                  : audience === null
+                    ? 'Calculando audiencia…'
+                    : <><strong>{audience} {audience === 1 ? 'cliente' : 'clientes'}</strong> con notificaciones activas</>}
+              </span>
+            </label>
+            <label className={`${styles.field} ${styles.fieldWide}`}>
+              <span className={styles.labelRow}>Mensaje <em>*</em><small>{body.length}/160</small></span>
+              <span className={`${styles.input} ${styles.textarea}`}>
+                <textarea maxLength={160} rows={4} value={body} onChange={(event) => setBody(event.target.value)} placeholder="Escribe un aviso breve…" />
+              </span>
+            </label>
+          </div>
+
+          <p className={styles.draftHint}>Solo guarda el borrador. El envío se hace manualmente desde el historial.</p>
+          <div className={styles.actions}>
+            {editing && <button type="button" className={styles.secondaryButton} onClick={reset} disabled={saving}><X aria-hidden="true" />Cancelar edición</button>}
+            <button type="submit" className={styles.primaryButton} disabled={saving || title.trim().length < 3 || body.trim().length < 3}>
+              <Save aria-hidden="true" />{saving ? 'Guardando…' : editing ? 'Guardar cambios' : 'Guardar borrador'}
+            </button>
+          </div>
+        </form>
+
+        <aside className={styles.preview} aria-label="Vista previa de notificación">
+          <div className={styles.previewHead}>
+            <Eye aria-hidden="true" />
+            <div><h2>Vista previa</h2><p>Notificación push</p></div>
+          </div>
+          <div className={styles.phone} aria-hidden="true">
+            <div className={styles.phoneNotch} />
+            <div className={styles.phoneTime}><span>9:41</span><i /></div>
+            <div className={styles.phonePush}>
+              <div className={styles.pushBrand}>
+                <span className={styles.pushIcon}>W</span>
+                <strong>WingsLab</strong>
+                <small>Ahora</small>
+              </div>
+              <h3>{title || 'Título de la campaña'}</h3>
+              <p>{body || 'Aquí se verá tu mensaje.'}</p>
+            </div>
+            <div className={styles.phoneBar} />
+          </div>
+          <p className={styles.previewNote}>Vista ilustrativa. El resultado final depende del dispositivo.</p>
+        </aside>
       </div>
-      <aside className="wl-campaign-card wl-campaign-preview" aria-label="Vista previa de notificación"><div className="wl-campaign-preview-title"><Eye aria-hidden="true"/><div><h2>Vista previa del mensaje</h2><p>Así podría verse en un dispositivo.</p></div></div><div className="wl-campaign-phone"><div className="wl-campaign-phone-notch"/><div className="wl-campaign-phone-time">9:41<span>Vista previa</span></div><div className="wl-campaign-push"><div className="wl-campaign-push-brand"><span>W.</span><strong>WingsLab</strong><small>Ahora</small></div><h3>{title || 'Tu título aquí'}</h3><p>{body || 'Escribe tu mensaje para ver cómo se mostrará.'}</p></div><div className="wl-campaign-phone-bar"/></div><p className="wl-campaign-preview-note">Vista ilustrativa; no se enviará ninguna notificación. El aspecto final depende del dispositivo.</p></aside>
-    </div>
-     <section className="wl-campaign-card wl-campaign-history" aria-labelledby="campaign-history-title"><div className="wl-campaign-history-heading"><div className="wl-campaign-history-title"><Layers aria-hidden="true"/><div><h2 id="campaign-history-title">Historial de campañas</h2><p>Consulta y administra tus campañas guardadas.</p></div></div><div className="wl-campaign-filters"><label><span className="sr-only">Filtrar por fecha de creación</span><select value={dateFilter} onChange={e=>setDateFilter(e.target.value)}><option value="all">Todas las fechas</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option><option value="90">Últimos 90 días</option></select></label><label><span className="sr-only">Filtrar por estado</span><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">Todos los estados</option><option value="DRAFT">Borrador</option><option value="SCHEDULED">Programada</option><option value="SENDING">Enviando</option><option value="SENT">Enviada</option><option value="PARTIAL">Entrega parcial</option><option value="FAILED">Falló</option><option value="WAITING_PROVIDER">Proveedor no disponible</option><option value="CANCELLED">Cancelada</option></select></label><label className="wl-campaign-search"><Search aria-hidden="true"/><span className="sr-only">Buscar campaña</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar campaña…" /></label></div></div>
-       {listLoading ? <p className="wl-campaign-empty" role="status">Cargando campañas…</p> : items.length===0 ? <div className="wl-campaign-empty"><Megaphone aria-hidden="true"/><strong>Todavía no hay campañas</strong><span>Cuando guardes una campaña, aparecerá aquí.</span></div> : filteredItems.length===0 ? <p className="wl-campaign-empty">No hay campañas que coincidan con los filtros.</p> : <div className="wl-campaign-list"><div className="wl-campaign-list-head"><span>Campaña</span><span>Segmento</span><span>Fecha programada</span><span>Estado</span><span>Acciones</span></div>{filteredItems.map(c=><article key={c.id} className="wl-campaign-row"><div className="wl-campaign-row-name"><span className="wl-campaign-row-icon"><Megaphone aria-hidden="true"/></span><div><h3>{c.title}</h3><p>{c.body}</p>{['SENT','PARTIAL','FAILED'].includes(c.status)&&<small>{c.metrics.sent} entregadas · {c.metrics.failed} fallidas</small>}</div></div><p className="wl-campaign-row-segment"><Users aria-hidden="true"/>{segments.find(s=>s.id===c.segment)?.label}</p><p className="wl-campaign-row-date"><CalendarClock aria-hidden="true"/>{c.scheduledAt ? new Date(c.scheduledAt).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'}) : '—'}</p><div><span className={`wl-campaign-badge is-${c.status.toLowerCase()}`}>{label(c.status)}</span></div><div className="wl-campaign-row-actions">{['DRAFT','SCHEDULED'].includes(c.status)&&<button type="button" onClick={()=>edit(c)}>Editar</button>}<button type="button" onClick={()=>void action(c.id,'duplicar','Copia creada.')}><Copy aria-hidden="true"/>Duplicar</button>{['DRAFT','SCHEDULED'].includes(c.status)&&<button type="button" className="wl-campaign-button is-primary" disabled={!pushAvailable||saving||!(c.recipientCount??0)||(!!c.scheduledAt&&new Date(c.scheduledAt).getTime()>Date.now())} onClick={()=>void send(c)}>Enviar ahora</button>}{['DRAFT','SCHEDULED','WAITING_PROVIDER'].includes(c.status)&&<button type="button" onClick={()=>void action(c.id,'cancelar','Campaña cancelada.')}>Cancelar</button>}{c.status!=='SENDING'&&<button type="button" className="is-danger" onClick={()=>void remove(c)}><Trash2 aria-hidden="true"/>Eliminar</button>}</div></article>)}</div>}
-      <p className="wl-campaign-history-note">Solo se consideran clientes con notificaciones activas. Aperturas y conversiones no disponibles.</p>
+
+      <section className={styles.history} aria-labelledby="campaign-history-title">
+        <div className={styles.historyHead}>
+          <div className={styles.historyTitle}>
+            <span className={styles.headingIcon} aria-hidden="true"><Layers /></span>
+            <div>
+              <div className={styles.titleLine}>
+                <h2 id="campaign-history-title">Historial</h2>
+                {!listLoading && <span className={styles.count}>{filteredItems.length}</span>}
+              </div>
+              <p>Tus campañas guardadas.</p>
+            </div>
+          </div>
+          <div className={styles.filters}>
+            <label className={styles.filterField}>
+              <span className={styles.filterLabel}>Fecha</span>
+              <span className={styles.selectWrap}>
+                <select aria-label="Filtrar por fecha de creación" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}>
+                  <option value="all">Todas las fechas</option>
+                  <option value="7">Últimos 7 días</option>
+                  <option value="30">Últimos 30 días</option>
+                  <option value="90">Últimos 90 días</option>
+                </select>
+              </span>
+            </label>
+            <label className={styles.filterField}>
+              <span className={styles.filterLabel}>Estado</span>
+              <span className={styles.selectWrap}>
+                <select aria-label="Filtrar por estado" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                  <option value="all">Todos los estados</option>
+                  <option value="DRAFT">Borrador</option>
+                  <option value="SCHEDULED">Programada</option>
+                  <option value="SENDING">Enviando</option>
+                  <option value="SENT">Enviada</option>
+                  <option value="PARTIAL">Entrega parcial</option>
+                  <option value="FAILED">Falló</option>
+                  <option value="WAITING_PROVIDER">Proveedor no disponible</option>
+                  <option value="CANCELLED">Cancelada</option>
+                </select>
+              </span>
+            </label>
+            <label className={styles.filterField}>
+              <span className={styles.filterLabel}>Buscar</span>
+              <span className={styles.search}>
+                <Search aria-hidden="true" />
+                <input aria-label="Buscar campaña" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar campaña…" />
+              </span>
+            </label>
+          </div>
+        </div>
+
+        {listLoading ? (
+          <p className={styles.empty} role="status">Cargando campañas…</p>
+        ) : items.length === 0 ? (
+          <div className={styles.empty}>
+            <Megaphone aria-hidden="true" />
+            <strong>Aún no hay campañas</strong>
+            <span>Guarda tu primera campaña para verla aquí.</span>
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className={styles.empty}>
+            <Search aria-hidden="true" />
+            <strong>Sin resultados</strong>
+            <span>No hay campañas con los filtros actuales.</span>
+            <button type="button" className={styles.secondaryButton} onClick={clearFilters}>Limpiar filtros</button>
+          </div>
+        ) : (
+          <div className={styles.list}>
+            {filteredItems.map((campaign) => {
+              const canEdit = ['DRAFT', 'SCHEDULED'].includes(campaign.status);
+              const canCancel = ['DRAFT', 'SCHEDULED', 'WAITING_PROVIDER'].includes(campaign.status);
+              const canSend = canEdit && !!pushAvailable;
+              const scheduledInFuture = !!campaign.scheduledAt && new Date(campaign.scheduledAt).getTime() > Date.now();
+              const sendDisabled = !canSend || saving || !(campaign.recipientCount ?? 0) || scheduledInFuture;
+              const segmentLabel = segments.find((item) => item.id === campaign.segment)?.short || campaign.segment;
+              return (
+                <article key={campaign.id} className={styles.row}>
+                  <div className={styles.rowMain}>
+                    <span className={styles.rowIcon} aria-hidden="true"><Megaphone /></span>
+                    <div className={styles.rowCopy}>
+                      <div className={styles.rowTitleLine}>
+                        <h3>{campaign.title}</h3>
+                        <span className={`${styles.badge} ${styles[`status${campaign.status}`] || ''}`}>{statusLabels[campaign.status] || campaign.status}</span>
+                      </div>
+                      <p className={styles.rowBody}>{campaign.body}</p>
+                      <div className={styles.rowMeta}>
+                        <span><Users aria-hidden="true" />{segmentLabel}</span>
+                        {campaign.scheduledAt && (
+                          <span><CalendarClock aria-hidden="true" />{new Date(campaign.scheduledAt).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                        )}
+                        {['SENT', 'PARTIAL', 'FAILED'].includes(campaign.status) && (
+                          <span><Send aria-hidden="true" />{campaign.metrics.sent} entregadas · {campaign.metrics.failed} fallidas</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className={styles.rowActions}>
+                    {canEdit && <button type="button" className={styles.actionButton} onClick={() => edit(campaign)} disabled={saving}><Pencil aria-hidden="true" />Editar</button>}
+                    <button type="button" className={styles.actionButton} onClick={() => void action(campaign.id, 'duplicar', 'Copia creada.')} disabled={saving} aria-label={`Duplicar ${campaign.title}`} title="Duplicar"><Copy aria-hidden="true" /><span>Duplicar</span></button>
+                    {canEdit && (
+                      <button type="button" className={`${styles.actionButton} ${styles.primaryAction}`} disabled={sendDisabled} onClick={() => void send(campaign)} title={scheduledInFuture ? 'Envío manual al llegar la fecha' : undefined}>
+                        <Send aria-hidden="true" />Enviar ahora
+                      </button>
+                    )}
+                    {canCancel && <button type="button" className={styles.actionButton} onClick={() => void action(campaign.id, 'cancelar', 'Campaña cancelada.')} disabled={saving}><X aria-hidden="true" />Cancelar</button>}
+                    {campaign.status !== 'SENDING' && (
+                      <button type="button" className={`${styles.actionButton} ${styles.dangerAction}`} onClick={() => void remove(campaign)} disabled={saving} aria-label={`Eliminar ${campaign.title}`} title="Eliminar"><Trash2 aria-hidden="true" /><span>Eliminar</span></button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+        <p className={styles.historyNote}>Solo se consideran clientes con notificaciones activas. Aperturas y conversiones no disponibles.</p>
+      </section>
     </section>
-  </section>;
+  );
 }

@@ -1,7 +1,7 @@
 'use client';
 import { PAYMENT_METHODS, WINGSLAB_BUSINESS, type SupportedPaymentMethod } from '@sadel/shared';
 import { getWingslabSocketUrl } from '@sadel/shared';
-import { AlertTriangle, ArrowLeft, Banknote, Bell, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Plus, RefreshCw, Search, ShoppingBag, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Flame, Drumstick, Utensils } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BadgePercent, Banknote, Bell, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Plus, RefreshCw, Search, ShoppingBag, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Drumstick, Utensils } from 'lucide-react';
 import officialWordmark from '../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
@@ -24,6 +24,7 @@ import { installSocketRecovery } from '../../../../../shared/src/socket-recovery
 import { MenuPromotions } from '../../../components/MenuPromotions';
 import { io } from 'socket.io-client';
 import { AuthModal } from '../../../components/AuthModal';
+import { SessionClosedModal, consumeSessionClosedNotice } from '../../../components/SessionClosedModal';
 import { CompactActiveOrderBanner, computeDelayState, formatEstimatedArrivalMinutes, formatOverdueMinutes } from '../../../components/CompactActiveOrderBanner';
 import { buildWeekSchedule, formatHour12, formatNextOpen, getCurrentShiftClose } from '../../../lib/operatingHours';
 import { completeOrderIntent, resolveOrderIntentKey } from '../../../lib/orderIntentKey';
@@ -619,11 +620,6 @@ isPromoCarousel ? (
                                   </svg>
                                 </div>
                               )}
-                              {product.discountPrice && (
-                                <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm backdrop-blur-sm">
-                                  <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                </div>
-                              )}
                               {getMultiBuyInfo(product).isMultiBuy && (
                                 <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
                                   <span>{getMultiBuyInfo(product).buy}x{getMultiBuyInfo(product).pay}</span>
@@ -689,11 +685,6 @@ isPromoCarousel ? (
                                   </div>
                                 ) : (
                                   <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
                                   <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
@@ -764,11 +755,6 @@ isPromoCarousel ? (
                                   </div>
                                 ) : (
                                   <div className="h-full w-full bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-zinc-800 dark:to-zinc-900" />
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
                                   <div className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
@@ -876,11 +862,6 @@ isPromoCarousel ? (
                                   </>
                                 ) : (
                                   <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
-                                )}
-                                {product.discountPrice && (
-                                  <div className="absolute left-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
-                                    <span>-{Math.round((1 - product.discountPrice / product.price) * 100)}%</span>
-                                  </div>
                                 )}
                                 {getMultiBuyInfo(product).isMultiBuy && (
                                   <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-bold text-white shadow-sm">
@@ -1076,6 +1057,10 @@ export default function RestaurantPage({
   const [driverLocation, setDriverLocation] = useState<{ orderId: string; lat: number; lng: number; updatedAt?: string | null } | null>(null);
   const trackingOrderIdRef = useRef<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [sessionClosedOpen, setSessionClosedOpen] = useState(false);
+  useEffect(() => {
+    if (consumeSessionClosedNotice()) setSessionClosedOpen(true);
+  }, []);
   const [cartOwnerConflict, setCartOwnerConflict] = useState<CartOwnerConflict | null>(null);
   const [cartRecoveryPrompt, setCartRecoveryPrompt] = useState<CartRecoveryPrompt>(null);
   const [cartRecoveryBusy, setCartRecoveryBusy] = useState(false);
@@ -1094,6 +1079,7 @@ export default function RestaurantPage({
         void revokeCustomerPush().catch(() => {});
         setToken('');
         setSessionUser(null);
+        setSessionClosedOpen(true);
       } catch {
         window.alert('No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.');
       }
@@ -6725,7 +6711,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
             <div className="wl-products-grid">{[1,2,3,4].map(value => <div key={value} className="wl-skeleton-product animate-pulse" />)}</div>
           </div>
         ) : restaurant ? (
-          <div className="wl-menu">
+          <div className={`wl-menu${restaurant.menuLayout === 'list' ? ' is-list-layout' : ''}`}>
             <MenuPromotions apiBase={apiBase} token={token} authReady={isAuthReady} initialBanners={initialBanners} viewerId={sessionUser?.id} allowModal={!isCheckoutOpen && !isCartOpen && !showAuthModal} />
             <div className="space-y-0">
               <section className="wl-restaurant-info" hidden>
@@ -6922,7 +6908,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
               )}
 
               {!productSearchQuery.trim() && featuredProducts.length > 0 && <section id="wl-featured" className="wl-featured" aria-labelledby="wl-featured-title">
-                <div className="wl-section-heading"><h2 id="wl-featured-title"><Flame aria-hidden="true" />Promociones del día</h2><span className="wl-category-product-count" aria-label={`${featuredProducts.length} productos en promoción`}>{featuredProducts.length} {featuredProducts.length === 1 ? 'producto' : 'productos'}</span></div>
+                <div className="wl-section-heading"><h2 id="wl-featured-title"><span className="wl-featured-heading-icon" aria-hidden="true"><BadgePercent /></span>Promociones del día</h2><span className="wl-category-product-count" aria-label={`${featuredProducts.length} productos en promoción`}>{featuredProducts.length} {featuredProducts.length === 1 ? 'producto' : 'productos'}</span></div>
                 <div className="wl-featured-track">{featuredProducts.map(product => {
                   const promotion = featuredPromotion(product);
                   const productItems = cart.filter(item => item.productId === product.id);
@@ -6939,7 +6925,9 @@ function triggerHaptic(pattern: number | number[] = 10) {
                         <b className="wl-featured-new-price"><span className="sr-only">{promotion.hasDiscount ? 'Ahora ' : 'Precio unitario '}</span>{formatCurrency(promotion.current)}{promotion.unit}</b>
                         {promotion.hasDiscount && <span className="wl-featured-old-price"><span className="sr-only">Antes </span>{formatCurrency(promotion.normal)}{promotion.unit}</span>}
                       </span>
-                      {promotion.multi && <small className="wl-featured-saving">Ahorra {formatCurrency((product.discountPrice ?? product.price) * ((product.promoBuyQuantity ?? 0) - (product.promoPayQuantity ?? 0)))}</small>}
+                      {promotion.multi
+                        ? <small className="wl-featured-saving">Ahorras {formatCurrency((product.discountPrice ?? product.price) * ((product.promoBuyQuantity ?? 0) - (product.promoPayQuantity ?? 0)))}</small>
+                        : promotion.hasDiscount && <small className="wl-featured-saving">Ahorras {formatCurrency(promotion.normal - promotion.current)}</small>}
                       {quantity > 0 ? (
                         <span className="wl-featured-quantity" aria-label={`${quantity} de ${product.name} en el carrito`}>
                           <button type="button" aria-label={productItems.length > 1 ? `Abrir carrito para quitar una variante de ${product.name}` : quantity === 1 ? `Eliminar ${product.name} del carrito` : `Quitar uno de ${product.name}`} disabled={!cartFlowReady} onClick={() => {
@@ -7709,6 +7697,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
         onSuccess={handleLoginSuccess}
         apiBase={apiBase}
       />
+      <SessionClosedModal open={sessionClosedOpen} onClose={() => setSessionClosedOpen(false)} onLogin={() => setShowAuthModal(true)} />
 
       {!cartFlowReady && <div className="fixed inset-0 z-[100] bg-black/30" aria-hidden="true" />}
       <CartRecoveryModal prompt={cartRecoveryPrompt} busy={cartRecoveryBusy} onRecover={() => void completeCartRecovery(true)} onContinue={() => void completeCartRecovery(false)} onRetry={() => cartExternalSessionChanged ? window.location.reload() : setCartRecoveryRetry(value => value + 1)} />
@@ -7764,11 +7753,6 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 <div className="wl-product-detail-placeholder">
                   <Utensils aria-hidden="true" />
                   <span>Foto no disponible</span>
-                </div>
-              )}
-              {previewProduct.discountPrice && (
-                <div className="absolute left-4 top-4 z-10 rounded-full bg-rose-500/90 px-3 py-1 text-[11px] font-bold text-white shadow-lg backdrop-blur-sm">
-                  -{Math.round((1 - previewProduct.discountPrice / previewProduct.price) * 100)}%
                 </div>
               )}
               {getMultiBuyInfo(previewProduct).isMultiBuy && (

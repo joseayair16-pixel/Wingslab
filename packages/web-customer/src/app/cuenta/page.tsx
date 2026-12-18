@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 
 import { io } from 'socket.io-client';
-import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound } from 'lucide-react';
+import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound, Check } from 'lucide-react';
 import { getWingslabApiUrl, getWingslabSocketUrl, getOrderStatusLabel, readStoredSession, persistStoredSession, requestJson, clearStoredSession, logoutStoredSession, forceSessionExpired, setGlobalSessionExpiredHandler, flushPendingDeviceUnpair, type AuthUser } from '@sadel/shared';
 import { installSocketRecovery } from '../../../../shared/src/socket-recovery';
 import { AuthModal } from '../../components/AuthModal';
+import { markSessionClosedNotice } from '../../components/SessionClosedModal';
 import { OrdersView } from '../../views/OrdersView';
 import { CustomerNavigation } from '../../components/CustomerNavigation';
 import { CustomerSupport } from '../../components/CustomerSupport';
@@ -21,6 +23,7 @@ import officialLogo from '../../assets/wingslab-wordmark.png';
 import { LoyaltyCard } from '../../../../shared/src/loyalty-card';
 
 const storageKey = 'sadel.customer';
+const ORDERS_PAGE_SIZE = 15;
 
 function OrderNotificationSettings({ token }: { token: string }) {
   const { isSubscribed, subscribe, needsIosInstall, pushSupportIssue, permissionDenied } = usePushNotifications();
@@ -62,6 +65,18 @@ function memberSinceLabel(createdAt?: string): string {
   const date = new Date(createdAt);
   if (Number.isNaN(date.getTime())) return 'Miembro de WingsLab';
   return `Miembro desde ${new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Mexico_City' }).format(date)}`;
+}
+
+function ensureEditFieldVisible(input: HTMLInputElement) {
+  const scroll = input.closest<HTMLElement>('.wl-edit-profile-scroll');
+  if (!scroll) return;
+  const inputRect = input.getBoundingClientRect();
+  const scrollRect = scroll.getBoundingClientRect();
+  if (inputRect.bottom > scrollRect.bottom - 16) {
+    scroll.scrollBy({ top: inputRect.bottom - scrollRect.bottom + 20, behavior: 'smooth' });
+  } else if (inputRect.top < scrollRect.top + 16) {
+    scroll.scrollBy({ top: inputRect.top - scrollRect.top - 20, behavior: 'smooth' });
+  }
 }
 
 function fullName(user: AuthUser | null): string {
@@ -134,14 +149,18 @@ function AddressPinMap({ latitude, longitude, onChange }: { latitude: number; lo
 }
 
 export default function CustomerAccount() {
+  const router = useRouter();
   const [token, setToken] = useState('');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersLoadFailed, setOrdersLoadFailed] = useState(false);
-  const [ordersLimit, setOrdersLimit] = useState(12);
-  const [ordersHasMore, setOrdersHasMore] = useState(false);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPageLoading, setOrdersPageLoading] = useState(false);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [ordersSummary, setOrdersSummary] = useState({ active: 0, completed: 0 });
   const [addresses, setAddresses] = useState<any[]>([]);
   const [loyalty, setLoyalty] = useState<any>(null);
   const [selectedStamp, setSelectedStamp] = useState<{ index: number; detail: any } | null>(null);
@@ -162,6 +181,39 @@ export default function CustomerAccount() {
   const [editForm, setEditForm] = useState<{ name: string; lastName: string; photoSource: string | null }>({ name: '', lastName: '', photoSource: null });
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
+  const [editViewport, setEditViewport] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!editOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !editSaving) setEditOpen(false); };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [editOpen, editSaving]);
+  useEffect(() => {
+    if (!editOpen || !window.visualViewport) { setEditViewport(null); return; }
+    const viewport = window.visualViewport;
+    const sync = () => {
+      setEditViewport({ top: viewport.offsetTop, height: viewport.height });
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && active.closest('.wl-edit-profile-scroll')) {
+        window.setTimeout(() => ensureEditFieldVisible(active), 120);
+      }
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      setEditViewport(null);
+    };
+  }, [editOpen]);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
   const [detail, setDetail] = useState<any>(null);
@@ -189,11 +241,6 @@ export default function CustomerAccount() {
   const [addressError, setAddressError] = useState('');
   const [loyaltyError, setLoyaltyError] = useState(false);
   const apiBase = getWingslabApiUrl();
-  const orderSummary = useMemo(() => {
-    const completed = orders.filter((order: any) => ['DELIVERED', 'COMPLETED', 'PICKED_UP'].includes(order.status));
-    const active = orders.filter((order: any) => ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'IN_TRANSIT'].includes(order.status));
-    return { completed: completed.length, active: active.length };
-  }, [orders]);
   useEffect(() => {
     const sync = () => { const hash = window.location.hash.slice(1); setSection(hash === 'pedidos' || hash === 'fidelidad' || hash === 'soporte' ? hash : 'perfil'); window.scrollTo(0, 0); };
     sync(); window.addEventListener('hashchange', sync); return () => window.removeEventListener('hashchange', sync);
@@ -201,12 +248,17 @@ export default function CustomerAccount() {
   useEffect(() => {
     const saved = readStoredSession(storageKey);
     if (saved?.token) { setToken(saved.token); setUser(saved.user); }
+    setSessionReady(true);
     // Si el logout ocurrió sin red, terminar la desvinculación al reconectar.
     void flushPendingDeviceUnpair(apiBase).catch(() => {});
     const onOnline = () => { void flushPendingDeviceUnpair(apiBase).catch(() => {}); };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, [apiBase]);
+  useEffect(() => {
+    if (!sessionReady || token) return;
+    router.replace('/');
+  }, [sessionReady, token, router]);
   // Un refresh silencioso de requestJson renueva el token en localStorage pero
   // no el estado React. Sin esto, las llamadas y el socket de esta vista siguen
   // usando el token viejo hasta recargar la página.
@@ -278,13 +330,31 @@ export default function CustomerAccount() {
       if (ordersInFlight) { ordersRefreshPending = true; return; }
       ordersInFlight = true;
       try {
-        const result = await requestJson<any>({ apiBase, path: `/me/pedidos?limit=${ordersLimit}`, token });
-        if (active) { setOrders(result.data.items); setOrdersHasMore(result.data.hasMore === true); setOrdersLoadFailed(false); }
+        const result = await requestJson<any>({ apiBase, path: `/me/pedidos?page=${ordersPage}&limit=${ORDERS_PAGE_SIZE}`, token });
+        if (active) {
+          const data = result.data || {};
+          const items = Array.isArray(data.items) ? data.items : [];
+          const total = typeof data.total === 'number' ? data.total : items.length;
+          if (ordersPage > 1 && items.length === 0 && total > 0) {
+            setOrdersPage(Math.max(1, Math.ceil(total / ORDERS_PAGE_SIZE)));
+            return;
+          }
+          setOrders(items);
+          setOrdersTotal(total);
+          setOrdersSummary(data.summary && typeof data.summary.active === 'number' && typeof data.summary.completed === 'number'
+            ? { active: data.summary.active, completed: data.summary.completed }
+            : {
+                active: items.filter((order: any) => ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'IN_TRANSIT'].includes(order.status)).length,
+                completed: items.filter((order: any) => ['DELIVERED', 'COMPLETED', 'PICKED_UP'].includes(order.status)).length,
+              });
+          setOrdersLoadFailed(false);
+        }
       } catch { if (active) setOrdersLoadFailed(true); }
       finally {
         ordersInFlight = false;
         if (active) {
           setOrdersLoading(false);
+          setOrdersPageLoading(false);
           if (ordersRefreshPending) { ordersRefreshPending = false; void load(); }
         }
       }
@@ -322,7 +392,7 @@ export default function CustomerAccount() {
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       socket.disconnect();
     };
-  }, [apiBase, token, section, ordersLimit]);
+  }, [apiBase, token, section, ordersPage]);
   useEffect(() => {
     if (!token) { setLoyalty(null); setLoyaltyError(false); return; }
     if (section !== 'fidelidad') return;
@@ -537,7 +607,26 @@ export default function CustomerAccount() {
     }
     void revokeCustomerPush().catch(() => {});
     setToken(''); setUser(null); setOrders([]); setAddresses([]);
-    setOrdersLimit(12); setOrdersHasMore(false); setOrdersLoading(true); setOrdersLoadFailed(false);
+    setOrdersPage(1); setOrdersPageLoading(false); setOrdersTotal(0); setOrdersSummary({ active: 0, completed: 0 });
+    setOrdersLoading(true); setOrdersLoadFailed(false);
+    markSessionClosedNotice();
+    router.replace('/');
+  };
+
+  const changeOrdersPage = (nextPage: number) => {
+    if (ordersPageLoading) return;
+    const totalPages = Math.max(1, Math.ceil(ordersTotal / ORDERS_PAGE_SIZE));
+    const target = Math.min(totalPages, Math.max(1, Math.trunc(nextPage)));
+    if (!Number.isFinite(target) || target === ordersPage) return;
+    setOrdersPageLoading(true);
+    setOrdersPage(target);
+    // La paginación se usa al final del historial: al cambiar de página
+    // regresamos hasta el inicio real del documento, no solo a #pedidos.
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    });
   };
 
   const openProfileEditor = () => {
@@ -610,7 +699,7 @@ export default function CustomerAccount() {
     <PageHeader />
     <div className={`mx-auto max-w-3xl space-y-6 px-4 py-6 pb-32 ${section === 'perfil' ? 'wl-profile-content' : section === 'pedidos' ? 'wl-orders-content' : section === 'fidelidad' ? 'wl-fidelity-content' : ''}`}>
       {error && <p role="alert" className="text-red-700">{error}</p>}
-      {!token ? <div className="wl-premium-empty"><h2>Tu espacio en WingsLab</h2><p>Inicia sesión para consultar {section === 'pedidos' ? 'tus pedidos' : section === 'soporte' ? 'tus reportes y pedir ayuda' : section === 'fidelidad' ? 'tu fidelidad' : 'tu perfil'}.</p><button className="wl-primary-action" onClick={() => setAuthOpen(true)}>Iniciar sesión</button></div> : <>
+      {!sessionReady ? <p role="status" className="wl-fidelity-message">Consultando tu sesión…</p> : !token ? null : <>
         {section === 'soporte' && <CustomerSupport token={token} orders={orders} />}
         {section === 'fidelidad' && <>
           {loyaltyError && !loyalty ? <p role="alert" className="wl-fidelity-message">No se pudo consultar el programa de fidelidad.</p>
@@ -680,7 +769,30 @@ export default function CustomerAccount() {
               )}
             </section>
 
-            <section className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Ganas 1 sello por cada pedido completado. Los pedidos en camino lo suman al entregarse; los cancelados no cuentan.</p>{loyalty.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}<p>{loyalty.redemptionEnabled ? 'Puedes usar tu premio en el carrito al completar la tarjeta o guardarlo para después. Solo se aplica una recompensa por pedido.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></section>
+            <section className="wl-card-explanation" aria-labelledby="loyalty-how-title">
+              <h3 id="loyalty-how-title">Cómo funciona</h3>
+              <ol className="wl-card-explanation-steps">
+                <li><strong>Sellos:</strong> ganas 1 por cada pedido completado. Los cancelados no cuentan.</li>
+                <li><strong>Recompensa:</strong> al completar la tarjeta puedes usarla en el carrito o guardarla.</li>
+                <li><strong>Canje:</strong> una recompensa por pedido. Las demás quedan guardadas y no se combina con promociones.</li>
+              </ol>
+              {Number(loyalty.availableRewards) > 0 && (
+                <p className="wl-card-explanation-note is-highlight">
+                  <strong>Tienes {loyalty.availableRewards === 1 ? '1 recompensa disponible' : `${loyalty.availableRewards} recompensas disponibles`}.</strong>{' '}
+                  Puedes usar una ahora y guardar las demás.
+                </p>
+              )}
+              {loyalty.reserved && (
+                <p className="wl-card-explanation-note">
+                  <strong>Recompensa en uso.</strong> Está reservada en un pedido en curso; si se cancela, volverá a estar disponible.
+                </p>
+              )}
+              {!loyalty.redemptionEnabled && (
+                <p className="wl-card-explanation-note">
+                  El canje aún no está disponible. Tus sellos y recompensas se conservan.
+                </p>
+              )}
+            </section>
           </>}
         </>}
         {section === 'perfil' && <>
@@ -764,12 +876,11 @@ export default function CustomerAccount() {
               </div>
             </div>
             <div className="wl-orders-dashboard-grid">
-              <div><span>En curso</span><strong>{ordersLoading ? '—' : orderSummary.active}</strong></div>
-              <div><span>Completados</span><strong>{ordersLoading ? '—' : orderSummary.completed}</strong></div>
+              <div><span>En curso</span><strong>{ordersLoading ? '—' : ordersSummary.active}</strong></div>
+              <div><span>Completados</span><strong>{ordersLoading ? '—' : ordersSummary.completed}</strong></div>
             </div>
-            {ordersHasMore && <p className="mt-2 text-xs text-neutral-500 dark:text-zinc-400">Resumen de los {orders.length} pedidos cargados</p>}
           </section>
-          <div id="pedidos">{ordersLoading ? <p role="status" className="wl-fidelity-message">Cargando tus pedidos…</p> : ordersLoadFailed && orders.length === 0 ? <p role="alert" className="wl-fidelity-message">No se pudieron cargar tus pedidos. Revisa tu conexión; volveremos a intentarlo.</p> : <>{ordersLoadFailed && <p role="status" className="wl-fidelity-message">No se pudieron actualizar tus pedidos. Comprueba tu conexión.</p>}<OrdersView sortedOrders={orders} visibleOrdersCount={orders.length} setSelectedOrderId={setSelected} setIsDetailModalOpen={setDetailOpen} formatCurrency={money} formatDate={formatOrderDate} StatusBadge={({ status }) => <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-800">{getOrderStatusLabel(status)}</span>} showLoadMore={ordersHasMore && ordersLimit < 100 && (orders.length >= ordersLimit || ordersLoadFailed)} loadMoreOrders={() => setOrdersLimit(limit => Math.min(100, limit + 12))} />{ordersHasMore && orders.length < ordersLimit && !ordersLoadFailed && <p role="status" className="wl-fidelity-message">Cargando más pedidos…</p>}</>}</div>
+          <div id="pedidos">{ordersLoading ? <p role="status" className="wl-fidelity-message">Cargando tus pedidos…</p> : ordersLoadFailed && orders.length === 0 ? <p role="alert" className="wl-fidelity-message">No se pudieron cargar tus pedidos. Revisa tu conexión; volveremos a intentarlo.</p> : <>{ordersLoadFailed && <p role="status" className="wl-fidelity-message">No se pudieron actualizar tus pedidos. Comprueba tu conexión.</p>}<OrdersView sortedOrders={orders} setSelectedOrderId={setSelected} setIsDetailModalOpen={setDetailOpen} formatCurrency={money} formatDate={formatOrderDate} StatusBadge={({ status }) => <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-800">{getOrderStatusLabel(status)}</span>} pagination={{ page: ordersPage, totalPages: Math.max(1, Math.ceil(ordersTotal / ORDERS_PAGE_SIZE)), totalItems: ordersTotal, pageSize: ORDERS_PAGE_SIZE, loading: ordersPageLoading, onPageChange: changeOrdersPage }} /></>}</div>
         </>}
       </>}
     </div>
@@ -903,35 +1014,71 @@ export default function CustomerAccount() {
       </div>
     )}
     {editOpen && (
-      <div className="wl-auth fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-[fadeIn_0.2s_ease-out]" role="dialog" aria-modal="true" aria-label="Editar perfil" onClick={() => setEditOpen(false)}>
-        <section className="wl-auth-sheet relative flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
-          <button type="button" onClick={() => setEditOpen(false)} className="absolute right-5 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 transition active:scale-95" aria-label="Cerrar modal de autenticación"><X className="h-5 w-5" strokeWidth={2.5} /></button>
-          <div className="wl-auth-scroll overflow-y-auto overflow-x-hidden flex-1">
-            <div className="wl-auth-brand"><img src={officialLogo.src} alt="WingsLab" width={783} height={229} /></div>
-            <div className="wl-auth-body">
-              <div className="wl-auth-intro"><h3>Editar perfil</h3><p>Actualiza tus datos y tu foto.</p></div>
-              <div className="wl-edit-photo">
-                <div className="wl-profile-avatar wl-profile-avatar--edit">
+      <div className="wl-edit-profile-overlay" style={editViewport ? { top: editViewport.top, height: editViewport.height, bottom: 'auto' } : undefined} role="dialog" aria-modal="true" aria-labelledby="edit-profile-title" onClick={() => { if (!editSaving) setEditOpen(false); }}>
+        <form className="wl-edit-profile-sheet" onSubmit={(event) => { event.preventDefault(); void saveProfile(); }} onClick={(event) => event.stopPropagation()}>
+          <header className="wl-edit-profile-head">
+            <div>
+              <span className="wl-edit-profile-kicker">Mi cuenta</span>
+              <h2 id="edit-profile-title">Editar perfil</h2>
+              <p>Actualiza tu foto y tus datos personales.</p>
+            </div>
+            <button type="button" onClick={() => { if (!editSaving) setEditOpen(false); }} className="wl-edit-profile-close" aria-label="Cerrar edición de perfil">
+              <X aria-hidden="true" />
+            </button>
+          </header>
+          <div className="wl-edit-profile-scroll">
+            <section className="wl-edit-profile-avatar-card" aria-label="Foto de perfil">
+              <div className="wl-edit-profile-avatar-wrap">
+                <div className="wl-profile-avatar wl-edit-profile-avatar">
                   {editForm.photoSource || user?.profilePhoto
                     ? <img src={editForm.photoSource || user?.profilePhoto || ''} alt="" />
                     : <span>{profileInitials(fullName(user), user?.phone || '')}</span>}
-                  <label className="wl-profile-avatar-camera" aria-label="Cambiar foto de perfil"><Camera aria-hidden="true" /><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void pickProfilePhoto(event.target.files?.[0])} /></label>
                 </div>
-                <small>Toca la cámara para elegir una foto · PNG, JPG o WebP · máximo 2 MiB.</small>
+                <label className="wl-profile-avatar-camera wl-edit-profile-camera" aria-label="Cambiar foto de perfil">
+                  <Camera aria-hidden="true" />
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void pickProfilePhoto(file); event.target.value = ''; }} />
+                </label>
               </div>
-              <div className="mt-6 grid gap-3">
-                <label className="wl-auth-field grid gap-1.5"><span>Nombre</span><div className="relative"><span className="wl-auth-field-icon" aria-hidden="true"><UserRound /></span><input value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} placeholder="Tu nombre" /></div></label>
-                <label className="wl-auth-field grid gap-1.5"><span>Apellido</span><div className="relative"><span className="wl-auth-field-icon" aria-hidden="true"><UserRound /></span><input value={editForm.lastName} onChange={(event) => setEditForm({ ...editForm, lastName: event.target.value })} placeholder="Tu apellido" /></div></label>
+              <div className="wl-edit-profile-avatar-copy">
+                <strong>Foto de perfil</strong>
+                <p>Toca la cámara para elegir una foto nueva.</p>
+                <small>PNG, JPG o WebP · máximo 2 MiB</small>
               </div>
-              <p className="wl-auth-hint">Tu teléfono se usa para iniciar sesión y no se puede cambiar aquí.</p>
-              {editError && <p role="alert" className="wl-auth-error">{editError}</p>}
-              <div className="mt-6 grid gap-2">
-                <button type="button" onClick={() => void saveProfile()} disabled={editSaving} className="bg-neutral-950">{editSaving ? <Loader2 className="mx-auto animate-spin" aria-hidden="true" /> : null}{editSaving ? 'Guardando…' : 'Guardar cambios'}</button>
-                <button type="button" onClick={() => setEditOpen(false)} className="min-h-12 rounded-2xl border border-[var(--wl-border)] font-bold text-[var(--wl-text)]">Cancelar</button>
+            </section>
+            <div className="wl-edit-profile-fields">
+              <label className="wl-edit-profile-field">
+                <span>Nombre</span>
+                <div className="wl-edit-profile-input">
+                  <UserRound aria-hidden="true" />
+                  <input value={editForm.name} onChange={(event) => { setEditForm({ ...editForm, name: event.target.value }); if (editError) setEditError(''); }} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => ensureEditFieldVisible(input), 280); }} placeholder="Tu nombre" autoComplete="given-name" maxLength={80} />
+                </div>
+              </label>
+              <label className="wl-edit-profile-field">
+                <span>Apellido</span>
+                <div className="wl-edit-profile-input">
+                  <UserRound aria-hidden="true" />
+                  <input value={editForm.lastName} onChange={(event) => { setEditForm({ ...editForm, lastName: event.target.value }); if (editError) setEditError(''); }} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => ensureEditFieldVisible(input), 280); }} placeholder="Tu apellido" autoComplete="family-name" maxLength={80} />
+                </div>
+              </label>
+            </div>
+            <div className="wl-edit-profile-phone">
+              <span className="wl-edit-profile-phone-icon"><Smartphone aria-hidden="true" /></span>
+              <div>
+                <strong>Teléfono</strong>
+                <p>{user?.phone || 'No disponible'}</p>
+                <small>Se usa para iniciar sesión y no se puede cambiar aquí.</small>
               </div>
             </div>
+            {editError && <p role="alert" className="wl-edit-profile-error">{editError}</p>}
           </div>
-        </section>
+          <footer className="wl-edit-profile-footer">
+            <button type="button" onClick={() => { if (!editSaving) setEditOpen(false); }} disabled={editSaving} className="wl-edit-profile-cancel">Cancelar</button>
+            <button type="submit" disabled={editSaving} className="wl-edit-profile-save">
+              {editSaving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
+              {editSaving ? 'Guardando…' : 'Guardar cambios'}
+            </button>
+          </footer>
+        </form>
       </div>
     )}
     <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} apiBase={apiBase} onSuccess={(nextToken, nextUser) => { persistStoredSession({ storageKey, apiBase, token: nextToken, user: nextUser }); setToken(nextToken); setUser(nextUser); setAuthOpen(false); }} />

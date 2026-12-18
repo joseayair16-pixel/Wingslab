@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Check, Gift, ScanLine, X } from 'lucide-react';
+import { Award, Check, CircleAlert, CircleCheck, Gift, History, QrCode, ScanLine, X } from 'lucide-react';
 import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
 import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
 import styles from './SectionSurfaces.module.css';
@@ -220,26 +220,40 @@ export function InPersonSalesSection({ apiBase, token }: { apiBase: string; toke
 
   return <section className={`wl-campaigns wl-inperson ${styles.inPerson}`} aria-labelledby="inperson-title">
     <header className="wl-orders-heading">
-      <div className="wl-orders-heading-copy"><span className="wl-orders-heading-icon"><Award aria-hidden="true" /></span><div><h1 id="inperson-title">Ventas en el local</h1><p>Registra sellos y consulta la actividad reciente.</p></div></div>
+      <div className="wl-orders-heading-copy">
+        <span className="wl-orders-heading-icon" aria-hidden="true"><Award /></span>
+        <div><h1 id="inperson-title">Ventas en el local</h1><p>Registra sellos y consulta la actividad reciente.</p></div>
+      </div>
     </header>
-    {error && <p role="alert" className="wl-campaign-feedback is-error">{error}</p>}
-    {notice && <p role="status" className="wl-campaign-feedback">{notice}</p>}
+    {error && <div role="alert" className="wl-inperson-feedback is-error"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
+    {notice && <div role="status" className="wl-inperson-feedback is-success"><CircleCheck aria-hidden="true" /><span>{notice}</span></div>}
+
     <div className="wl-inperson-grid">
-      <div className="wl-campaign-card wl-inperson-main">
-        <h2>Sellos en el local</h2>
-        <p className="wl-loyalty-help">Escanea el QR del cliente después de su compra.</p>
+      <div className="wl-inperson-main">
+        <div className="wl-inperson-card-head">
+          <span className="wl-inperson-card-icon" aria-hidden="true"><ScanLine /></span>
+          <div><h2>Sellos en el local</h2><p>Escanea el QR del cliente o escribe su código.</p></div>
+        </div>
         <form className="wl-inperson-code" onSubmit={event => { event.preventDefault(); void verify(code); }}>
-          <button type="button" className="wl-menu-action" disabled={busy || retryChoice !== null} onClick={() => {
-            setError('');
-            if (!showScanner) { setPreview(null); setCode(''); setNotice(''); setConfirmation(null); }
-            setShowScanner(!showScanner);
-          }}>
-            <ScanLine aria-hidden="true" />{showScanner ? 'Cerrar cámara' : 'Escanear QR'}
-          </button>
-          <input value={code} disabled={busy || retryChoice !== null} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={32}
-            onChange={event => { setPreview(null); setCode(event.target.value); setError(''); }}
-            placeholder="Ingresar código manual" aria-label="Código de fidelidad" />
-          <button type="submit" className="wl-campaign-button is-primary" disabled={busy || !code.trim() || retryChoice !== null}>Verificar</button>
+          <label className="wl-inperson-field">
+            <span>Código de fidelidad</span>
+            <span className="wl-inperson-field-input">
+              <QrCode aria-hidden="true" />
+              <input value={code} disabled={busy || retryChoice !== null} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={32}
+                onChange={event => { setPreview(null); setCode(event.target.value); setError(''); }}
+                placeholder="Ingresar código manual" aria-label="Código de fidelidad" />
+            </span>
+          </label>
+          <div className="wl-inperson-actions">
+            <button type="submit" className="wl-inperson-verify" disabled={busy || !code.trim() || retryChoice !== null}><Check aria-hidden="true" />Verificar código</button>
+            <button type="button" className={`wl-inperson-scan ${showScanner ? 'is-active' : ''}`} disabled={busy || retryChoice !== null} onClick={() => {
+              setError('');
+              if (!showScanner) { setPreview(null); setCode(''); setNotice(''); setConfirmation(null); }
+              setShowScanner(!showScanner);
+            }}>
+              <ScanLine aria-hidden="true" />{showScanner ? 'Cerrar cámara' : 'Escanear QR'}
+            </button>
+          </div>
         </form>
         {showScanner && <video ref={videoRef} className="wl-inperson-scanner" playsInline muted aria-label="Cámara para escanear el código" />}
         {preview && <div className="wl-inperson-preview">
@@ -262,41 +276,59 @@ export function InPersonSalesSection({ apiBase, token }: { apiBase: string; toke
           <div className="wl-inperson-confirm">
             {retryChoice !== null ? (
               <>
-                <button ref={confirmRef} type="button" className="wl-campaign-button is-primary" disabled={busy} onClick={() => void confirm(retryChoice)}>Reintentar confirmación</button>
-                <button type="button" className="wl-menu-action" disabled={busy} onClick={() => {
+                <button ref={confirmRef} type="button" className="wl-inperson-confirm-primary" disabled={busy} onClick={() => void confirm(retryChoice)}>Reintentar confirmación</button>
+                <button type="button" className="wl-inperson-confirm-secondary" disabled={busy} onClick={() => {
                   setPreview(null); setCode(''); setRetryChoice(null); setError('');
                   setNotice('Revisa la actividad reciente antes de usar otro QR para esta compra.');
                   setRevision(value => value + 1);
                 }}>Salir y revisar actividad</button>
               </>
             ) : preview.completesCard && !preview.rewardBlockedReason ? <>
-              <button ref={confirmRef} type="button" className="wl-campaign-button is-primary" disabled={busy} onClick={() => void confirm(true)}>
-                <Gift size={16} aria-hidden="true" />{busy ? 'Registrando…' : 'Confirmar entrega y sellar'}
+              <button ref={confirmRef} type="button" className="wl-inperson-confirm-primary" disabled={busy} onClick={() => void confirm(true)}>
+                <Gift aria-hidden="true" />{busy ? 'Registrando…' : 'Confirmar entrega y sellar'}
               </button>
-              <button type="button" className="wl-menu-action" disabled={busy} onClick={() => void confirm(false)}>Solo agregar sello</button>
+              <button type="button" className="wl-inperson-confirm-secondary" disabled={busy} onClick={() => void confirm(false)}>Solo agregar sello</button>
             </> : (
-              <button ref={confirmRef} type="button" className="wl-campaign-button is-primary" disabled={busy} onClick={() => void confirm(false)}>
-                <Check size={16} aria-hidden="true" />{busy ? 'Registrando…' : 'Agregar sello'}
+              <button ref={confirmRef} type="button" className="wl-inperson-confirm-primary" disabled={busy} onClick={() => void confirm(false)}>
+                <Check aria-hidden="true" />{busy ? 'Registrando…' : 'Agregar sello'}
               </button>
             )}
           </div>
         </div>}
       </div>
-      <aside className="wl-campaign-card wl-inperson-guide">
-        <div className="wl-campaign-preview-title"><Award aria-hidden="true" /><h2>Un QR, un sello</h2></div>
-        <ol><li>Escanea o verifica el código.</li><li>Confirma el sello. Si completa la tarjeta, verifica la recompensa antes de entregarla.</li></ol>
+
+      <aside className="wl-inperson-guide">
+        <div className="wl-inperson-card-head">
+          <span className="wl-inperson-card-icon" aria-hidden="true"><Award /></span>
+          <div><h2>Un QR, un sello</h2><p>Así funciona en el mostrador.</p></div>
+        </div>
+        <ol className="wl-inperson-steps">
+          <li><span aria-hidden="true">1</span><p>Escanea el QR o escribe el código del cliente.</p></li>
+          <li><span aria-hidden="true">2</span><p>Confirma el sello. Si se completa la tarjeta, entrega la recompensa.</p></li>
+        </ol>
       </aside>
     </div>
-    <div className="wl-campaign-card wl-inperson-history">
-      <h2>Actividad reciente</h2>
-      {historyError && <p role="status" className="wl-loyalty-help">No se pudo actualizar el historial. <button type="button" className="underline" onClick={() => setRevision(value => value + 1)}>Reintentar</button></p>}
-      {!visits.length && !historyError && <p className="wl-campaign-empty">Aún no se registran sellos en el local.</p>}
+
+    <div className="wl-inperson-history">
+      <div className="wl-inperson-history-head">
+        <span className="wl-inperson-card-icon" aria-hidden="true"><History /></span>
+        <h2>Actividad reciente</h2>
+        {!historyError && visits.length > 0 && <span className="wl-inperson-history-count">{visits.length}</span>}
+      </div>
+      {historyError && <p role="status" className="wl-inperson-history-error">No se pudo actualizar el historial. <button type="button" className="underline" onClick={() => setRevision(value => value + 1)}>Reintentar</button></p>}
+      {!visits.length && !historyError && <div className="wl-inperson-empty"><History aria-hidden="true" /><strong>Sin actividad todavía</strong><span>Los sellos y ventas registrados aparecerán aquí.</span></div>}
       {!!visits.length && <div className="wl-inperson-list">{visits.map(visit => (
         <article key={visit.id} className={visit.voidedAt ? 'is-voided' : ''}>
-          <div><strong>{visit.customerName}</strong><small>{visitDate.format(new Date(visit.createdAt))}
-            {isSale(visit) ? ` · ${visit.items.map(item => `${item.quantity}× ${item.name}`).join(', ') || 'Venta'} · ${localMoney.format((visit.totalCents ?? visit.amountCents - visit.rewardAppliedCents) / 100)}` : ' · Sello en tienda'}</small></div>
-          <span>{visit.voidedAt ? 'Anulado' : visit.rewardDescription || 'Sello registrado'}</span>
-          <button type="button" className="wl-menu-action" disabled={busy || retryChoice !== null || !!visit.voidedAt} onClick={() => void voidVisit(visit)}><X aria-hidden="true" />Anular</button>
+          <span className="wl-inperson-history-avatar" aria-hidden="true">{visit.customerName.trim().charAt(0).toLocaleUpperCase('es') || 'C'}</span>
+          <div className="wl-inperson-history-copy">
+            <strong>{visit.customerName}</strong>
+            <small>{visitDate.format(new Date(visit.createdAt))}</small>
+            <p>{isSale(visit) ? `${visit.items.map(item => `${item.quantity}× ${item.name}`).join(', ') || 'Venta'} · ${localMoney.format((visit.totalCents ?? visit.amountCents - visit.rewardAppliedCents) / 100)}` : 'Sello en tienda'}</p>
+          </div>
+          <div className="wl-inperson-history-side">
+            <span className={`wl-inperson-history-status ${visit.voidedAt ? 'is-voided' : isSale(visit) ? 'is-sale' : 'is-stamp'}`}>{visit.voidedAt ? 'Anulado' : visit.rewardDescription || (isSale(visit) ? 'Venta con sello' : 'Sello registrado')}</span>
+            {!visit.voidedAt && <button type="button" className="wl-inperson-void" disabled={busy || retryChoice !== null} onClick={() => void voidVisit(visit)}><X aria-hidden="true" />Anular</button>}
+          </div>
         </article>
       ))}</div>}
     </div>

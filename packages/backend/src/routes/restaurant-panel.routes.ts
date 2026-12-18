@@ -14,6 +14,12 @@ import { isVapidConfigured } from '../services/notification.service';
 import { previewInPerson, quoteInPerson, recentVisits, registerInPerson, registerInPersonStamp, voidInPerson } from '../services/loyalty-inperson.service';
 import { listManualReviewPayments, listManualReviewPaymentsPage, manualReviewDecisionSchema, resolveManualReviewPayment } from '../services/checkout-manual-review';
 
+function isCustomerContactEmail(email: string): boolean {
+  if (!email.includes('@')) return false;
+  const domain = email.split('@').pop()?.toLowerCase() || '';
+  return !(domain === 'sadel.local' || domain.endsWith('.invalid') || domain.endsWith('.test') || domain.endsWith('.local'));
+}
+
 export const restaurantProfileSchema = z.object({
   name: z.string().min(3, 'El nombre es obligatorio.').optional(),
   description: z.string().min(10, 'La descripcion es obligatoria.').optional(),
@@ -406,14 +412,34 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       if (!parsed.success) return reply.status(400).send({ success: false, error: { code: 'INVALID_QUERY', message: 'Filtros de clientes no válidos.' } });
       const { search, status, page, limit } = parsed.data;
       const where: Prisma.CustomerWhereInput = { user: { role: 'CUSTOMER', ...(status === 'all' ? {} : { status }), ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { lastName: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }, { phone: { contains: search } }] } : {}) } };
-      const [total, customers] = await Promise.all([
+      const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const [total, customers, activeCustomers, suspendedCustomers, inactiveCustomers, newLast30Days, directoryOrders] = await Promise.all([
         prisma.customer.count({ where }),
         prisma.customer.findMany({ where, select: { id: true, user: { select: { name: true, lastName: true, email: true, phone: true, status: true, createdAt: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit }),
+        prisma.customer.count({ where: { user: { role: 'CUSTOMER', status: 'ACTIVE' } } }),
+        prisma.customer.count({ where: { user: { role: 'CUSTOMER', status: 'SUSPENDED' } } }),
+        prisma.customer.count({ where: { user: { role: 'CUSTOMER', status: 'INACTIVE' } } }),
+        prisma.customer.count({ where: { user: { role: 'CUSTOMER', createdAt: { gte: monthAgo } } } }),
+        prisma.order.groupBy({ by: ['customerId'], where: { restaurantId: RESTAURANT_ID, status: { in: ['DELIVERED', 'COMPLETED', 'PICKED_UP'] } }, _count: { _all: true } }),
       ]);
       const ids = customers.map(c => c.id);
       const aggregates = ids.length ? await prisma.order.groupBy({ by: ['customerId'], where: { restaurantId: RESTAURANT_ID, customerId: { in: ids }, status: { in: ['DELIVERED', 'COMPLETED', 'PICKED_UP'] } }, _count: { _all: true }, _sum: { totalAmount: true }, _max: { createdAt: true } }) : [];
       const summary = new Map(aggregates.map(row => [row.customerId, row]));
-      return reply.send({ success: true, data: { items: customers.map(customer => { const stats = summary.get(customer.id); return { ...customer, orderCount: stats?._count._all ?? 0, totalSpent: stats?._sum.totalAmount ?? 0, lastOrderAt: stats?._max.createdAt ?? null }; }), page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
+      const buyers = directoryOrders.filter(row => row._count._all > 0);
+      return reply.send({ success: true, data: {
+        items: customers.map(customer => {
+          const stats = summary.get(customer.id);
+          const email = customer.user.email && isCustomerContactEmail(customer.user.email) ? customer.user.email : null;
+          return { ...customer, user: { ...customer.user, email }, orderCount: stats?._count._all ?? 0, totalSpent: stats?._sum.totalAmount ?? 0, lastOrderAt: stats?._max.createdAt ?? null };
+        }),
+        page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)),
+        summary: {
+          totalCustomers: activeCustomers + suspendedCustomers + inactiveCustomers,
+          activeCustomers, suspendedCustomers, inactiveCustomers, newLast30Days,
+          customersWithOrders: buyers.length,
+          recurringCustomers: buyers.filter(row => row._count._all >= 2).length,
+        },
+      } });
     });
 
     restaurant.get('/restaurant-panel/directorio-clientes/:id/pedidos', async (request, reply) => {

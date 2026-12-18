@@ -450,57 +450,57 @@ export default memo(function CartDrawer({
           {cart.length ? (
             <div className="wl-cart-footer sticky bottom-0 z-10 space-y-2.5 border-t border-black/[0.06] bg-white/95 dark:bg-[#202124] dark:border-[#4a4745] px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-12px_32px_rgba(15,23,42,0.06)] backdrop-blur-xl sm:px-5">
               {fulfillmentControl}
-              <div className="wl-cart-summary rounded-2xl bg-gradient-to-b from-neutral-50 to-neutral-100/60 dark:from-[#2c2d30] dark:to-[#2c2d30] p-3 ring-1 ring-black/[0.04]">
-                <div className="space-y-1.5 text-[13px]">
-                  {showBreakdown && <div className="flex items-center justify-between text-neutral-500">
-                    <span className="flex items-center gap-1.5">
-                      <DollarSign className="h-4 w-4" strokeWidth={1.7} /> Subtotal
+              <div className="wl-cart-summary">
+                <div className="wl-cart-summary-rows">
+                  {showBreakdown && <div className="wl-cart-summary-row">
+                    <span className="wl-cart-summary-label">
+                      <DollarSign className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" /> Subtotal
                     </span>
-                    <span className="font-medium text-neutral-700">{formatCurrency(cartSubtotal + savingsTotal)}</span>
+                    <span className="wl-cart-summary-value">{formatCurrency(cartSubtotal + savingsTotal)}</span>
                   </div>}
                   {savingsTotal > 0 && (
-                    <div className="flex items-center justify-between text-emerald-700">
-                      <span className="flex items-center gap-1.5">
-                        <BadgePercent className="h-4 w-4" strokeWidth={1.7} /> Descuento
+                    <div className="wl-cart-summary-row is-saving">
+                      <span className="wl-cart-summary-label">
+                        <BadgePercent className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" /> Descuento
                       </span>
-                      <span className="font-semibold">-{formatCurrency(savingsTotal)}</span>
+                      <span className="wl-cart-summary-value">-{formatCurrency(savingsTotal)}</span>
                     </div>
                   )}
-                  {loyaltyDiscount > 0 && <div className="flex items-center justify-between text-emerald-700"><span>Recompensa de fidelidad</span><span className="font-semibold">-{formatCurrency(loyaltyDiscount)}</span></div>}
-                  {loyaltyExtras > 0 && <div className="flex items-center justify-between"><span>Extras del regalo</span><span className="font-semibold">+{formatCurrency(loyaltyExtras)}</span></div>}
+                  {loyaltyDiscount > 0 && <div className="wl-cart-summary-row is-saving"><span className="wl-cart-summary-label">Recompensa de fidelidad</span><span className="wl-cart-summary-value">-{formatCurrency(loyaltyDiscount)}</span></div>}
+                  {loyaltyExtras > 0 && <div className="wl-cart-summary-row"><span className="wl-cart-summary-label">Extras del regalo</span><span className="wl-cart-summary-value">+{formatCurrency(loyaltyExtras)}</span></div>}
                   {showDelivery && (
-                    <div className="flex items-center justify-between text-neutral-500">
-                      <span className="flex items-center gap-1.5">
-                        <Bike className="h-4 w-4" strokeWidth={1.7} /> Envío
+                    <div className="wl-cart-summary-row">
+                      <span className="wl-cart-summary-label">
+                        <Bike className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" /> Envío
                       </span>
                       {deliveryFeePending ? (
-                        <span className="font-medium text-neutral-700">Se calcula con tu dirección</span>
+                        <span className="wl-cart-summary-value is-pending">Se calcula con tu dirección</span>
                       ) : freeDelivery ? (
                         <span className="wl-cart-free-delivery">¡Gratis!</span>
                       ) : (
-                        <span className="font-medium text-neutral-700">{formatCurrency(deliveryFee)}</span>
+                        <span className="wl-cart-summary-value">{formatCurrency(deliveryFee)}</span>
                       )}
                     </div>
                   )}
                   {freeDeliveryThreshold && freeDeliveryThreshold > 0 && fulfillmentType !== 'PICKUP' && !pickupOnly && cartSubtotal < freeDeliveryThreshold && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs font-medium text-emerald-800">
+                    <div className="wl-cart-summary-progress">
                       <span>Envío gratis desde {formatCurrency(freeDeliveryThreshold)}</span>
-                      <span className="shrink-0 font-semibold">Faltan {formatCurrency(freeDeliveryThreshold - cartSubtotal)}</span>
+                      <span>Faltan {formatCurrency(freeDeliveryThreshold - cartSubtotal)}</span>
                     </div>
                   )}
-                  {serviceFee > 0 && <div className="flex items-center justify-between text-neutral-500">
-                    <span className="flex items-center gap-1.5">
-                      <Receipt className="h-4 w-4" strokeWidth={1.7} /> Servicio
+                  {serviceFee > 0 && <div className="wl-cart-summary-row">
+                    <span className="wl-cart-summary-label">
+                      <Receipt className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" /> Servicio
                     </span>
-                    <span className="font-medium text-neutral-700">{formatCurrency(serviceFee)}</span>
+                    <span className="wl-cart-summary-value">{formatCurrency(serviceFee)}</span>
                   </div>}
                 </div>
-                <div className={`flex items-center justify-between ${showBreakdown ? 'mt-2 border-t border-black/[0.07] pt-2.5' : ''}`}>
-                  <span className="flex items-center gap-1.5 text-sm font-semibold text-neutral-700">
-                    <Wallet className="h-4 w-4" strokeWidth={1.7} />
+                <div className={`wl-cart-summary-total${showBreakdown ? ' has-breakdown' : ''}`}>
+                  <span className="wl-cart-summary-total-label">
+                    <Wallet className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
                     {showDelivery && deliveryFeePending ? 'Total estimado' : 'Total a pagar'}
                   </span>
-                  <span className="text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">{formatCurrency(orderTotal)}</span>
+                  <span className="wl-cart-summary-total-value">{formatCurrency(orderTotal)}</span>
                 </div>
               </div>
 

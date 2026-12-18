@@ -1,18 +1,24 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
-import { ReceiptText, ChevronRight } from 'lucide-react';
+import { ReceiptText, ChevronLeft, ChevronRight } from 'lucide-react';
 import logo from '../assets/wingslab-wordmark.png';
+import { buildOrdersPaginationItems } from '../lib/orders-pagination';
 
 interface OrdersViewProps {
   sortedOrders: any[];
-  visibleOrdersCount: number;
   setSelectedOrderId: (id: string) => void;
   setIsDetailModalOpen: (val: boolean) => void;
   formatCurrency: (amount: number) => string;
   formatDate: (dateString: string) => string;
   StatusBadge: React.FC<any>;
-  showLoadMore: boolean;
-  loadMoreOrders: () => void;
+  pagination: {
+    page: number;
+    totalPages: number;
+    totalItems: number;
+    pageSize: number;
+    loading: boolean;
+    onPageChange: (page: number) => void;
+  };
 }
 
 function StarIcon({ filled }: { filled: boolean }) {
@@ -25,19 +31,21 @@ function StarIcon({ filled }: { filled: boolean }) {
 
 export function OrdersView({
   sortedOrders,
-  visibleOrdersCount,
   setSelectedOrderId,
   setIsDetailModalOpen,
   formatCurrency,
   formatDate,
   StatusBadge,
-  showLoadMore,
-  loadMoreOrders
+  pagination,
 }: OrdersViewProps) {
   const router = useRouter();
+  const { page, totalPages, totalItems, pageSize, loading, onPageChange } = pagination;
+  const pageItems = buildOrdersPaginationItems(page, totalPages);
+  const rangeStart = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(totalItems, page * pageSize);
 
   return (
-    <div className="wl-order-history max-w-3xl mx-auto w-full space-y-4">
+    <div className="wl-order-history max-w-3xl mx-auto w-full space-y-4" aria-busy={loading || undefined}>
       {!sortedOrders.length ? (
         <div className="flex flex-col items-center justify-center py-20 px-6 text-center">
           <div className="mb-6 h-16 w-16 rounded-full bg-neutral-100 flex items-center justify-center">
@@ -57,7 +65,7 @@ export function OrdersView({
         </div>
       ) : (
         <>
-          {sortedOrders.slice(0, visibleOrdersCount).map((order) => {
+          {sortedOrders.map((order) => {
 
             return (
               <div key={order.id} className="wl-history-card bg-white rounded-2xl border border-neutral-100 overflow-hidden">
@@ -109,16 +117,51 @@ export function OrdersView({
             );
           })}
 
-          {showLoadMore ? (
-            <div className="flex justify-center pt-2 pb-6">
-              <button
-                type="button"
-                onClick={loadMoreOrders}
-                className="rounded-full border border-neutral-200 bg-white px-6 py-2.5 text-sm font-semibold text-neutral-600 hover:border-neutral-300 hover:text-neutral-900 transition active:scale-[0.98]"
-              >
-                Cargar pedidos anteriores
-              </button>
-            </div>
+          {totalPages > 1 ? (
+            <nav className="wl-orders-pagination" aria-label="Paginación de pedidos">
+              <p className="wl-orders-pagination-summary" aria-live="polite">
+                {loading ? 'Cargando página…' : `Mostrando ${rangeStart}–${rangeEnd} de ${totalItems} pedidos`}
+              </p>
+              <div className="wl-orders-pagination-controls">
+                <button
+                  type="button"
+                  className="wl-orders-page-nav"
+                  onClick={() => onPageChange(page - 1)}
+                  disabled={loading || page <= 1}
+                  aria-label="Página anterior"
+                  title="Página anterior"
+                >
+                  <ChevronLeft aria-hidden="true" />
+                </button>
+                <div className="wl-orders-page-numbers">
+                  {pageItems.map((item) => typeof item === 'number' ? (
+                    <button
+                      key={item}
+                      type="button"
+                      className={`wl-orders-page-number${item === page ? ' is-current' : ''}`}
+                      onClick={() => onPageChange(item)}
+                      disabled={loading}
+                      aria-current={item === page ? 'page' : undefined}
+                      aria-label={`Página ${item}`}
+                    >
+                      {item}
+                    </button>
+                  ) : (
+                    <span key={item} className="wl-orders-page-ellipsis" aria-hidden="true">…</span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="wl-orders-page-nav"
+                  onClick={() => onPageChange(page + 1)}
+                  disabled={loading || page >= totalPages}
+                  aria-label="Página siguiente"
+                  title="Página siguiente"
+                >
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              </div>
+            </nav>
           ) : null}
         </>
       )}

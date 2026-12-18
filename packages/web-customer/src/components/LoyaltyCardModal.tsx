@@ -38,7 +38,35 @@ export function LoyaltyCardModal({ onClose }: { onClose: () => void }) {
       {card.enabled && <button type="button" className="wl-loyalty-qr-trigger" onClick={() => setShowQr(true)}><QrCode aria-hidden="true"/><span><strong>Mostrar QR en caja</strong><small>Recibe un sello por tu compra en el local</small></span></button>}
       <LoyaltyCard logoUrl={card.brand?.logo || logo.src} fallbackLogoUrl={logo.src} name={card.brand?.name} logoOnDark={!card.brand?.logo} goal={goal} stamps={card.stamps} reward={card.rewardDescription} terms={card.stampTerms} />
       <div className="wl-reward-summary"><Gift aria-hidden="true" /><div><span className="wl-kicker">Tu recompensa</span><h3>{card.rewardDescription || 'Consulta la recompensa con el restaurante'}</h3><p>Completa {goal} compras para alcanzar la meta.</p></div></div>
-      <div className="wl-card-explanation"><h3>¿Cómo funciona?</h3><p>Ganas 1 sello por cada pedido completado. Los pedidos en camino lo suman al entregarse; los cancelados no cuentan.</p>{!!card.availableRewards && <p><strong>{card.availableRewards} recompensa(s) ganada(s) disponible(s).</strong> Se conservan junto al progreso de tu siguiente tarjeta.</p>}{card.reserved && <p>Tu premio está reservado en un pedido en curso. Si se cancela o rechaza, vuelve a estar disponible.</p>}{card.eligibleForNextOrder && <p><strong>Tu próxima compra puede llevar premio.</strong> Revisa el beneficio antes de confirmar el pedido; no se combina con promociones.</p>}<p>{card.redemptionEnabled ? 'Puedes usar tu premio en el carrito al completar la tarjeta o guardarlo para después. Solo se aplica una recompensa por pedido.' : 'El restaurante debe terminar de configurar el beneficio para habilitar el canje. Tus compras registradas se conservan.'}</p></div>
+      <div className="wl-card-explanation" aria-labelledby="loyalty-modal-how-title">
+        <h3 id="loyalty-modal-how-title">Cómo funciona</h3>
+        <ol className="wl-card-explanation-steps">
+          <li><strong>Sellos:</strong> ganas 1 por cada pedido completado. Los cancelados no cuentan.</li>
+          <li><strong>Recompensa:</strong> al completar la tarjeta puedes usarla en el carrito o guardarla.</li>
+          <li><strong>Canje:</strong> una recompensa por pedido. Las demás quedan guardadas y no se combina con promociones.</li>
+        </ol>
+        {!!card.availableRewards && (
+          <p className="wl-card-explanation-note is-highlight">
+            <strong>Tienes {card.availableRewards === 1 ? '1 recompensa disponible' : `${card.availableRewards} recompensas disponibles`}.</strong>{' '}
+            Puedes usar una ahora y guardar las demás.
+          </p>
+        )}
+        {card.reserved && (
+          <p className="wl-card-explanation-note">
+            <strong>Recompensa en uso.</strong> Está reservada en un pedido en curso; si se cancela, volverá a estar disponible.
+          </p>
+        )}
+        {card.eligibleForNextOrder && (
+          <p className="wl-card-explanation-note is-highlight">
+            <strong>Tu próxima compra puede llevar premio.</strong> No se combina con promociones.
+          </p>
+        )}
+        {!card.redemptionEnabled && (
+          <p className="wl-card-explanation-note">
+            El canje aún no está disponible. Tus sellos y recompensas se conservan.
+          </p>
+        )}
+      </div>
     </>}
   </dialog>;
 }

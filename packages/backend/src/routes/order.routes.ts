@@ -590,7 +590,9 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
       }
 
       const { page, limit } = parsed.data;
-      const [items, total] = await prisma.$transaction([
+      const activeStatuses = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.IN_TRANSIT];
+      const completedStatuses = [OrderStatus.DELIVERED, OrderStatus.COMPLETED, OrderStatus.PICKED_UP];
+      const [items, total, activeCount, completedCount] = await prisma.$transaction([
         prisma.order.findMany({
           where: { customerId: customerProfile.id, restaurantId: RESTAURANT_ID },
           select: customerOrderListSelect,
@@ -600,6 +602,12 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
         }),
         prisma.order.count({
           where: { customerId: customerProfile.id, restaurantId: RESTAURANT_ID },
+        }),
+        prisma.order.count({
+          where: { customerId: customerProfile.id, restaurantId: RESTAURANT_ID, status: { in: activeStatuses } },
+        }),
+        prisma.order.count({
+          where: { customerId: customerProfile.id, restaurantId: RESTAURANT_ID, status: { in: completedStatuses } },
         }),
       ]);
 
@@ -611,6 +619,7 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
           page,
           limit,
           hasMore: page * limit < total,
+          summary: { active: activeCount, completed: completedCount },
         },
       });
     });

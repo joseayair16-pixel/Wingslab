@@ -1,5 +1,5 @@
 'use client';
-import { CalendarDays, Clock3, Pause, Play, Power, PackageCheck, ReceiptText, Users } from 'lucide-react';
+import { CalendarDays, Clock3, Pause, Play, Power, PackageCheck, ReceiptText, Ticket, TrendingUp, Users, Wallet } from 'lucide-react';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isActiveOrderStatus } from '@sadel/shared';
@@ -166,9 +166,9 @@ export const DashboardSection = React.memo(function DashboardSection({
   }), [activeOrders, kitchenClockNow, profile, getPreparationRemainingMs]);
   const wasAutoPausedByInactivity = !isBusinessOpen && profile?.statusChangedBy === 'SYSTEM_ORDER_TIMEOUT_INACTIVITY';
   const columns = [
-    { title: 'Por aceptar', dotClass: 'bg-amber-400', orders: activeOrders.filter(order => order.status === 'PENDING'), emptyText: 'Sin pedidos pendientes' },
-    { title: 'En cocina', dotClass: 'bg-red-500', orders: activeOrders.filter(order => ['CONFIRMED', 'PREPARING'].includes(order.status)), emptyText: 'Sin pedidos en cocina', kitchenColumn: true },
-    { title: 'Despacho', dotClass: 'bg-emerald-500', orders: activeOrders.filter(order => ['READY', 'PICKED_UP', 'IN_TRANSIT'].includes(order.status)), emptyText: 'Sin pedidos en despacho', isDispatch: true },
+    { title: 'Por aceptar', tone: 'is-pending', orders: activeOrders.filter(order => order.status === 'PENDING'), emptyText: 'Sin pedidos pendientes' },
+    { title: 'En cocina', tone: 'is-kitchen', orders: activeOrders.filter(order => ['CONFIRMED', 'PREPARING'].includes(order.status)), emptyText: 'Sin pedidos en cocina', kitchenColumn: true },
+    { title: 'Despacho', tone: 'is-dispatch', orders: activeOrders.filter(order => ['READY', 'PICKED_UP', 'IN_TRANSIT'].includes(order.status)), emptyText: 'Sin pedidos en despacho', isDispatch: true },
   ];
   return (
     <div className="wl-dashboard">
@@ -179,20 +179,35 @@ export const DashboardSection = React.memo(function DashboardSection({
       {wasAutoPausedByInactivity && <div className="wl-dash-alert"><div><strong>El negocio se cerró por inactividad</strong><p>Un pedido no se respondió a tiempo. Cuando estés listo, vuelve a abrir tu negocio.</p></div><button type="button" disabled={updatingOperationalStatus} onClick={onToggleOperational}>Reabrir negocio</button></div>}
       {stalePendingOrders.length > 0 && <button type="button" className="wl-dash-alert wl-dash-alert-button" onClick={() => onSelectOrderForTicket(stalePendingOrders[0])}><span><strong>{stalePendingOrders.length === 1 ? '1 pedido lleva más de 3 min sin respuesta' : `${stalePendingOrders.length} pedidos llevan más de 3 min sin respuesta`}</strong><small>Selecciona para atenderlo</small></span><span aria-hidden="true">›</span></button>}
       {overdueKitchenOrders.length > 0 && <button type="button" className="wl-dash-alert wl-dash-alert-button" onClick={() => onSelectOrderForEtaExtension(overdueKitchenOrders[0])}><span><strong>{overdueKitchenOrders.length === 1 ? '1 pedido excedió su tiempo de preparación' : `${overdueKitchenOrders.length} pedidos excedieron su tiempo de preparación`}</strong><small>Selecciona para ajustar el tiempo</small></span><span aria-hidden="true">›</span></button>}
-      <section className="wl-dash-panel wl-dash-today" aria-labelledby="wl-today-title">
-        <div className="wl-dash-panel-heading">
-          <div><p className="wl-dash-eyebrow">Resumen diario</p><h2 id="wl-today-title">Ventas del día</h2><p>Pedidos creados en la fecha elegida y completados · Ciudad de México.</p></div>
-          <div className="wl-dash-date-controls"><label className="wl-dash-period"><CalendarDays aria-hidden="true" /> <span>{dayLabel}</span><input type="date" value={selectedDay} max={mexicoToday} aria-label="Fecha del resumen" onChange={event => setSelectedDate(event.target.value)} /></label>{selectedDay !== mexicoToday && <button type="button" onClick={() => setSelectedDate('')}>Ver hoy</button>}</div>
-        </div>
-        {todayError ? <div className="wl-dash-report-error" role="alert"><span>{todayError}</span><button type="button" onClick={retryToday}>Reintentar</button></div> : !today || todayLoading ? <p role="status" className="wl-dash-report-state">Cargando ventas del día…</p> : <><div className="wl-dash-today-grid"><article><span>Importe vendido</span><strong>{formatCurrency(today.sales.net)}</strong></article><article><span>Pedidos completados</span><strong>{today.sales.completedOrders}</strong></article><article><span>Ticket promedio</span><strong>{formatCurrency(today.sales.averageTicket)}</strong></article></div><p className="wl-dash-today-note">Total de pedidos completados; no descuenta costos ni representa ganancia.</p></>}
-      </section>
-        <section className="wl-dash-panel wl-dash-stats-panel" aria-busy={reportLoading} aria-label="Indicadores de la semana seleccionada"><p className="wl-dash-stats-label">Indicadores · {weekOptions.find(option => option.offset === weekOffset)?.label || "Semana seleccionada"}</p>{!report ? <p className="wl-dash-report-state">{reportError ? 'No se pudieron cargar los indicadores.' : 'Cargando indicadores…'}</p> : <div className="wl-dash-metrics"><article><PackageCheck aria-hidden="true" /><span>Pedidos completados</span><strong>{report.sales.completedOrders}</strong><small>Entregados o recogidos</small></article><article><ReceiptText aria-hidden="true" /><span>Ticket promedio</span><strong>{formatCurrency(report.sales.averageTicket)}</strong><small>Por pedido completado</small></article><article><Users aria-hidden="true" /><span>Compradores</span><strong>{report.customers.uniqueBuyers}</strong><small>Clientes con compras completadas</small></article><article><Clock3 aria-hidden="true" /><span>Inicio de preparación</span><strong>{report.operations.averagePreparationMinutes === null ? '—' : `${report.operations.averagePreparationMinutes} min`}</strong><small>Tiempo promedio desde el pedido</small></article></div>}</section>
-      <section className="wl-dash-panel" aria-labelledby="wl-live-title"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Operación en vivo</p><h2 id="wl-live-title">Pedidos en curso</h2><p>Consulta y atiende los pedidos de cada etapa.</p></div><span className="wl-dash-live">{activeOrders.length} {activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</span></div>
+      <section className="wl-dash-panel wl-dash-live-panel" aria-labelledby="wl-live-title"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Operación en vivo</p><h2 id="wl-live-title">Pedidos en curso</h2><p>Atiende los pedidos pendientes de cada etapa.</p></div><span className="wl-dash-live"><i aria-hidden="true" />{activeOrders.length} {activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</span></div>
         {profile?.hasOwnDelivery && assignments.state !== 'ready' && <div className="wl-dash-report-error" role={assignments.state === 'error' ? 'alert' : 'status'}><span>{assignments.state === 'loading' ? 'Actualizando asignaciones de reparto…' : 'No se pudieron cargar las asignaciones. La asignación de pedidos está deshabilitada.'}</span>{assignments.state === 'error' && <button type="button" onClick={() => void loadAssignments()}>Reintentar</button>}</div>}
         {capability.unavailable && <p role="status" className="mt-2 text-sm text-neutral-600">El cambio de repartidor no está disponible en este servidor.</p>}
         {capability.recovering && !reassign && <div className="wl-dash-report-error" role="alert"><span>Actualiza los pedidos y la disponibilidad antes de cambiar de repartidor.</span><button type="button" onClick={() => void capability.refreshAfterConflict()}>Actualizar</button></div>}
         {releaseCapability.recovering && !release && <div role="alert">Actualiza pedidos y disponibilidad antes de liberar. <button type="button" onClick={() => void releaseCapability.refreshAfterConflict()}>Actualizar</button></div>}
         <div className="wl-dash-columns">{columns.map(column => <OrderColumn key={column.title} {...column} assignments={assignments} uncertainAssignments={uncertainAssignments} reassignEnabled={reassignEnabled} releaseEnabled={releaseCapability.enabled} onReleaseDriver={(order: any) => { if (releaseCapability.enabled && order.restaurantId === profile?.id && assignments.state === 'ready' && canReassignDriver(order, assignments, uncertainAssignments[order.id])) setRelease({ orderId: order.id, observed: assignments.assignments[order.id] }); }} onReassignDriver={(order: any) => { if (reassignEnabled && assignments.state === 'ready' && canReassignDriver(order, assignments, uncertainAssignments[order.id])) setReassign({ orderId: order.id, observed: assignments.assignments[order.id] }); }} onAssignDriver={(order: any) => setChoiceOrderId(order.id)} onSelectOrder={onSelectOrderForTicket} onSelectOrderChat={(order: any) => { onSetActiveTicketTab('chat'); onSelectOrderForTicket(order); }} onPrintTicket={onPrintTicket} isPrintingTicket={isPrintingTicket} unreadMessagesMap={unreadMessagesMap} formatCurrency={formatCurrency} formatDate={formatDate} profile={profile} getRestaurantCollectionAmount={getRestaurantCollectionAmount} kitchenClockNow={kitchenClockNow} onSelectOrderForEtaExtension={onSelectOrderForEtaExtension} getPreparationRemainingMs={getPreparationRemainingMs} isPreparationTimeUrgent={isPreparationTimeUrgent} />)}</div></section>
+      <section className="wl-dash-panel wl-dash-today" aria-labelledby="wl-today-title">
+        <div className="wl-dash-panel-heading">
+          <div><p className="wl-dash-eyebrow">Resumen diario</p><h2 id="wl-today-title">Ventas del día</h2><p>Pedidos creados en la fecha seleccionada y completados · Ciudad de México.</p></div>
+          <div className="wl-dash-date-controls"><label className="wl-dash-period"><CalendarDays aria-hidden="true" /> <span>{dayLabel}</span><input type="date" value={selectedDay} max={mexicoToday} aria-label="Fecha del resumen" onChange={event => setSelectedDate(event.target.value)} /></label>{selectedDay !== mexicoToday && <button type="button" onClick={() => setSelectedDate('')}>Ver hoy</button>}</div>
+        </div>
+        {todayError ? <div className="wl-dash-report-error" role="alert"><span>{todayError}</span><button type="button" onClick={retryToday}>Reintentar</button></div> : !today || todayLoading ? <p role="status" className="wl-dash-report-state">Cargando ventas del día…</p> : <>
+          <div className="wl-dash-today-grid">
+            <article className="wl-dash-stat-card is-sales">
+              <div className="wl-dash-stat-head"><span>Importe vendido</span><span className="wl-dash-stat-icon" aria-hidden="true"><Wallet /></span></div>
+              <strong>{formatCurrency(today.sales.net)}</strong>
+            </article>
+            <article className="wl-dash-stat-card is-completed">
+              <div className="wl-dash-stat-head"><span>Pedidos completados</span><span className="wl-dash-stat-icon" aria-hidden="true"><PackageCheck /></span></div>
+              <strong>{today.sales.completedOrders}</strong>
+            </article>
+            <article className="wl-dash-stat-card is-ticket">
+              <div className="wl-dash-stat-head"><span>Ticket promedio</span><span className="wl-dash-stat-icon" aria-hidden="true"><ReceiptText /></span></div>
+              <strong>{formatCurrency(today.sales.averageTicket)}</strong>
+            </article>
+          </div>
+          <p className="wl-dash-today-note">Solo pedidos completados; no descuenta costos ni representa ganancia neta.</p>
+        </>}
+      </section>
       {choiceOrder && <DeliveryAssignmentChoice onClose={() => { if (!checkingQr && !qrBusy) setChoiceOrderId(null); }} qrBusy={checkingQr || qrBusy}
         qrAvailable={choiceOrder.status === 'READY' && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])}
         onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
@@ -223,15 +238,54 @@ export const DashboardSection = React.memo(function DashboardSection({
         onClose={() => setRelease(null)} onRefresh={async () => { const [data, updated] = await Promise.all([loadAssignments(), onRefreshOrders()]); return updated ? data : null; }}
         onConflictRefresh={releaseCapability.refreshAfterConflict} onUncertain={() => setUncertainAssignments(current => ({ ...current, [releaseOrder.id]: true }))}
         onConfirmed={() => setUncertainAssignments(current => { const next = { ...current }; delete next[releaseOrder.id]; return next; })} onUnavailable={releaseCapability.markUnavailable} />}
-      <section className="wl-dash-results" aria-labelledby="business-report-title">
-        <div className="wl-dash-panel wl-dash-sales"><div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Resultados del negocio</p><h2 id="business-report-title">Resumen de ventas</h2><p>Pedidos creados en la semana y completados · Ciudad de México.</p></div><label className="wl-dash-period wl-dash-week-selector"><span className="sr-only">Seleccionar semana</span><select value={weekOffset} onChange={event => setWeekOffset(Number(event.target.value))}>{weekOptions.map(option => <option key={option.offset} value={option.offset}>{option.shortLabel}</option>)}</select><span className="wl-dash-week-range">{weekOptions.find(option => option.offset === weekOffset)?.range}</span></label></div>
-          {reportError && <div role="alert" className="wl-dash-report-error"><span>{reportError}{report ? ' Se muestran los datos del periodo anterior.' : ''}</span><button type="button" onClick={retryReport}>Reintentar</button></div>}
-          {report && <p role="status" className="wl-dash-updating">{reportLoading ? 'Actualizando resultados; se muestran los datos del periodo anterior…' : ''}</p>}
-          {!report ? !reportError && <p role="status" className="wl-dash-report-state">Cargando resultados…</p> : <div className="wl-dash-sales-layout" aria-busy={reportLoading}><div className="wl-dash-sales-total"><span>Ventas completadas</span><strong>{formatCurrency(report.sales.net)}</strong><small>Importe total de pedidos completados; no es ganancia neta.</small></div><SalesTrend points={report.salesTrend} formatCurrency={formatCurrency} /></div>}
-        </div>
+      <section className="wl-dash-panel wl-dash-sales" aria-labelledby="business-report-title">
+        <div className="wl-dash-panel-heading"><div><p className="wl-dash-eyebrow">Resultados del negocio</p><h2 id="business-report-title">Resumen de ventas</h2><p>Pedidos creados en la semana y completados · Ciudad de México.</p></div><label className="wl-dash-period wl-dash-week-selector"><span className="sr-only">Seleccionar semana</span><select value={weekOffset} onChange={event => setWeekOffset(Number(event.target.value))}>{weekOptions.map(option => <option key={option.offset} value={option.offset}>{option.shortLabel}</option>)}</select><span className="wl-dash-week-range">{weekOptions.find(option => option.offset === weekOffset)?.range}</span></label></div>
+        {reportError && <div role="alert" className="wl-dash-report-error"><span>{reportError}{report ? ' Se muestran los datos del periodo anterior.' : ''}</span><button type="button" onClick={retryReport}>Reintentar</button></div>}
+        {report && <p role="status" className="wl-dash-updating">{reportLoading ? 'Actualizando resultados; se muestran los datos del periodo anterior…' : ''}</p>}
+        {!report ? !reportError && <p role="status" className="wl-dash-report-state">Cargando resultados…</p> : <>
+          <div className="wl-dash-sales-layout" aria-busy={reportLoading}>
+            <div className="wl-dash-sales-total"><span>Ventas completadas</span><strong>{formatCurrency(report.sales.net)}</strong><small>Incluye pedidos entregados y recogidos de la semana.</small></div>
+            <SalesTrend points={report.salesTrend} formatCurrency={formatCurrency} />
+          </div>
+          <div className="wl-dash-week-metrics" aria-label="Indicadores de la semana">
+            <article className="wl-dash-stat-card is-completed">
+              <div className="wl-dash-stat-head"><span>Pedidos completados</span><span className="wl-dash-stat-icon" aria-hidden="true"><PackageCheck /></span></div>
+              <strong>{report.sales.completedOrders}</strong>
+              <small>Entregados o recogidos</small>
+            </article>
+            <article className="wl-dash-stat-card is-ticket">
+              <div className="wl-dash-stat-head"><span>Ticket promedio</span><span className="wl-dash-stat-icon" aria-hidden="true"><ReceiptText /></span></div>
+              <strong>{formatCurrency(report.sales.averageTicket)}</strong>
+              <small>Por pedido completado</small>
+            </article>
+            <article className="wl-dash-stat-card is-buyers">
+              <div className="wl-dash-stat-head"><span>Compradores</span><span className="wl-dash-stat-icon" aria-hidden="true"><Users /></span></div>
+              <strong>{report.customers.uniqueBuyers}</strong>
+              <small>Clientes únicos</small>
+            </article>
+            <article className="wl-dash-stat-card is-prep">
+              <div className="wl-dash-stat-head"><span>Inicio de preparación</span><span className="wl-dash-stat-icon" aria-hidden="true"><Clock3 /></span></div>
+              <strong>{report.operations.averagePreparationMinutes === null ? '—' : `${report.operations.averagePreparationMinutes} min`}</strong>
+              <small>Desde el pedido</small>
+            </article>
+          </div>
+        </>}
       </section>
-      {report && <div className="wl-dash-insight-panels"><section className="wl-dash-panel wl-dash-insight"><h2>Productos más vendidos</h2>{report.topProducts.length ? <ol>{report.topProducts.slice(0,3).map((product: any) => { const image = products.find((item: any) => item.id === product.productId)?.image; return <li key={product.productId}>{image ? <img src={image} alt="" loading="lazy" /> : <span className="wl-dash-product-placeholder" aria-hidden="true">◈</span>}<span>{product.name}</span><b>{product.units} uds.</b></li>; })}</ol> : <p>Aún no hay ventas completadas en este periodo.</p>}</section><section className="wl-dash-panel wl-dash-insight"><h2>Clientes y servicio</h2><dl><div><dt>Clientes nuevos</dt><dd>{report.customers.newBuyers}</dd></div><div><dt>Clientes recurrentes</dt><dd>{report.customers.repeatBuyers}</dd></div><div><dt>Tiempo hasta iniciar preparación</dt><dd>{report.operations.averagePreparationMinutes === null ? '—' : `${report.operations.averagePreparationMinutes} min`}</dd></div><div><dt>Tiempo de entrega</dt><dd>{report.operations.averageDeliveryMinutes === null ? '—' : `${report.operations.averageDeliveryMinutes} min`}</dd></div></dl></section></div>}
-      {report?.promotions.length > 0 && <details className="wl-dash-panel wl-dash-promotions"><summary>Cupones utilizados</summary><ul>{report.promotions.map((promo: any) => <li key={promo.code}><span>{promo.code} · {promo.uses} usos</span><b>{formatCurrency(promo.discount)}</b></li>)}</ul></details>}
+      {report && <div className="wl-dash-insight-panels">
+        <section className="wl-dash-panel wl-dash-insight">
+          <div className="wl-dash-insight-head"><span className="wl-dash-insight-icon" aria-hidden="true"><TrendingUp /></span><h2>Productos más vendidos</h2></div>
+          {report.topProducts.length ? <ol>{report.topProducts.slice(0,3).map((product: any) => { const image = products.find((item: any) => item.id === product.productId)?.image; return <li key={product.productId}>{image ? <img src={image} alt="" loading="lazy" /> : <span className="wl-dash-product-placeholder" aria-hidden="true">◈</span>}<span>{product.name}</span><b>{product.units} uds.</b></li>; })}</ol> : <p>Aún no hay ventas completadas en este periodo.</p>}
+        </section>
+        <section className="wl-dash-panel wl-dash-insight">
+          <div className="wl-dash-insight-head"><span className="wl-dash-insight-icon" aria-hidden="true"><Users /></span><h2>Clientes y servicio</h2></div>
+          <dl>
+            <div><dt>Clientes nuevos</dt><dd>{report.customers.newBuyers}</dd></div>
+            <div><dt>Clientes recurrentes</dt><dd>{report.customers.repeatBuyers}</dd></div>
+            <div><dt>Tiempo de entrega</dt><dd>{report.operations.averageDeliveryMinutes === null ? '—' : `${report.operations.averageDeliveryMinutes} min`}</dd></div>
+          </dl>
+        </section>
+      </div>}
+      {report?.promotions.length > 0 && <details className="wl-dash-panel wl-dash-promotions"><summary><Ticket aria-hidden="true" />Cupones utilizados</summary><ul>{report.promotions.map((promo: any) => <li key={promo.code}><span>{promo.code} · {promo.uses} usos</span><b>{formatCurrency(promo.discount)}</b></li>)}</ul></details>}
     </div>
   );
 });
@@ -292,22 +346,22 @@ function SalesTrend({ points, formatCurrency }: { points?: SalesTrendPoint[]; fo
 }
 
 const OrderColumn = React.memo(function OrderColumn({
-  title, dotClass, orders, emptyText,
+  title, tone, orders, emptyText,
   onSelectOrder, onSelectOrderChat, onPrintTicket, isPrintingTicket,
   unreadMessagesMap, formatCurrency, formatDate, profile, getRestaurantCollectionAmount,
   kitchenColumn, kitchenClockNow, onSelectOrderForEtaExtension, getPreparationRemainingMs, isPreparationTimeUrgent,
   isDispatch, onAssignDriver, onReassignDriver, reassignEnabled, onReleaseDriver, releaseEnabled, assignments, uncertainAssignments,
 }: any) {
   return (
-    <div className="wl-dashboard-column rounded-[20px] border border-black/5 bg-neutral-50/80 p-3">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-600">{title}</h3>
+    <div className={`wl-dash-column ${tone || ''}`}>
+      <div className="wl-dash-column-head">
+        <div className="wl-dash-column-title">
+          <span className="wl-dash-column-dot" aria-hidden="true" />
+          <h3>{title}</h3>
         </div>
-        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-700">{orders.length}</span>
+        <span className="wl-dash-column-count">{orders.length}</span>
       </div>
-      <div className="space-y-2">
+      <div className="wl-dash-column-body">
         {orders.map((order: any) => (
           <div key={order.id} onClick={() => onSelectOrder(order)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelectOrder(order); } }}
             className="wl-dashboard-order relative cursor-pointer rounded-xl border border-black/5 bg-white p-3 shadow-sm transition-all duration-200"
@@ -368,7 +422,7 @@ const OrderColumn = React.memo(function OrderColumn({
             </div>
           </div>
         ))}
-        {orders.length === 0 && <div className="py-6 text-center text-xs text-neutral-400">{emptyText}</div>}
+        {orders.length === 0 && <div className="wl-dash-column-empty">{emptyText}</div>}
       </div>
     </div>
   );

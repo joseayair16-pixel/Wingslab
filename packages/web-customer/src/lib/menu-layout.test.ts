@@ -14,7 +14,7 @@ describe('customer product layout', () => {
   test('list rows keep the compact horizontal style isolated from the card grid', () => {
     const css = projectFile('src/styles/globals.css');
     expect(css).toContain('.wl-products-list { display:grid; grid-template-columns:minmax(0,1fr)');
-    expect(css).toContain('.wl-product-row-media { position:relative; width:96px; height:96px;');
+    expect(css).toContain('.wl-product-row-media { position:relative; width:112px; height:112px;');
     expect(css).toContain('.wl-menu .wl-products-list .wl-product-row-add');
     expect(css).not.toContain('.wl-products-list [data-wl-product] > div { display:flex; flex-direction:column');
   });

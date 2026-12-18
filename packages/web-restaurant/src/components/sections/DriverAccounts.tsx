@@ -2,13 +2,17 @@
 
 import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
 import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
-import { Bike, Check, Eye, EyeOff, Plus, RefreshCw, ShieldCheck, Users, X } from 'lucide-react';
+import { Bike, Check, Clock, Eye, EyeOff, PackageCheck, Plus, RefreshCw, ShieldCheck, UserCheck, UserPlus, Users, UserX, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './DriverAccounts.module.css';
 
 type Driver = {
   id: string;
   status: string;
+  availability?: 'AVAILABLE' | 'BUSY' | 'OFFLINE';
+  createdAt?: string;
+  deliveriesConfirmed?: number;
+  lastDeliveryAt?: string | null;
   user: { name: string; lastName: string | null; email: string | null; phone: string | null; status: string };
 };
 
@@ -17,6 +21,8 @@ type Delivery = { id: string; reference: string; dailyCounter: number | null; co
 type DeliveryPage = { deliveries: Delivery[]; nextCursor: string | null };
 const path = '/wingslab/restaurant/drivers';
 const emptyForm = { name: '', lastName: '', phone: '', password: '' };
+const availabilityLabels = { AVAILABLE: 'Disponible', BUSY: 'En reparto', OFFLINE: 'Sin conexión' } as const;
+const formatDateTime = (value: string) => new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' }).format(new Date(value));
 
 export function DriverAccounts({ apiBase, token }: { apiBase: string; token: string }) {
   const requestJson = useRestaurantRequestJson();
@@ -207,12 +213,53 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
     }
   }
 
+  const activeDrivers = drivers.filter(driver => driver.status === 'ACTIVE' && driver.user.status === 'ACTIVE');
+  const availableCount = activeDrivers.filter(driver => driver.availability === 'AVAILABLE').length;
+  const busyCount = activeDrivers.filter(driver => driver.availability === 'BUSY').length;
+  const offlineCount = activeDrivers.filter(driver => !driver.availability || driver.availability === 'OFFLINE').length;
+  const inactiveCount = drivers.length - activeDrivers.length;
+  const totalDeliveries = drivers.reduce((sum, driver) => sum + (driver.deliveriesConfirmed ?? 0), 0);
+  const driversWithDeliveries = drivers.filter(driver => (driver.deliveriesConfirmed ?? 0) > 0).length;
+  const newDrivers30 = drivers.filter(driver => driver.createdAt && Date.now() - new Date(driver.createdAt).getTime() <= 30 * 24 * 60 * 60 * 1000).length;
+  const latestDelivery = drivers.map(driver => driver.lastDeliveryAt).filter((value): value is string => Boolean(value)).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+
   return (
     <div className={styles.root}>
       <header className={styles.header}>
         <span className={styles.headerIcon}><Bike size={22} aria-hidden="true" /></span>
         <div><h2>Repartidores</h2><p>Administra el acceso de las personas que realizan tus entregas.</p></div>
       </header>
+
+      <section className={styles.dashboard} aria-label="Resumen del equipo de reparto">
+        <div className={styles.kpis}>
+          <div className={`${styles.kpi} ${styles.kpiTotal}`}>
+            <div className={styles.kpiHead}><span>Equipo total</span><span className={styles.kpiIcon} aria-hidden="true"><Users /></span></div>
+            <strong>{loading ? '—' : drivers.length}</strong>
+            <small>{loading ? 'Cargando equipo…' : `${activeDrivers.length} activos`}</small>
+          </div>
+          <div className={`${styles.kpi} ${styles.kpiAvailable}`}>
+            <div className={styles.kpiHead}><span>Disponibles ahora</span><span className={styles.kpiIcon} aria-hidden="true"><UserCheck /></span></div>
+            <strong>{loading ? '—' : availableCount}</strong>
+            <small>Listos para asignar</small>
+          </div>
+          <div className={`${styles.kpi} ${styles.kpiBusy}`}>
+            <div className={styles.kpiHead}><span>En reparto</span><span className={styles.kpiIcon} aria-hidden="true"><Bike /></span></div>
+            <strong>{loading ? '—' : busyCount}</strong>
+            <small>{busyCount === 1 ? 'Repartidor en ruta' : 'Repartidores en ruta'}</small>
+          </div>
+          <div className={`${styles.kpi} ${styles.kpiDeliveries}`}>
+            <div className={styles.kpiHead}><span>Entregas confirmadas</span><span className={styles.kpiIcon} aria-hidden="true"><PackageCheck /></span></div>
+            <strong>{loading ? '—' : totalDeliveries}</strong>
+            <small>{loading ? 'Historial de entregas' : latestDelivery ? `Última: ${formatDateTime(latestDelivery)}` : 'Sin entregas registradas'}</small>
+          </div>
+        </div>
+        <div className={styles.insights} aria-label="Estado del equipo">
+          <div className={styles.insight}><span className={styles.insightIcon} aria-hidden="true"><PackageCheck /></span><div><small>Con entregas</small><strong>{loading ? '—' : driversWithDeliveries}</strong></div></div>
+          <div className={styles.insight}><span className={styles.insightIcon} aria-hidden="true"><WifiOff /></span><div><small>Sin conexión</small><strong>{loading ? '—' : offlineCount}</strong></div></div>
+          <div className={styles.insight}><span className={styles.insightIcon} aria-hidden="true"><UserX /></span><div><small>Inactivas</small><strong>{loading ? '—' : inactiveCount}</strong></div></div>
+          <div className={styles.insight}><span className={styles.insightIcon} aria-hidden="true"><UserPlus /></span><div><small>Nuevas · 30 días</small><strong>{loading ? '—' : newDrivers30}</strong></div></div>
+        </div>
+      </section>
       <dialog ref={dialogRef} className={styles.modal} aria-labelledby="driver-create-title"
         onCancel={event => { if (busy) event.preventDefault(); }}
         onClose={() => { if (error) void load(); setModalOpen(false); setForm(emptyForm); setShowPassword(false); setError(''); }}>
@@ -296,7 +343,7 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
       {notice && <p role="status" className={styles.notice}>{notice}</p>}
       <section aria-labelledby="driver-list-heading" aria-busy={loading} className={styles.panel}>
         <div className={styles.listHeading}>
-          <div className={styles.sectionHeading}><h4 id="driver-list-heading">Repartidores</h4><p>Consulta y administra las cuentas de tu equipo.</p></div>
+          <div className={styles.sectionHeading}><h4 id="driver-list-heading">Equipo de reparto</h4><p>Consulta y administra las cuentas de tu equipo.</p></div>
           <div className={styles.listControls}>
             <button type="button" className={styles.primaryButton} disabled={loading || busy || Boolean(loadError)} onClick={openCreate}><Plus size={16} aria-hidden="true" />Agregar repartidor</button>
           </div>
@@ -306,16 +353,27 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
         <div className={styles.list}>
         {drivers.map(driver => {
           const active = driver.status === 'ACTIVE' && driver.user.status === 'ACTIVE';
+          const fullName = [driver.user.name, driver.user.lastName].filter(Boolean).join(' ');
+          const availability = driver.availability || 'OFFLINE';
+          const deliveries = driver.deliveriesConfirmed ?? 0;
           return <div key={driver.id} className={styles.driver}>
             <div className={styles.driverInfo}>
               <span className={styles.avatar} aria-hidden="true">{driver.user.name.trim().charAt(0).toUpperCase() || 'R'}</span>
               <div className={styles.driverDetails}>
-                <p className={styles.driverName}>{[driver.user.name, driver.user.lastName].filter(Boolean).join(' ')}</p>
+                <div className={styles.driverTitleRow}>
+                  <p className={styles.driverName}>{fullName}</p>
+                  <span className={active ? styles.active : styles.inactive}>{active ? 'Activa' : 'Inactiva'}</span>
+                </div>
                 <p className={styles.driverPhone}>{driver.user.phone || 'Sin teléfono'}</p>
+                <div className={styles.driverMetaRow}>
+                  {active && <span className={`${styles.availability} ${availability === 'AVAILABLE' ? styles.availAvailable : availability === 'BUSY' ? styles.availBusy : styles.availOffline}`}><i aria-hidden="true" />{availabilityLabels[availability]}</span>}
+                  <span className={styles.driverStat}><PackageCheck aria-hidden="true" />{deliveries} {deliveries === 1 ? 'entrega' : 'entregas'}</span>
+                  {driver.lastDeliveryAt && <span className={styles.driverStat}><Clock aria-hidden="true" />Última: {formatDateTime(driver.lastDeliveryAt)}</span>}
+                </div>
               </div>
             </div>
-            <div className={styles.driverActions}><span className={active ? styles.active : styles.inactive}>{active ? 'Activa' : 'Inactiva'}</span>
-            <button type="button" disabled={busy || loading || Boolean(loadError)} className={styles.secondaryButton} onClick={() => openDetail(driver)} aria-label={`Ver ficha de ${[driver.user.name, driver.user.lastName].filter(Boolean).join(' ')}`}>Ver ficha</button>
+            <div className={styles.driverActions}>
+            <button type="button" disabled={busy || loading || Boolean(loadError)} className={styles.secondaryButton} onClick={() => openDetail(driver)} aria-label={`Ver ficha de ${fullName}`}>Ver ficha</button>
             {active && <button type="button" disabled={busy || loading || Boolean(loadError)} className={styles.dangerButton} onClick={() => void deactivate(driver)}>Desactivar</button>}</div>
           </div>;
         })}
