@@ -1,6 +1,7 @@
 'use client';
 
 import { getWingslabSocketUrl } from '@sadel/shared';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { requestJson, readStoredSession, forceSessionExpired, isSessionInvalidError } from '@sadel/shared';
@@ -78,11 +79,9 @@ export default function DriverArrivalModal() {
   }, [sessionUser?.id, session?.sessionId]);
 
   // Pantallas del repartidor propio/red: el modal de llegada es SOLO del comensal.
-  const [pathname, setPathname] = useState('');
-  useEffect(() => {
-    setPathname(window.location.pathname);
-  }, []);
-  const isDeliveryScreen = pathname.startsWith('/reparto/');
+  // usePathname reacciona también a navegación SPA; el panel /reparto exacto no lleva barra final.
+  const pathname = usePathname() || '';
+  const isDeliveryScreen = pathname === '/reparto' || pathname.startsWith('/reparto/');
 
   const { playLlegue } = useCustomerSounds();
 

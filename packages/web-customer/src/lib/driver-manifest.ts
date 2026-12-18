@@ -21,7 +21,7 @@ export const driverManifest: MetadataRoute.Manifest = {
   scope: '/reparto/',
   display: 'standalone',
   background_color: '#ffffff',
-  theme_color: '#f20d12',
+  theme_color: '#ffffff',
   categories: ['business', 'productivity', 'navigation'],
   icons: [
     { src: '/wingslab-pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },

@@ -29,7 +29,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#f20d12',
+  themeColor: '#ffffff',
 };
 
 export default function RepartoLayout({

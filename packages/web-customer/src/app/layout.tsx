@@ -84,7 +84,7 @@ export const viewport: import('next').Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
   colorScheme: 'light dark',
-  themeColor: '#f20d12',
+  themeColor: '#ffffff',
 };
 
 export default function RootLayout({
@@ -104,13 +104,20 @@ export default function RootLayout({
     var preference = 'system';
     try { preference = localStorage.getItem('wingslab.theme') || 'system'; } catch (e) {}
     if (['light', 'dark', 'system'].indexOf(preference) < 0) preference = 'system';
+    var syncSystemBars = function(dark) {
+      var color = dark ? '#101012' : '#ffffff';
+      var metas = document.querySelectorAll('meta[name="theme-color"]');
+      for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', color);
+    };
     var apply = function() {
       var dark = preference === 'dark' || (preference === 'system' && mq.matches);
       d.classList.toggle('dark', dark);
       d.classList.toggle('pure-dark', dark);
       d.style.colorScheme = dark ? 'dark' : 'light';
+      syncSystemBars(dark);
     };
     apply();
+    window.setTimeout(apply, 0);
     if (mq.addEventListener) mq.addEventListener('change', apply);
     window.addEventListener('wingslab:theme', function(e) { preference = e.detail; apply(); });
     window.addEventListener('storage', function(e) { if (e.key === 'wingslab.theme') { preference = e.newValue || 'system'; apply(); } });
