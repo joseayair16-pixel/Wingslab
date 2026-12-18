@@ -728,7 +728,7 @@ body:has(.wl-floating-cart) .wl-catalog-shell { padding-bottom:calc(156px + env(
 .wl-menu > :first-child { margin-bottom:0; }
 .wl-menu > .space-y-0 { margin-top:0; }
 .wl-banner-carousel { position:relative; isolation:isolate; padding-top:4px; margin:0 -4px; }
-.wl-banner-track { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; border:2px solid var(--wl-surface); border-radius:22px; box-shadow:0 6px 14px #30201716; }
+.wl-banner-track { display:flex; overflow-x:auto; overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; scroll-snap-type:x mandatory; scrollbar-width:none; border:2px solid var(--wl-surface); border-radius:22px; box-shadow:0 6px 14px #30201716; }
 .wl-banner-track::-webkit-scrollbar { display:none; }
 .wl-banner-slide { position:relative; flex:0 0 100%; min-width:0; aspect-ratio:16 / 9; scroll-snap-align:center; background:var(--wl-surface-muted); }
 .wl-banner-slide > a { display:block; height:100%; }
