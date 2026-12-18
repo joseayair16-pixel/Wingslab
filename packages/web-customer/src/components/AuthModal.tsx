@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronRight, Clock3, LockKeyhole, Loader2, Mail, Phone, RefreshCw, UserRound, UserRoundPlus, X } from 'lucide-react';
-import Image from 'next/image';
 import {
   ApiResponse,
   AuthResponse,
@@ -15,6 +14,10 @@ import {
   sendFirebaseSmsCode,
 } from '../lib/firebase-phone-auth';
 import officialLogo from '../assets/wingslab-wordmark.png';
+import officialLogoAvif400 from '../assets/wingslab-wordmark-400.avif';
+import officialLogoAvif600 from '../assets/wingslab-wordmark-600.avif';
+import officialLogoWebp400 from '../assets/wingslab-wordmark-400.webp';
+import officialLogoWebp600 from '../assets/wingslab-wordmark-600.webp';
 
 type AuthMode = 'login' | 'register' | 'recovery';
 type AuthStep = 'welcome' | 'details' | 'contact' | 'request' | 'verify' | 'create-password' | 'new-password';
@@ -459,7 +462,11 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         {/* Content Container */}
         <div className="wl-auth-scroll overflow-y-auto overflow-x-hidden flex-1 scrollbar-thin">
           <div className="wl-auth-brand">
-            <Image src={officialLogo} alt="WingsLab" width={783} height={229} priority />
+            <picture className="wl-auth-brand-logo">
+              <source type="image/avif" srcSet={`${officialLogoAvif400.src} 400w, ${officialLogoAvif600.src} 600w`} sizes="(max-width: 540px) 170px, 200px" />
+              <source type="image/webp" srcSet={`${officialLogoWebp400.src} 400w, ${officialLogoWebp600.src} 600w`} sizes="(max-width: 540px) 170px, 200px" />
+              <img src={officialLogo.src} alt="WingsLab" width={600} height={175} decoding="async" fetchPriority="high" sizes="(max-width: 540px) 170px, 200px" />
+            </picture>
           </div>
 
           <div className="wl-auth-body">

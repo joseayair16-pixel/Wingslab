@@ -1335,7 +1335,8 @@ html.dark .wl-category > .wl-section-heading .wl-category-product-count { border
 .wl-auth-scroll { overscroll-behavior:contain; }
 .wl-auth .wl-auth-brand { position:relative; isolation:isolate; min-height:158px; overflow:hidden; padding:26px 60px 44px; background:#bb0a0e; }
 .wl-auth-brand::after { content:''; position:absolute; z-index:0; left:-8%; right:-8%; bottom:-24px; height:48px; border-radius:50% 45% 0 0; background:var(--wl-surface); transform:rotate(3deg); }
-.wl-auth .wl-auth-brand img { position:relative; z-index:1; width:200px; max-width:100%; }
+.wl-auth-brand-logo { position:relative; z-index:1; display:block; max-width:100%; }
+.wl-auth-brand-logo img { position:relative; z-index:1; width:200px; max-width:100%; height:auto; }
 .wl-auth .wl-auth-sheet > button[aria-label='Cerrar modal de autenticación'] { top:14px; right:14px; z-index:3; background:#ffffff29; color:#fff; }
 .wl-auth-body { padding:2px 24px max(24px,env(safe-area-inset-bottom)); }
 .wl-auth-intro { text-align:center; }
