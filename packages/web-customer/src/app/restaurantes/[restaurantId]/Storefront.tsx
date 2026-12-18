@@ -2078,7 +2078,9 @@ export default function RestaurantPage({
           token: token || undefined,
           fallbackMessage: 'No se pudo cargar el menu del restaurante.',
           timeoutMs: 10_000,
-          retry: { attempts: 1, backoffMs: 300 },
+          // Tolera reinicios breves del backend (502/503) sin mostrar un error
+          // falso mientras Railway/Amplify terminan de actualizar el servicio.
+          retry: { attempts: 3, backoffMs: 800 },
         });
 
         if (!cancelled) {
@@ -6592,26 +6594,26 @@ function triggerHaptic(pattern: number | number[] = 10) {
       {isPushReminderModalOpen && (
         <div role="dialog" aria-modal="true" aria-labelledby="wl-push-reminder-title" className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onClick={() => setIsPushReminderModalOpen(false)}></div>
-          <div className="relative w-full max-w-sm rounded-[32px] bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-3xl">
-              <Bell className="h-8 w-8 text-[var(--accent)]" strokeWidth={1.5} />
+          <div className="relative w-full max-w-sm rounded-[32px] border border-black/5 bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:border-neutral-700 dark:bg-neutral-900">
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-3xl dark:bg-red-950/40">
+              <Bell className="h-8 w-8 text-[var(--accent)] dark:text-red-300" strokeWidth={1.5} />
             </div>
-            <h3 id="wl-push-reminder-title" className="text-center text-xl font-bold tracking-tight text-neutral-900">
+            <h3 id="wl-push-reminder-title" className="text-center text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
               ¡No pierdas de vista tu pedido!
             </h3>
-            <p className="mt-3 text-center text-sm leading-relaxed text-neutral-600">
+            <p className="mt-3 text-center text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
               Tu pedido ya se envió. Puedes activar avisos en este dispositivo o consultar el estado desde Pedidos.
             </p>
             <div className="mt-6 flex flex-col gap-3">
                   <PushActivationButton
                     activate={subscribePush}
                     onActivated={() => setIsPushReminderModalOpen(false)}
-                    className="w-full rounded-full bg-[var(--accent)] px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_16px_rgba(135,206,235,0.25)] transition active:scale-[0.98] active-scale"
+                    className="w-full rounded-full bg-[#bb0a0e] px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_16px_rgba(187,10,14,0.25)] transition hover:bg-[#94070b] active:scale-[0.98] active-scale disabled:opacity-60 dark:bg-red-700 dark:text-white dark:shadow-[0_8px_16px_rgba(0,0,0,0.35)] dark:hover:bg-red-800"
                   />
                   <button
                     type="button"
                     onClick={() => setIsPushReminderModalOpen(false)}
-                    className="w-full rounded-full px-4 py-3 text-sm font-semibold text-neutral-500 transition hover:bg-neutral-100 active:scale-[0.98] active-scale"
+                    className="w-full rounded-full px-4 py-3 text-sm font-semibold text-neutral-500 transition hover:bg-neutral-100 active:scale-[0.98] active-scale dark:text-neutral-300 dark:hover:bg-neutral-800"
                   >
                     Ahora no
                   </button>
@@ -7124,7 +7126,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
               ) : <MenuCategories categories={restaurant.categories} businessType={restaurant.businessType} menuLayout={restaurant.menuLayout === 'list' ? 'list' : 'cards'} menuTab={menuTab} categorySectionRefs={categorySectionRefs} mounted={mounted && cartFlowReady} restaurantId={urlParams.restaurantId} carouselIndexMap={carouselIndexMap} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />}
             </div>
           </div>
-        ) : (
+        ) : error ? null : (
           <div className="mt-8">
             <EmptyState text="No encontramos este restaurante." />
           </div>

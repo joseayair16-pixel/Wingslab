@@ -493,7 +493,7 @@ async function sendSubscriptionToBackend(
 
   // requestJson renueva el access token ante un 401 usando el refresh
   // coordinado de la app; así una suscripción no se pierde por un JWT vencido.
-  const result = await requestJson<{ success: boolean; data?: { bindingId?: string } }>({
+  const result = await requestJson<{ success: boolean; bindingId?: string; data?: { bindingId?: string } }>({
     apiBase: API_URL,
     path: '/notifications/subscribe',
     token,
@@ -505,10 +505,12 @@ async function sendSubscriptionToBackend(
       }),
     },
     timeoutMs: 8000,
-    retry: { attempts: 1, backoffMs: 500 },
+    retry: { attempts: 2, backoffMs: 600 },
   });
 
-  const bindingId = result?.data?.bindingId;
+  // El backend responde { success, message, bindingId } en la raíz; se conserva
+  // compatibilidad por si alguna versión lo anida en data.
+  const bindingId = result?.bindingId ?? result?.data?.bindingId;
   if (typeof bindingId !== 'string' || !bindingId) {
     throw new Error('El servidor no confirmó la suscripción de notificaciones.');
   }

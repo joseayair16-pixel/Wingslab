@@ -1035,7 +1035,10 @@ export async function requestJson<T>(params: {
           }
         }
       }
-      if (staleSession) {
+      // Si la sesión cambió mientras una respuesta 5xx/4xx estaba en vuelo, no
+      // ocultar el error real del servidor con un falso "cambió la sesión": así
+      // el reintento transitorio (p. ej. 502 durante un despliegue) funciona.
+      if (staleSession && (response.ok || response.status === 401)) {
         throw new ApiRequestError({ message: 'La sesión cambió durante la solicitud.', kind: 'unknown' });
       }
 

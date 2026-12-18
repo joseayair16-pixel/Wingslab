@@ -26,7 +26,7 @@ export function PushActivationButton({ activate, onActivated, className }: Props
   }
 
   return <>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
     <button type="button" className={className} onClick={handleClick} disabled={pending}>
       {pending ? 'Activando…' : 'Activar notificaciones'}
     </button>
