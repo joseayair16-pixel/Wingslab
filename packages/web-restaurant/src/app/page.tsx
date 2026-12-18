@@ -11,7 +11,7 @@ import {
   mexicoCityTimeInputValue,
   mexicoCityWallTimeToDate,
 } from '../lib/mexico-city-time';
-import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Search, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Award, Bike, Check, ChefHat, ClipboardList, Clock, Home as HomeIcon, Info, Layers, LayoutGrid, Loader2, Lock, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, Search, Settings, ShoppingBag, Sparkles, Store, Tag, Trash2, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
@@ -212,6 +212,7 @@ type RestaurantProfile = {
   supportsNetworkDelivery?: boolean;
   pickupOnly?: boolean;
   autoOpenEnabled?: boolean;
+  menuLayout?: 'cards' | 'list';
   minDeliveryTime: number;
   maxDeliveryTime: number;
   operatingHours?: OperatingHourItem[];
@@ -1357,6 +1358,7 @@ function LegacyHome({ v2, v2Login }: {
     promoMinOrderPercent: '',
   });
   const [savingStoreProfile, setSavingStoreProfile] = useState(false);
+  const [savingMenuLayout, setSavingMenuLayout] = useState<'cards' | 'list' | null>(null);
   const [showSaveSuccessModal, setShowSaveSuccessModal] = useState(false);
   const [operatingHoursDraft, setOperatingHoursDraft] = useState<OperatingHourItem[]>(
     buildDefaultOperatingHours()
@@ -1726,10 +1728,10 @@ function LegacyHome({ v2, v2Login }: {
       // switch sincronizado con la clase real en <html>.
 
 
-      const savedSection = window.localStorage.getItem('restaurantActiveSection');
-      if (savedSection && ['dashboard', 'orders', 'store', 'settings', 'campaigns', 'customers', 'loyalty', 'inperson', 'menu-content', 'support', 'drivers'].includes(savedSection)) {
-        setActiveSection(savedSection as RestaurantPortalSection);
-      }
+      // La sección inicial siempre es el inicio. No se restaura la última
+      // pestaña visitada: la navegación es estado de la URL/sesión, no una
+      // preferencia persistente. Limpiamos la clave de versiones anteriores.
+      try { window.localStorage.removeItem('restaurantActiveSection'); } catch { /* sin persistencia */ }
 
       // Cross-tab sound dedup: listen for alerts from other tabs
       try {
@@ -1763,12 +1765,6 @@ function LegacyHome({ v2, v2Login }: {
     setToken(v2.session.token);
     setSessionUser(v2.session.usuario as unknown as AuthUser);
   }, [v2?.session]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined' && !checkingAuth) {
-      window.localStorage.setItem('restaurantActiveSection', activeSection);
-    }
-  }, [activeSection, checkingAuth]);
 
   useEffect(() => {
     // Solo se restablece la suscripción cuando el permiso YA fue concedido en una
@@ -4299,6 +4295,41 @@ function LegacyHome({ v2, v2Login }: {
     }
   }
 
+  async function saveMenuLayout(next: 'cards' | 'list') {
+    if (!token || savingMenuLayout) return;
+    const current = profile?.menuLayout === 'list' ? 'list' : 'cards';
+    if (current === next) return;
+    setProfile((previous) => previous ? { ...previous, menuLayout: next } : previous);
+    setSavingMenuLayout(next);
+    try {
+      const payload = await requestJson<SuccessResponse<RestaurantProfile>>({
+        apiBase,
+        path: '/restaurant-panel/perfil',
+        token,
+        options: {
+          method: 'PATCH',
+          body: JSON.stringify({ menuLayout: next }),
+        },
+        fallbackMessage: 'No se pudo guardar la vista del menú.',
+        retry: { attempts: 1, backoffMs: 400 },
+      });
+      setProfile((previous) => previous ? { ...previous, ...payload.data } : payload.data);
+      pushToast(
+        'success',
+        'Vista del menú actualizada',
+        next === 'list'
+          ? 'Tus clientes verán los productos en lista compacta.'
+          : 'Tus clientes verán los productos en tarjetas.',
+      );
+    } catch (requestError) {
+      setProfile((previous) => previous ? { ...previous, menuLayout: current } : previous);
+      const message = getRequestErrorMessage(requestError, 'No se pudo guardar la vista del menú.');
+      pushToast('error', 'No se pudo guardar', message);
+    } finally {
+      setSavingMenuLayout(null);
+    }
+  }
+
   async function createCategory() {
     if (!token || !newCategoryName.trim()) {
       return;
@@ -5371,6 +5402,8 @@ function LegacyHome({ v2, v2Login }: {
       if (printingTicketsRef.current === 0) setIsPrintingTicket(false);
     }
   }, [profile?.name, profile?.address, profile?.contactPhone, restaurantName]);
+
+  const menuLayout: 'cards' | 'list' = profile?.menuLayout === 'list' ? 'list' : 'cards';
 
   const storeCategories = useMemo(() => {
     return categories.map((category) => ({
@@ -8862,7 +8895,6 @@ function LegacyHome({ v2, v2Login }: {
                     getPreparationRemainingMs={getPreparationRemainingMs}
                     isPreparationTimeUrgent={isPreparationTimeUrgent}
                     getRestaurantCollectionAmount={getRestaurantCollectionAmount}
-                    getCustomerOrigin={getCustomerOrigin}
                   />
                 ) : null}
 
@@ -9036,6 +9068,45 @@ function LegacyHome({ v2, v2Login }: {
                         <div><span>Disponibles</span><strong>{products.filter(product => product.isAvailable).length}</strong></div>
                         <div><span>Agotados</span><strong>{products.filter(product => !product.isAvailable).length}</strong></div>
                       </div>
+
+                      <section className="wl-menu-appearance" aria-labelledby="wl-menu-appearance-title">
+                        <div className="wl-menu-appearance-copy">
+                          <span className="wl-menu-appearance-icon" aria-hidden="true"><LayoutGrid /></span>
+                          <div>
+                            <h2 id="wl-menu-appearance-title">Vista de productos</h2>
+                            <p>Elige cómo quieres que vean tus productos en el menú.</p>
+                          </div>
+                        </div>
+                        <div className="wl-menu-layout-options" role="radiogroup" aria-labelledby="wl-menu-appearance-title">
+                          {([
+                            { value: 'cards' as const, label: 'Tarjetas', description: 'Fotos grandes y compra rápida.' },
+                            { value: 'list' as const, label: 'Lista compacta', description: 'Más productos visibles de un vistazo.' },
+                          ]).map((option) => {
+                            const selected = menuLayout === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                aria-label={`${option.label}: ${option.description}`}
+                                disabled={savingMenuLayout !== null}
+                                onClick={() => void saveMenuLayout(option.value)}
+                                className={`wl-menu-layout-option ${selected ? 'is-selected' : ''}`}
+                              >
+                                <span className={`wl-menu-layout-thumb is-${option.value}`} aria-hidden="true">
+                                  {option.value === 'cards' ? <><i /><i /><i /><i /></> : <><i /><i /><i /></>}
+                                </span>
+                                <span className="wl-menu-layout-copy">
+                                  <strong>{option.label}{selected && savingMenuLayout === option.value ? '…' : ''}</strong>
+                                  <small>{option.description}</small>
+                                </span>
+                                <span className="wl-menu-layout-check" aria-hidden="true">{selected ? <Check /> : null}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
 
                       <div className="wl-menu-manager-toolbar">
                         <div className="relative min-w-0 flex-1 sm:max-w-md">
@@ -9428,9 +9499,6 @@ function LegacyHome({ v2, v2Login }: {
                             <span className="grid h-8 w-8 place-items-center rounded-xl text-neutral-800"><ShoppingBag className="h-4 w-4" aria-hidden="true" /></span>
                           </div>
                           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-5 pt-3">
-                            <h1 className="mb-3 text-[21px] font-black leading-tight tracking-[-.04em] text-neutral-950">
-                              Menú de {storeDraft.name || profile.name}
-                            </h1>
                             {menuPreviewPromotions.length > 0 && (
                               <section className="mb-3" aria-label="Promociones del día">
                                 <div className="mb-2 flex items-center justify-between">
@@ -9460,8 +9528,8 @@ function LegacyHome({ v2, v2Login }: {
                             <div className="mb-3 flex h-11 items-center gap-2.5 rounded-full border border-neutral-200 bg-white px-4 text-[13px] text-neutral-500 shadow-[0_4px_18px_rgba(23,23,23,.05)]">
                               <Search className="h-4 w-4 text-[#bb0a0e]" aria-hidden="true" /><span>¿Qué se te antoja hoy?</span>
                             </div>
-                            <nav className="-mx-3 mb-3 flex h-[50px] gap-1 overflow-hidden border-b border-neutral-200 bg-white px-2" aria-label="Categorías">
-                              {storeCategories.slice(0, 5).map((category, index) => (
+                            <nav className="-mx-3 mb-3 flex h-[50px] gap-1 overflow-x-auto border-b border-neutral-200 bg-white px-2" aria-label="Categorías">
+                              {storeCategories.map((category, index) => (
                                 <span key={`preview-tab-${category.id}`} className={`flex shrink-0 items-center px-2.5 text-[11px] font-bold ${index === 0 ? 'border-b-[3px] border-[#bb0a0e] text-[#bb0a0e]' : 'text-neutral-500'}`}>
                                   {category.name}
                                 </span>
@@ -9482,9 +9550,63 @@ function LegacyHome({ v2, v2Login }: {
                                      <div className="flex h-16 items-center justify-center rounded-xl border border-dashed border-neutral-200 bg-white">
                                        <p className="text-[10px] text-neutral-400">Sin productos</p>
                                      </div>
+                                   ) : menuLayout === 'list' ? (
+                                     <div className="flex flex-col gap-2">
+                                       {category.products.slice(0, 4).map((product) => {
+                                         const available = product.isAvailable !== false;
+                                         const price = product.discountPrice ?? (product.sellBy === 'WEIGHT' ? product.unitPrice ?? product.price : product.price);
+                                         return (
+                                           <article key={product.id} className="flex min-w-0 gap-3 rounded-2xl border border-black/[0.05] bg-white p-3 shadow-[0_2px_8px_rgba(48,32,23,.06)]">
+                                             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-neutral-50">
+                                               {product.image ? (
+                                                 <>
+                                                   <div
+                                                     className="absolute inset-0 h-full w-full overflow-hidden"
+                                                     style={{ transform: `scale(${(product.imageZoom ?? 100) / 100})`, transformOrigin: 'center center' }}
+                                                   >
+                                                     <img src={product.image} alt={product.name} className="h-full w-full object-contain" style={{ objectPosition: product.imagePosition || undefined }} loading="lazy" />
+                                                   </div>
+                                                   {product.discountPrice != null && product.discountPrice > 0 && (
+                                                     <div className="absolute left-1.5 top-1.5 z-10 rounded-full bg-rose-500/90 px-1.5 py-0.5 text-[8px] font-extrabold text-white shadow-sm">
+                                                       -{Math.round((1 - product.discountPrice / product.price) * 100)}%
+                                                     </div>
+                                                   )}
+                                                   {product.promoType === 'MULTI_BUY' && product.promoBuyQuantity && product.promoPayQuantity && (
+                                                     <div className="absolute right-1.5 top-1.5 z-10 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[8px] font-extrabold text-white shadow-sm">
+                                                       {product.promoBuyQuantity}×{product.promoPayQuantity}
+                                                     </div>
+                                                   )}
+                                                   {!available && (
+                                                     <div className="absolute bottom-1.5 left-1.5 z-10 rounded-full bg-neutral-900/90 px-2 py-0.5 text-[8px] font-bold text-white">Agotado</div>
+                                                   )}
+                                                 </>
+                                               ) : (
+                                                 <div className="flex h-full w-full items-center justify-center text-[9px] text-neutral-400">Sin fotografía</div>
+                                               )}
+                                             </div>
+                                             <div className="flex min-w-0 flex-1 flex-col">
+                                               <div className="flex flex-col gap-0.5">
+                                                 <h3 className="line-clamp-2 text-sm font-bold leading-tight text-neutral-900">{product.name}</h3>
+                                                 {product.description && <p className="line-clamp-2 text-xs leading-relaxed text-neutral-500">{product.description}</p>}
+                                                 <div className="mt-1 flex items-baseline gap-1.5">
+                                                   <span className={`text-base font-black tracking-[-0.02em] ${product.discountPrice != null && product.discountPrice > 0 ? 'text-[#bb0a0e]' : 'text-neutral-950'}`}>{formatCurrency(price)}</span>
+                                                   {product.discountPrice != null && product.discountPrice > 0 && <span className="text-[11px] text-neutral-400 line-through">{formatCurrency(product.price)}</span>}
+                                                   {product.sellBy === 'WEIGHT' && <span className="text-[10px] text-neutral-400">/kg</span>}
+                                                 </div>
+                                               </div>
+                                               <div className="mt-auto flex justify-end pt-3">
+                                                 <span className={`inline-flex min-h-10 items-center rounded-xl px-4 text-[11px] font-bold ${available ? 'bg-neutral-900 text-white' : 'bg-neutral-200 text-neutral-500'}`}>
+                                                   {available ? 'Agregar' : 'Agotado'}
+                                                 </span>
+                                               </div>
+                                             </div>
+                                           </article>
+                                         );
+                                       })}
+                                     </div>
                                    ) : (
                                      <div className="grid grid-cols-2 gap-2">
-                                       {category.products.slice(0, 4).map((product) => (
+                                       {category.products.map((product) => (
                                          <article
                                            key={product.id}
                                            className="min-w-0 overflow-hidden rounded-[18px] border border-black/[0.05] bg-white shadow-[0_4px_12px_rgba(48,32,23,.08)]"

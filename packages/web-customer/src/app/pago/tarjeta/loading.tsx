@@ -2,7 +2,7 @@ import { PageHeader } from '../../../components/PageHeader';
 import { CardPaymentLoading } from './CardPaymentLoading';
 
 export default function LoadingCardPayment() {
-  const back = '/?checkout=true';
+  const back = '/';
   return (
     <main className="wl-page-shell min-h-[100dvh]">
       <PageHeader backHref={back} backLabel="Volver" backReplace />

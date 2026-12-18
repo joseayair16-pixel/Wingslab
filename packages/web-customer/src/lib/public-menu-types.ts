@@ -31,6 +31,7 @@ export type PublicRestaurantDetail = {
   facebook?: string | null;
   tiktok?: string | null;
   businessType?: string;
+  menuLayout?: 'cards' | 'list';
   status: string;
   isOpen: boolean;
   hasOwnDelivery: boolean;

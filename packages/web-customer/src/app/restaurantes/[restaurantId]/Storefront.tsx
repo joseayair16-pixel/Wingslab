@@ -452,9 +452,10 @@ type MenuActions = {
 };
 
 // Drawer state and other cart items do not rebuild the category tree.
-const MenuCategories = memo(function MenuCategories({ categories, businessType, menuTab, categorySectionRefs, mounted, restaurantId, carouselIndexMap, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
+const MenuCategories = memo(function MenuCategories({ categories, businessType, menuLayout, menuTab, categorySectionRefs, mounted, restaurantId, carouselIndexMap, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
   categories: PublicRestaurantDetail['categories'];
   businessType: PublicRestaurantDetail['businessType'];
+  menuLayout: 'cards' | 'list';
   menuTab: string;
   categorySectionRefs: React.MutableRefObject<Record<string, HTMLElement | null>>;
   mounted: boolean;
@@ -465,6 +466,7 @@ const MenuCategories = memo(function MenuCategories({ categories, businessType, 
   return <>{categories.filter(category => menuTab === 'promos' ? category.id === '__promotions__' : category.id !== '__promotions__').map((category) => {
                 const isPromotions = category.id === '__promotions__';
                 const isPromoCarousel = false;
+                const isListLayout = menuLayout === 'list';
                 const isStore = !isRestaurant(businessType);
                 const isLargeCategory = isStore && !isPromotions && category.products.length > 4;
                 return (
@@ -474,17 +476,19 @@ const MenuCategories = memo(function MenuCategories({ categories, businessType, 
                   ref={(node) => {
                     categorySectionRefs.current[category.id] = node;
                   }}
-                  className="wl-category scroll-mt-[184px] mb-10 px-0 py-0 md:scroll-mt-[184px]"
+                  className={`wl-category scroll-mt-[184px] mb-10 px-0 py-0 md:scroll-mt-[184px] ${isListLayout ? 'wl-category-list-layout' : ''}`}
                 >
                   <div className="wl-section-heading"><h2>{category.name}</h2><span className="wl-category-product-count">{category.products.length} {category.products.length === 1 ? 'producto' : 'productos'}</span></div>
 
-                  <div className={isPromoCarousel || isLargeCategory ? "relative" : "overflow-hidden"}>
+                  <div className={!isListLayout && (isPromoCarousel || isLargeCategory) ? "relative" : "overflow-hidden"}>
                     <CarouselOrGrid
                       isCarousel={false}
-                      gridClassName="wl-products-grid"
+                      gridClassName={isListLayout ? 'wl-products-list' : 'wl-products-grid'}
                     >
                     {category.products.map((product) => (
-                      <MenuProductCard key={product.id} product={product} isPromoCarousel={isPromoCarousel} isLargeCategory={isLargeCategory} isStore={isStore} mounted={mounted} restaurantId={restaurantId} carouselIndex={carouselIndexMap[product.id]} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />
+                      isListLayout
+                        ? <MenuProductRow key={product.id} product={product} mounted={mounted} restaurantId={restaurantId} carouselIndex={carouselIndexMap[product.id]} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />
+                        : <MenuProductCard key={product.id} product={product} isPromoCarousel={isPromoCarousel} isLargeCategory={isLargeCategory} isStore={isStore} mounted={mounted} restaurantId={restaurantId} carouselIndex={carouselIndexMap[product.id]} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />
                     ))}
                     </CarouselOrGrid>
 
@@ -492,6 +496,99 @@ const MenuCategories = memo(function MenuCategories({ categories, businessType, 
                 </section>
                 );
               })}</>;
+});
+
+const MenuProductRow = memo(function MenuProductRow({ product, mounted, restaurantId, carouselIndex, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
+  product: CustomerProduct;
+  mounted: boolean;
+  restaurantId: string;
+  carouselIndex: number | undefined;
+  setCarouselIndexMap: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  const quantity = useCartStore(state => menuProductQuantity(state, mounted, restaurantId, product.id));
+  const avail = getProductAvailability(product);
+  const multiBuy = getMultiBuyInfo(product);
+  const images = product.images || [];
+  const activeImageIndex = carouselIndex ?? 0;
+  const moveImage = (direction: number) => {
+    setCarouselIndexMap((previous) => {
+      const current = previous[product.id] || 0;
+      return { ...previous, [product.id]: (current + direction + images.length) % images.length };
+    });
+  };
+  return (
+    <article id={product.id} data-wl-product className="wl-product-row">
+      <div className="wl-product-row-media">
+        {product.image ? (
+          <>
+            <ProductImage product={product} carouselIndex={carouselIndex} />
+            {images.length > 1 && (
+              <>
+                <button type="button" aria-label={`Imagen anterior de ${product.name}`} onClick={(event) => { event.stopPropagation(); moveImage(-1); }} className="wl-product-row-carousel is-prev">‹</button>
+                <button type="button" aria-label={`Siguiente imagen de ${product.name}`} onClick={(event) => { event.stopPropagation(); moveImage(1); }} className="wl-product-row-carousel is-next">›</button>
+                <div className="wl-product-row-dots" aria-hidden="true">
+                  {images.map((_, index) => <span key={index} className={index === activeImageIndex ? 'is-active' : ''} />)}
+                </div>
+              </>
+            )}
+          </>
+        ) : (
+          <div className="wl-product-placeholder"><Utensils aria-hidden="true" /><span>Sin fotografía</span></div>
+        )}
+        {product.discountPrice && (
+          <div className="wl-product-row-badge is-discount">-{Math.round((1 - product.discountPrice / product.price) * 100)}%</div>
+        )}
+        {multiBuy.isMultiBuy && (
+          <div className="wl-product-row-badge is-multi">{multiBuy.buy}x{multiBuy.pay}</div>
+        )}
+        <StockBadge avail={avail} />
+      </div>
+      <div className="wl-product-row-body">
+        <div className="wl-product-row-copy">
+          <h3>{product.name}</h3>
+          {product.description && (
+            <button type="button" className="wl-product-description-trigger" onClick={() => openProductPreview(product)} aria-label={`Ver detalle de ${product.name}`}>
+              <span>{product.description}</span>
+            </button>
+          )}
+          <div className="wl-product-row-price">
+            {product.sellBy === 'WEIGHT' ? (
+              <span>{formatCurrency(product.unitPrice || product.price)}<small>/kg</small></span>
+            ) : multiBuy.isMultiBuy ? (
+              <div className="wl-product-row-multibuy">
+                <span>{formatCurrency(multiBuy.basePrice)}</span>
+                <p>Llevando {multiBuy.buy}: {formatCurrency(multiBuy.effectiveUnitPrice)} c/u</p>
+              </div>
+            ) : product.discountPrice ? (
+              <div className="wl-product-row-compare">
+                <span className="is-discount">{formatCurrency(product.discountPrice)}</span>
+                <span className="is-old">{formatCurrency(product.price)}</span>
+              </div>
+            ) : (
+              <span>{formatCurrency(product.price)}</span>
+            )}
+          </div>
+        </div>
+        <div className="wl-product-row-action">
+          {quantity > 0 ? (
+            <div className="wl-product-row-stepper" role="group" aria-label={`Cantidad de ${product.name}`}>
+              <button type="button" onClick={() => { if (product.optionGroups?.length) { decreaseQuantityForProduct(product.id); } else { updateCartItem(product.id, { quantity: quantity - 1 }); } }} aria-label={`Quitar una unidad de ${product.name}`}>
+                {quantity === 1 ? <Trash2 aria-hidden="true" /> : <Minus aria-hidden="true" strokeWidth={2.5} />}
+              </button>
+              <span>{quantity}</span>
+              <button type="button" onClick={() => addToCart(product)} disabled={!avail.available || (avail.tracked && quantity >= avail.maxQty)} aria-label={`Agregar una unidad de ${product.name}`}>
+                <Plus aria-hidden="true" strokeWidth={2.5} />
+              </button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => addToCart(product)} disabled={!avail.available} className="wl-product-row-add" aria-label={`Agregar ${product.name} al carrito`}>
+              Agregar
+            </button>
+          )}
+        </div>
+      </div>
+    </article>
+  );
 });
 
 const MenuProductCard = memo(function MenuProductCard({ product, isPromoCarousel, isLargeCategory, isStore, mounted, restaurantId, carouselIndex, setCarouselIndexMap, addToCart, openProductPreview, decreaseQuantityForProduct, updateCartItem }: MenuActions & {
@@ -1245,17 +1342,30 @@ export default function RestaurantPage({
     }
   }, []);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isCheckoutOpen, setIsCheckoutOpen] = useState(() => urlSearchParams?.checkout === 'true');
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [cardCheckoutDraft, setCardCheckoutDraftState] = useState<CardCheckoutDraft | null>(null);
   const [showCardSessionNotice, setShowCardSessionNotice] = useState(() => urlSearchParams?.cardNotice === 'unavailable');
   const cardSessionNoticeRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    // El inicio siempre es la tienda. Los parámetros efímeros de retorno de
+    // pago se consumen aquí y se retiran de la URL para que una recarga o la
+    // reapertura de la PWA no vuelvan a abrir el checkout.
+    const url = new URL(window.location.href);
+    let changed = false;
+    if (url.searchParams.has('cardNotice')) {
+      url.searchParams.delete('cardNotice');
+      changed = true;
+    }
+    if (url.searchParams.has('checkout')) {
+      url.searchParams.delete('checkout');
+      changed = true;
+    }
+    if (changed) window.history.replaceState(window.history.state, '', url.toString());
+  }, []);
+  useEffect(() => {
     if (!showCardSessionNotice) return;
     const dialog = cardSessionNoticeRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    const url = new URL(window.location.href);
-    url.searchParams.delete('cardNotice');
-    window.history.replaceState(window.history.state, '', url.toString());
   }, [showCardSessionNotice]);
   const [closedProductPrompt, setClosedProductPrompt] = useState<PublicRestaurantDetail['categories'][number]['products'][number] | null>(null);
   const [scheduledDeliveryAt, setScheduledDeliveryAt] = useState<string | null>(null);
@@ -6619,7 +6729,6 @@ function triggerHaptic(pattern: number | number[] = 10) {
           <div className="wl-menu">
             <MenuPromotions apiBase={apiBase} token={token} authReady={isAuthReady} initialBanners={initialBanners} viewerId={sessionUser?.id} allowModal={!isCheckoutOpen && !isCartOpen && !showAuthModal} />
             <div className="space-y-0">
-              <h1 className="wl-menu-title">Menú de {restaurant.name}</h1>
               <section className="wl-restaurant-info" hidden>
                 <div className="wl-hero-details relative px-4 pb-2 pt-0 text-sm text-neutral-600 md:px-6 md:pb-3 lg:px-7 lg:pt-5">
                   <div className="-mx-4 mt-3 flex min-w-0 flex-col gap-1.5 bg-[var(--menu-surface)] p-1.5 md:-mx-6 lg:mx-0 lg:flex-row lg:items-stretch lg:gap-0 lg:divide-x lg:divide-black/[0.06] lg:rounded-2xl lg:border lg:border-black/[0.06] lg:shadow-[0_6px_24px_rgba(15,23,42,0.06)] dark:divide-zinc-700 lg:dark:border-zinc-700/70 dark:bg-[var(--menu-surface-dark)]">
@@ -6976,7 +7085,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
                     })}
                   </div>
                 )
-              ) : <MenuCategories categories={restaurant.categories} businessType={restaurant.businessType} menuTab={menuTab} categorySectionRefs={categorySectionRefs} mounted={mounted && cartFlowReady} restaurantId={urlParams.restaurantId} carouselIndexMap={carouselIndexMap} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />}
+              ) : <MenuCategories categories={restaurant.categories} businessType={restaurant.businessType} menuLayout={restaurant.menuLayout === 'list' ? 'list' : 'cards'} menuTab={menuTab} categorySectionRefs={categorySectionRefs} mounted={mounted && cartFlowReady} restaurantId={urlParams.restaurantId} carouselIndexMap={carouselIndexMap} setCarouselIndexMap={setCarouselIndexMap} addToCart={addToCart} openProductPreview={openProductPreview} decreaseQuantityForProduct={decreaseQuantityForProduct} updateCartItem={updateCartItem} />}
             </div>
           </div>
         ) : (
@@ -7824,7 +7933,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
         >
           <CardPaymentCheckout
             draft={cardCheckoutDraft}
-            backHref="/?checkout=true"
+            backHref="/"
             onBack={(event) => {
               event.preventDefault();
               setCardCheckoutDraft(null);

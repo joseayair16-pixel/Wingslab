@@ -42,4 +42,12 @@ describe('restaurant profile coordinate validation', () => {
   ])('rejects invalid or partial coordinate pair %j', input => {
     expect(restaurantProfileSchema.safeParse(input).success).toBe(false);
   });
+
+  test.each(['cards', 'list'])('accepts menu layout %s', (menuLayout) => {
+    expect(restaurantProfileSchema.safeParse({ menuLayout }).success).toBe(true);
+  });
+
+  test.each(['grid', 'compact', '', 1])('rejects unsupported menu layout %j', (menuLayout) => {
+    expect(restaurantProfileSchema.safeParse({ menuLayout }).success).toBe(false);
+  });
 });

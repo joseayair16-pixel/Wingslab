@@ -31,5 +31,18 @@ describe('customer orders route', () => {
     expect(storefront).toContain('<CardPaymentCheckout');
     expect(storefront).not.toContain("router.push('/pago/tarjeta')");
     expect(legacy).toContain("'cardNotice'");
+    expect(legacy).not.toContain("'checkout'");
+  });
+
+  test('opening the customer app always starts at the storefront home and removes ephemeral checkout params', () => {
+    const storefront = source('app/restaurantes/[restaurantId]/Storefront.tsx');
+    const checkout = source('components/CardPaymentCheckout.tsx');
+    const loading = source('app/pago/tarjeta/loading.tsx');
+    expect(storefront).not.toContain("urlSearchParams?.checkout === 'true'");
+    expect(storefront).toContain('const [isCheckoutOpen, setIsCheckoutOpen] = useState(false)');
+    expect(storefront).toContain("url.searchParams.delete('checkout')");
+    expect(storefront).toContain('backHref="/"');
+    expect(checkout).toContain("backHref = '/'");
+    expect(loading).not.toContain('checkout=true');
   });
 });

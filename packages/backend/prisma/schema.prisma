@@ -140,6 +140,8 @@ model Restaurant {
   enableTicketPrinting    Boolean          @default(true)
   isFeatured              Boolean          @default(false)
   businessType            BusinessType     @default(RESTAURANT)
+  // Presentación de los productos en el menú público del comensal.
+  menuLayout              String           @default("cards") // "cards" | "list"
 
   // Promociones a nivel de pedido
   promoFreeDeliveryThreshold Float? // envío gratis en pedidos >= este monto

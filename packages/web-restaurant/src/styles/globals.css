@@ -1273,6 +1273,46 @@ html.dark .wl-confirm-check { background:var(--wl-admin-surface); box-shadow:0 8
 html.dark .wl-menu-manager-hero button svg { color:inherit; }
 html.dark .wl-menu-manager-import > button > span:first-child { background:var(--wl-admin-muted); color:var(--wl-admin-secondary); }
 html.dark .wl-menu-manager-categories h2,html.dark .wl-menu-manager-category h3,html.dark .wl-menu-manager-product p:first-child,html.dark .wl-menu-manager-import > button > span:nth-child(2) > span:first-child { color:var(--wl-admin-text); }
+
+/* Selector de apariencia del menú: tarjetas o lista compacta. */
+.wl-menu-appearance { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 20px; padding:14px; border:1px solid var(--wl-admin-border); border-radius:16px; background:var(--wl-admin-surface); }
+.wl-menu-appearance-copy { display:flex; align-items:center; gap:10px; min-width:0; flex:1 1 230px; }
+.wl-menu-appearance-icon { display:grid; place-items:center; width:36px; height:36px; flex:none; border-radius:11px; background:var(--wl-admin-muted); color:#a30a0e; }
+.wl-menu-appearance-icon svg { width:18px; height:18px; }
+.wl-menu-appearance-copy h2 { color:var(--wl-admin-text); font-size:14px; font-weight:800; line-height:1.25; }
+.wl-menu-appearance-copy p { margin-top:2px; color:var(--wl-admin-secondary); font-size:11px; line-height:1.4; }
+.wl-menu-layout-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; flex:1 1 420px; max-width:620px; }
+.wl-menu-layout-option { display:flex; align-items:center; gap:9px; min-width:0; min-height:64px; padding:8px 9px; border:1px solid var(--wl-admin-border); border-radius:12px; background:var(--wl-admin-muted); color:var(--wl-admin-text); text-align:left; transition:border-color .15s, background .15s, box-shadow .15s; }
+.wl-menu-layout-option:hover:not(:disabled) { border-color:#d9b4b2; background:var(--wl-admin-surface); }
+.wl-menu-layout-option:disabled { cursor:wait; opacity:.75; }
+.wl-menu-layout-option.is-selected { border-color:#bb0a0e; background:#fff7f6; box-shadow:0 0 0 1px #bb0a0e; }
+.wl-menu-layout-thumb { display:grid; flex:none; width:42px; height:42px; padding:5px; gap:3px; border:1px solid var(--wl-admin-border); border-radius:9px; background:var(--wl-admin-surface); }
+.wl-menu-layout-thumb.is-cards { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); }
+.wl-menu-layout-thumb.is-list { grid-template-rows:repeat(3,minmax(0,1fr)); }
+.wl-menu-layout-thumb i { display:block; min-width:0; min-height:0; border-radius:3px; background:#e5e0db; }
+.wl-menu-layout-thumb i:first-child { background:#f0c7c5; }
+.wl-menu-layout-copy { min-width:0; flex:1; display:grid; gap:2px; }
+.wl-menu-layout-copy strong { color:var(--wl-admin-text); font-size:12px; font-weight:800; line-height:1.25; }
+.wl-menu-layout-copy small { color:var(--wl-admin-secondary); font-size:10px; line-height:1.35; }
+.wl-menu-layout-check { display:grid; place-items:center; width:18px; height:18px; flex:none; border:1px solid var(--wl-admin-border); border-radius:50%; color:#fff; }
+.wl-menu-layout-check svg { width:11px; height:11px; stroke-width:3; }
+.wl-menu-layout-option.is-selected .wl-menu-layout-check { border-color:#bb0a0e; background:#bb0a0e; }
+.wl-menu-layout-option:focus-visible { outline:2px solid #a30a0e; outline-offset:2px; }
+html.dark .wl-menu-appearance-icon { color:#ffb0ad; }
+html.dark .wl-menu-layout-option.is-selected { border-color:#e25b5f; background:#351a1d; box-shadow:0 0 0 1px #e25b5f; }
+html.dark .wl-menu-layout-option.is-selected .wl-menu-layout-check { border-color:#e25b5f; background:#e25b5f; }
+html.dark .wl-menu-layout-thumb { background:#2a2224; border-color:var(--wl-admin-border); }
+html.dark .wl-menu-layout-thumb i { background:#5a4b4d; }
+html.dark .wl-menu-layout-thumb i:first-child { background:#8f4b4f; }
+@media(max-width:640px) {
+  .wl-menu-appearance { align-items:stretch; }
+  .wl-menu-layout-options { flex-basis:100%; max-width:none; }
+}
+@media(max-width:380px) {
+  .wl-menu-layout-option { gap:7px; padding:7px; }
+  .wl-menu-layout-thumb { width:36px; height:36px; padding:4px; }
+}
+
 .wl-menu-bulk-bar > span { color:var(--wl-admin-text); }
 .wl-menu-bulk-bar button:focus-visible,.wl-menu-bulk-bar select:focus-visible { outline:2px solid #b91c1c; outline-offset:2px; }
 @media(max-width:540px) {
@@ -1629,7 +1669,6 @@ html.dark .wl-dash-date-controls > button { color:#ffb5b5; border-color:#8f3d42;
   .wl-dash-status { margin-top:6px; }
   .wl-dash-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; gap:8px; }
   .wl-dash-actions button { min-width:0; padding:8px 10px; overflow-wrap:normal; }
-  .wl-dash-actions button:last-child:nth-child(3) { grid-column:1 / -1; }
 }
 
 /* Selector de día: etiqueta legible (Hoy/Ayer) con el input nativo debajo. */
@@ -1679,9 +1718,6 @@ html.dark .wl-category-icon-options button.is-selected { background:#351a1d; bor
 .wl-hours-copy-button { min-height:46px; padding:0 18px; border-radius:14px; background:#bb0a0e; color:#fff; font-size:13px; font-weight:800; transition:background .15s,transform .15s; }
 .wl-hours-copy-button:hover { background:#94070b; }
 .wl-hours-copy-button:active { transform:scale(.98); }
-.wl-hours-auto { display:flex; align-items:center; gap:14px; padding:18px; border:1px solid var(--wl-admin-border); border-radius:20px; background:var(--wl-admin-surface); box-shadow:0 8px 28px #27160e08; }
-.wl-hours-auto-title { color:var(--wl-admin-text); font-size:15px; font-weight:800; }
-.wl-hours-auto-desc { margin-top:5px; color:var(--wl-admin-secondary); font-size:12px; line-height:1.5; }
 .wl-hours-switch { position:relative; inline-size:76px; block-size:44px; flex:none; display:inline-flex; align-items:center; padding-inline:6px; border:2px solid transparent; border-radius:999px; background:#d8d3ce; box-shadow:inset 0 2px 4px rgba(0,0,0,.1); transition:all .3s; }
 .wl-hours-switch.is-on { border-color:#f0070d; background:linear-gradient(90deg,#bb0a0e,#e50910); box-shadow:0 4px 12px rgba(187,10,14,.3), 0 0 0 1px rgba(187,10,14,.4); }
 .wl-hours-switch-thumb { display:inline-flex; align-items:center; justify-content:center; inline-size:32px; block-size:32px; flex:none; border-radius:50%; background:#fff; color:#9a948d; font-size:10px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; box-shadow:0 2px 8px rgba(0,0,0,.2); transition:transform .3s, color .3s; }
@@ -1720,11 +1756,11 @@ html.dark .wl-hours-week-day { background:var(--wl-admin-surface); }
 html.dark .wl-hours-week-day.is-open { background:#bb0a0e; }
 html.dark .wl-hours-day-schedule.is-open { color:#81cf98; }
 html.dark .wl-hours-overnight { background:#2c2d55; color:#a5b4fc; }
-@media(min-width:640px) { .wl-hours-copy { flex-direction:row; align-items:center; justify-content:flex-end; } .wl-hours { gap:16px; } .wl-hours-summary,.wl-hours-auto { padding:22px; } }
+@media(min-width:640px) { .wl-hours-copy { flex-direction:row; align-items:center; justify-content:flex-end; } .wl-hours { gap:16px; } .wl-hours-summary { padding:22px; } }
 
 /* Horarios: superficies neutras y estados visibles sin competir con la información. */
 .wl-hours { gap:12px; }
-.wl-hours-summary,.wl-hours-auto { padding:16px; border:1px solid var(--wl-admin-border); border-radius:16px; background:var(--wl-admin-surface); box-shadow:none; }
+.wl-hours-summary { padding:16px; border:1px solid var(--wl-admin-border); border-radius:16px; background:var(--wl-admin-surface); box-shadow:none; }
 .wl-hours-title { color:var(--wl-admin-text); font-size:15px; letter-spacing:0; text-transform:none; }
 .wl-hours-subtitle { margin-top:3px; font-size:12px; line-height:1.45; }
 .wl-hours-count { padding:5px 9px; border-color:var(--wl-admin-border); background:var(--wl-admin-muted); color:var(--wl-admin-text); }
@@ -1736,9 +1772,6 @@ html.dark .wl-hours-overnight { background:#2c2d55; color:#a5b4fc; }
 .wl-hours-select-label select { flex:1; min-width:0; }
 .wl-hours-copy-button { min-height:44px; border:1px solid var(--wl-admin-border); border-radius:12px; background:var(--wl-admin-muted); color:var(--wl-admin-text); }
 .wl-hours-copy-button:hover { background:var(--wl-admin-border); }
-.wl-hours-auto { gap:12px; }
-.wl-hours-auto-title { font-size:14px; }
-.wl-hours-auto-desc { margin-top:3px; }
 .wl-hours-switch { inline-size:60px; block-size:44px; padding-inline:5px; border:0; background:#d6d3d1; box-shadow:none; }
 .wl-hours-switch.is-on { border:0; background:#28784c; box-shadow:none; }
 .wl-hours-switch-thumb { inline-size:32px; block-size:32px; color:#57534e; font-size:10px; letter-spacing:0; }
@@ -1756,7 +1789,35 @@ html.dark .wl-hours-week-day { background:var(--wl-admin-muted); border-color:va
 html.dark .wl-hours-week-day.is-open { background:#203c2c; border-color:#365f45; color:#a7e0b7; }
 html.dark .wl-hours-switch.is-on { background:#28784c; }
 html.dark .wl-hours-day-schedule.is-open { color:var(--wl-admin-secondary); }
-@media(min-width:640px) { .wl-hours { gap:12px; } .wl-hours-summary,.wl-hours-auto { padding:16px; } }
+@media(min-width:640px) { .wl-hours { gap:12px; } .wl-hours-summary { padding:16px; } }
+
+/* Horarios: apertura automática como fila sobria y días como lista compacta. */
+.wl-hours-auto { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:14px 16px; border:1px solid var(--wl-admin-border); border-radius:16px; background:var(--wl-admin-surface); }
+.wl-hours-auto-copy { min-width:0; display:grid; gap:2px; }
+.wl-hours-auto-title { display:flex; align-items:center; gap:7px; color:var(--wl-admin-text); font-size:14px; font-weight:700; line-height:1.3; }
+.wl-hours-auto-title svg { width:16px; height:16px; flex:none; color:var(--wl-admin-secondary); stroke-width:1.8; }
+.wl-hours-auto-desc { margin:0; color:var(--wl-admin-secondary); font-size:12px; line-height:1.45; }
+.wl-hours-auto-switch { display:inline-flex; align-items:center; flex:none; width:40px; height:24px; padding:3px; border:0; border-radius:999px; background:#a8a29e; cursor:pointer; transition:background .16s ease; }
+.wl-hours-auto-switch-thumb { display:block; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.16); transition:transform .16s ease; }
+.wl-hours-auto-switch[aria-checked="true"] { background:#bb0a0e; }
+.wl-hours-auto-switch[aria-checked="true"] .wl-hours-auto-switch-thumb { transform:translateX(16px); }
+.wl-hours-schedule-head { display:grid; gap:2px; margin-top:4px; padding:0 2px; }
+.wl-hours-schedule-title { color:var(--wl-admin-text); font-size:13px; font-weight:800; }
+.wl-hours-schedule-desc { color:var(--wl-admin-secondary); font-size:11px; line-height:1.4; }
+.wl-hours-day { padding:8px 12px; }
+.wl-hours-day.is-editing { box-shadow:inset 3px 0 0 #bb0a0e; }
+.wl-hours-day-row { gap:10px; }
+.wl-hours-day-main { gap:2px; padding:6px 0; }
+.wl-hours-day-schedule { font-size:12px; font-weight:600; line-height:1.35; }
+.wl-settings-content[data-section="horarios"] .wl-hours-day-main .wl-hours-day-schedule.is-open { color:var(--wl-admin-text); }
+.wl-settings-content[data-section="horarios"] .wl-hours-day-main .wl-hours-day-edit { color:var(--wl-admin-secondary); font-size:11px; font-weight:700; text-decoration:none; }
+.wl-settings-content[data-section="horarios"] .wl-hours-day-main[aria-expanded="true"] .wl-hours-day-edit { color:#bb0a0e; }
+.wl-settings-content[data-section="horarios"] .wl-hours-day:not(.is-open) .wl-hours-day-name { color:var(--wl-admin-secondary); }
+.wl-settings-content[data-section="horarios"] .wl-hours-day .wl-hours-switch[aria-checked="true"] { border:0; background:#28784c; box-shadow:none; }
+.wl-settings-content[data-section="horarios"] .wl-hours-day .wl-hours-switch[aria-checked="true"] > .wl-hours-switch-thumb { color:#216a43; }
+html.dark .wl-hours-auto { border-color:var(--wl-admin-border); background:var(--wl-admin-surface); }
+@media(min-width:640px) { .wl-hours-auto { padding:16px; } .wl-hours-day { padding:10px 16px; } }
+@media(max-width:380px) { .wl-hours-auto { padding:12px 14px; gap:10px; } .wl-hours-auto-desc { font-size:11px; } .wl-hours-day { padding:8px 10px; } .wl-hours-day-row { gap:8px; } .wl-hours-switch { inline-size:56px; padding-inline:4px; } .wl-hours-switch.is-on .wl-hours-switch-thumb { transform:translateX(16px); } }
 
 /* Modal de producto: hoja táctil premium, móvil primero, identidad WingsLab. */
 .wl-pm-overlay { background:rgba(28,20,18,.55); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }

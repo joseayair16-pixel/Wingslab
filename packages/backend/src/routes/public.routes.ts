@@ -359,6 +359,7 @@ export async function registerPublicRoutes(fastify: FastifyInstance): Promise<vo
         pickupOnly: restaurant.pickupOnly,
         acceptsCard: restaurant.acceptsCard,
         businessType: restaurant.businessType,
+        menuLayout: restaurant.menuLayout === 'list' ? 'list' : 'cards',
         operatingHours: restaurant.operatingHours.map(({ dayOfWeek, shiftIndex, openTime, closeTime, isClosed }) => ({
           dayOfWeek,
           shiftIndex,

@@ -20,7 +20,23 @@ describe('public menu service fee', () => {
     const response = await app.inject('/menu');
     expect(response.statusCode).toBe(200);
     expect(response.json().data.serviceFee).toBe(fee);
+    expect(response.json().data.menuLayout).toBe('cards');
     expect(response.json().data).not.toHaveProperty('userId');
+  });
+
+  it('publishes the configured menu layout with a safe card fallback', async () => {
+    for (const [configured, expected] of [['list', 'list'], ['cards', 'cards'], [undefined, 'cards'], ['unexpected', 'cards']] as const) {
+      jest.spyOn(prisma.restaurant, 'findFirst').mockResolvedValue({
+        id: 'wingslab', name: 'WingsLab', status: 'ACTIVE', isAcceptingOrders: true,
+        isPaused: false, operatingHours: [], categories: [], storeCategories: [],
+        serviceFee: 0, region: 'test', hasOwnDelivery: true, userId: 'private-owner',
+        menuLayout: configured,
+      } as never);
+      jest.spyOn(prisma.region, 'findUnique').mockResolvedValue(null);
+      const response = await app.inject('/menu');
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data.menuLayout).toBe(expected);
+    }
   });
 
   it('announces only cash and card as accepted payment methods', async () => {

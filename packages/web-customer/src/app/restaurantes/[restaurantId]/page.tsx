@@ -9,7 +9,7 @@ export default async function LegacyRestaurantLink({ params, searchParams }: {
   if ((await params).restaurantId !== WINGSLAB_BUSINESS.restaurantId) notFound();
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(await searchParams)) {
-    if (typeof value === 'string' && ['checkout', 'fulfillment', 'orderId', 'cardNotice'].includes(key)) query.set(key, value);
+    if (typeof value === 'string' && ['fulfillment', 'orderId', 'cardNotice'].includes(key)) query.set(key, value);
   }
   redirect('/' + (query.size ? `?${query}` : ''));
 }

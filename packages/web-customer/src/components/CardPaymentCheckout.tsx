@@ -33,7 +33,7 @@ type Props = {
 
 export default function CardPaymentCheckout({
   draft,
-  backHref = '/?checkout=true',
+  backHref = '/',
   onBack,
   onUnavailable,
   onVerified,

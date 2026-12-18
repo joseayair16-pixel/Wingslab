@@ -3,7 +3,7 @@
 import ThermalPrinterSettings from '../ThermalPrinterSettings';
 import { PRINT_DOCUMENTS_KEY, parsePrintDocuments, type PrintDocuments } from '../../lib/thermal-printer';
 import styles from './SectionSurfaces.module.css';
-import { Info, Settings2, Tag } from 'lucide-react';
+import { CalendarClock, Info, Settings2, Tag } from 'lucide-react';
 
 import React, { useEffect, useState } from 'react';
 import { restaurantAuthenticatedJson, restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
@@ -1124,10 +1124,13 @@ export const SettingsSection = React.memo(function SettingsSection({
 
                 {/* Apertura automática */}
                 <div className="wl-hours-auto">
-                  <div className="min-w-0 flex-1">
-                    <p className="wl-hours-auto-title">Apertura automática</p>
+                  <div className="wl-hours-auto-copy">
+                    <p className="wl-hours-auto-title">
+                      <CalendarClock aria-hidden="true" />
+                      Apertura automática
+                    </p>
                     <p className="wl-hours-auto-desc">
-                      Abre según el horario, incluso después de un cierre o pausa, el siguiente día de servicio.
+                      Abre sola según el horario, incluso después de un cierre o pausa.
                     </p>
                   </div>
                   <button
@@ -1136,10 +1139,15 @@ export const SettingsSection = React.memo(function SettingsSection({
                     aria-checked={profile?.autoOpenEnabled ?? false}
                     aria-label="Apertura automática"
                     onClick={() => toggleAutoOpen(!(profile?.autoOpenEnabled ?? false))}
-                    className={`wl-hours-switch ${profile?.autoOpenEnabled ? 'is-on' : ''}`}
+                    className="wl-hours-auto-switch"
                   >
-                    <span className="wl-hours-switch-thumb">{profile?.autoOpenEnabled ? 'On' : 'Off'}</span>
+                    <span className="wl-hours-auto-switch-thumb" aria-hidden="true" />
                   </button>
+                </div>
+
+                <div className="wl-hours-schedule-head">
+                  <p className="wl-hours-schedule-title">Horario por día</p>
+                  <p className="wl-hours-schedule-desc">Activa los días que abres y toca uno para editar sus turnos.</p>
                 </div>
 
                 <div className="wl-hours-list">
