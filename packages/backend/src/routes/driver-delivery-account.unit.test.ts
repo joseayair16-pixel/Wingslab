@@ -120,7 +120,12 @@ describe('API de reparto por cuenta', () => {
     const request = { method: 'POST' as const, url: '/wingslab/restaurant/delivery/orders/order/assign', headers: { authorization: owner }, payload: { driverId: 'driver' } };
     const response = await app.inject(request);
     expect(response.json()).toEqual({ success: true, data: { orderId: 'order' } });
-    expect(sendPushNotification).toHaveBeenCalledWith('driver-user', expect.objectContaining({ data: { url: '/reparto' }, nativeRing: false }), { ttl: 60, skipRetryQueue: true });
+    expect(sendPushNotification).toHaveBeenCalledWith('driver-user', expect.objectContaining({
+      tag: 'delivery-assignment-order',
+      requireInteraction: true,
+      nativeRing: false,
+      data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto' },
+    }));
     await app.inject(request);
     expect(sendPushNotification).toHaveBeenCalledTimes(1);
   });
@@ -175,7 +180,12 @@ describe('API de reparto por cuenta', () => {
         headers: { authorization: owner }, payload: { driverId: 'driver', expectedVersion: claimVersion } });
       expect(response.json()).toEqual({ success: true, data: { orderId: 'order', claimVersion } });
       expect(sendPushNotification).toHaveBeenCalledTimes(1);
-      expect(sendPushNotification).toHaveBeenCalledWith('new-user', expect.any(Object), expect.objectContaining({ skipRetryQueue: true }));
+      expect(sendPushNotification).toHaveBeenCalledWith('new-user', expect.objectContaining({
+        tag: 'delivery-assignment-order',
+        requireInteraction: true,
+        nativeRing: false,
+        data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto' },
+      }));
     } finally {
       delete process.env.WINGSLAB_DRIVER_DELIVERY_REASSIGN_LAB;
     }

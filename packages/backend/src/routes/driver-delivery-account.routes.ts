@@ -242,9 +242,16 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
       const result = await assignOwnDelivery(prisma, params.data.id, { kind: 'restaurant', subject: getAuthenticatedUser(request).sub, driverId: body.data.driverId });
       if (result.notificationUserId) {
         await sendPushNotification(result.notificationUserId, {
-          title: 'Reparto asignado', body: 'Tienes un reparto asignado. Abre la aplicación para consultarlo.',
-          tag: `delivery-assignment-${params.data.id}`, nativeRing: false, data: { url: '/reparto' },
-        }, { ttl: 60, skipRetryQueue: true }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
+          title: '🛵 Nuevo pedido asignado',
+          body: 'Tienes un reparto asignado. Abre la app de reparto para revisarlo.',
+          icon: '/app-icon-192.png',
+          badge: '/badge.png',
+          vibrate: [500, 200, 500, 200, 500],
+          requireInteraction: true,
+          tag: `delivery-assignment-${params.data.id}`,
+          nativeRing: false,
+          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto' },
+        }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
       }
       return reply.send({ success: true, data: { orderId: result.orderId } });
     } catch (error) { return sendAppError(reply, error); }
@@ -272,9 +279,16 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
       const result = await reassignOwnDelivery(prisma, params.data.id, getAuthenticatedUser(request).sub, body.data.driverId, body.data.expectedVersion);
       if (result.notificationUserId) {
         await sendPushNotification(result.notificationUserId, {
-          title: 'Reparto asignado', body: 'Tienes un reparto asignado. Abre la aplicación para consultarlo.',
-          tag: `delivery-assignment-${params.data.id}`, nativeRing: false, data: { url: '/reparto' },
-        }, { ttl: 60, skipRetryQueue: true }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
+          title: '🛵 Nuevo pedido asignado',
+          body: 'Tienes un reparto asignado. Abre la app de reparto para revisarlo.',
+          icon: '/app-icon-192.png',
+          badge: '/badge.png',
+          vibrate: [500, 200, 500, 200, 500],
+          requireInteraction: true,
+          tag: `delivery-assignment-${params.data.id}`,
+          nativeRing: false,
+          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto' },
+        }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
       }
       return reply.send({ success: true, data: { orderId: result.orderId, claimVersion: result.claimVersion } });
     } catch (error) { return sendAppError(reply, error); }

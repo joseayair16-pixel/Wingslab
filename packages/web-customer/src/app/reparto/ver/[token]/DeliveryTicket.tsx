@@ -8,7 +8,7 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 
 import { useEffect, useRef, useState } from 'react';
-import { Banknote, Camera, Check, Clock, CreditCard, History, Home, Link2, LogOut, MapPin, Moon, Navigation, Package, QrCode, Route, Store, UserRound, Wifi, WifiOff, X } from 'lucide-react';
+import { Banknote, Bell, Camera, Check, Clock, CreditCard, History, Home, Link2, LogOut, MapPin, Moon, Navigation, Package, QrCode, Route, Store, UserRound, Wifi, WifiOff, X } from 'lucide-react';
 import officialWordmark from '../../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../../assets/wingslab-wordmark.png';
 import DeliveryRouteMap from '../../../../components/DeliveryRouteMap';
@@ -25,6 +25,7 @@ import { driverAccountPhase } from '../../../../lib/driver-account-phase';
 import { driverReleaseCapability, getDriverDeliveryCountToday } from '../../../../lib/driver-delivery-account';
 import { getDriverProfile, logoutDriver, readDriverSession } from '../../../../lib/driver-session';
 import { useAvailableDeliveries } from '../../use-available-deliveries';
+import { useDriverPushNotifications } from '../../../../hooks/useDriverPushNotifications';
 import { driverLocationErrorMessage } from '../../../../lib/driver-location-message';
 import { nativeAllowSleep, nativeKeepAwake, setupAndroidBackButton } from '../../../../lib/native';
 import { DriverQrScanGate } from '../../../../lib/driver-qr-scan-gate';
@@ -145,7 +146,9 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
   const claimedToOpen = useRef<string | null>(null);
   const [claimConfirmation, setClaimConfirmation] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
-  const [assignmentNotice, setAssignmentNotice] = useState('');
+  const [assignmentNotice, setAssignmentNotice] = useState<{ count: number } | null>(null);
+  const [showOrderContents, setShowOrderContents] = useState(false);
+  const driverPush = useDriverPushNotifications(accountMode);
   const [releaseEnabled, setReleaseEnabled] = useState(false);
   const [releasableVersions, setReleasableVersions] = useState<Record<string, string>>({});
   const [releasePrompt, setReleasePrompt] = useState<{ id: string; version: string } | null>(null);
@@ -181,6 +184,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
     deliveriesRef.current = deliveries;
   }, [deliveries]);
   const [selectedToken, setSelectedToken] = useState<string | null>(null);
+  useEffect(() => { if (!selectedToken) setShowOrderContents(false); }, [selectedToken]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -447,7 +451,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
       if (document.visibilityState !== 'visible' || refreshing) return;
       refreshing = true;
       void dashboard.refresh({ background: true, onNewAssignments: count => {
-        setAssignmentNotice(count === 1 ? 'Nueva entrega asignada' : `${count} nuevas entregas asignadas`);
+        setAssignmentNotice({ count });
         try { void new Audio('/sounds/notifica-v2.mp3').play().catch(() => {}); } catch { /* El navegador puede bloquear el audio. */ }
       } }).finally(() => { refreshing = false; });
     };
@@ -1987,11 +1991,37 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
         {backExitToast}
         <DriverPullToRefresh disabled={accountBusy || submitting || adding || showAddModal || showConfirmModal || Boolean(releasePrompt)} onRefresh={loadAndSyncTicket} />
         {assignmentNotice && (
-          <div role="status" className={`fixed left-1/2 top-[calc(env(safe-area-inset-top)+4.5rem)] z-[70] flex w-[min(calc(100%-2rem),32rem)] -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-bold shadow-lg ${darkMode ? 'border-red-900 bg-red-950/95 text-red-200' : 'border-red-200 bg-red-50 text-red-700'}`}>
-            <span>{assignmentNotice}</span>
-            <button type="button" onClick={() => setAssignmentNotice('')} aria-label="Cerrar aviso" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl hover:bg-black/5 dark:hover:bg-white/5">
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 px-4 py-[max(1.25rem,env(safe-area-inset-top))] backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="driver-assignment-modal-title" aria-describedby="driver-assignment-modal-description" onClick={() => setAssignmentNotice(null)}>
+            <div className={`relative w-full max-w-sm overflow-hidden rounded-[28px] border shadow-[0_28px_90px_rgba(0,0,0,0.35)] ${darkMode ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-black/5 bg-white text-neutral-900'}`} onClick={event => event.stopPropagation()}>
+              <div className="relative overflow-hidden bg-[#bb0a0e] px-5 pb-5 pt-5 text-white">
+                <span className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/10" aria-hidden="true" />
+                <span className="pointer-events-none absolute -bottom-12 left-8 h-24 w-24 rounded-full bg-black/10" aria-hidden="true" />
+                <div className="relative flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/15 text-white" aria-hidden="true"><Package className="h-6 w-6" /></span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-white/75">WingsLab Reparto</p>
+                      <h2 id="driver-assignment-modal-title" className="mt-1 text-xl font-black leading-tight tracking-tight">
+                        {assignmentNotice.count === 1 ? 'Nueva entrega asignada' : `${assignmentNotice.count} nuevas entregas asignadas`}
+                      </h2>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setAssignmentNotice(null)} aria-label="Cerrar aviso" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15 text-white transition hover:bg-white/25 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <div className="p-5">
+                <p id="driver-assignment-modal-description" className={`text-sm leading-relaxed ${darkMode ? 'text-zinc-300' : 'text-neutral-600'}`}>
+                  {assignmentNotice.count === 1
+                    ? 'El restaurante te asignó un nuevo pedido. Revisa sus datos y comienza la entrega cuando estés listo.'
+                    : `El restaurante te asignó ${assignmentNotice.count} pedidos nuevos. Revisa cada entrega antes de salir.`}
+                </p>
+                <button type="button" autoFocus onClick={() => { setAssignmentNotice(null); setSection('inicio'); window.scrollTo({ top: 0 }); }} className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-red-700 px-4 text-sm font-bold text-white shadow-[0_8px_20px_-10px_rgba(185,28,28,0.8)] transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+                  Ver mis entregas
+                </button>
+              </div>
+            </div>
           </div>
         )}
         {releasePrompt && <ReleaseConfirmation busy={accountBusy} darkMode={darkMode} onCancel={() => setReleasePrompt(null)} onConfirm={() => {
@@ -2119,6 +2149,27 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                 </>
               )}
             </section>
+
+            {accountMode && driverPush.supported && !driverPush.isSubscribed && (
+              <section aria-label="Notificaciones de nuevos pedidos" className={`mt-3 flex items-center gap-3 rounded-[22px] border p-3.5 ${darkMode ? 'border-zinc-800 bg-zinc-900' : 'border-black/[0.06] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]'}`}>
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${driverPush.permission === 'denied' ? (darkMode ? 'bg-amber-950/40 text-amber-300' : 'bg-amber-50 text-amber-700') : (darkMode ? 'bg-red-950/40 text-red-300' : 'bg-red-50 text-red-700')}`} aria-hidden="true">
+                  <Bell className="h-[19px] w-[19px]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-xs font-extrabold ${textPrimary}`}>{driverPush.permission === 'denied' ? 'Notificaciones bloqueadas' : 'Activa los avisos de pedidos'}</p>
+                  <p className={`mt-0.5 text-[11px] leading-snug ${textSecondary}`}>
+                    {driverPush.permission === 'denied'
+                      ? 'Permite las notificaciones desde los ajustes del navegador para recibir pedidos asignados.'
+                      : driverPush.error || 'Recibe una notificación push cuando el restaurante te asigne un pedido.'}
+                  </p>
+                </div>
+                {driverPush.permission !== 'denied' && (
+                  <button type="button" disabled={driverPush.busy} onClick={() => void driverPush.subscribe()} className={`min-h-10 shrink-0 rounded-xl px-3.5 text-xs font-extrabold transition active:scale-95 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600 ${darkMode ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-red-700 text-white hover:bg-red-800'}`}>
+                    {driverPush.busy ? 'Activando…' : 'Activar'}
+                  </button>
+                )}
+              </section>
+            )}
 
             {accountMode && available.message && (
               <p role="status" className={`mt-3 rounded-2xl border px-4 py-3 text-sm font-medium ${darkMode ? 'border-amber-900/40 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
@@ -2798,6 +2849,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
   const addressObj = currentTicket.deliveryAddress;
   if (!addressObj) return <p className="text-sm text-neutral-500">Dirección no disponible</p>;
   const addressText = `${addressObj.street} ${addressObj.number}, ${addressObj.neighborhood}, ${addressObj.city}`;
+  const currentItemCount = (currentTicket.items || []).reduce((total, item) => total + (Number(item.quantity) || 0), 0);
 
   // Solo mostrar distancia con un GPS reciente del repartidor, nunca del restaurante.
   const hasFreshDriverPosition = driverPos && driverPositionAt !== null &&
@@ -3420,6 +3472,26 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
           </div>
         </div>
 
+        {/* ── CONTENIDO DEL PEDIDO ── */}
+        <button
+          type="button"
+          onClick={() => { triggerHaptic([30]); setShowOrderContents(true); }}
+          className={`mt-3 flex min-h-[68px] w-full items-center gap-3 rounded-[24px] border px-4 py-3 text-left shadow-[0_4px_24px_rgba(0,0,0,0.015)] transition active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600 ${cardBg} ${cardBorder}`}
+        >
+          <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${darkMode ? 'bg-red-400/10 text-red-300' : 'bg-red-50 text-red-700'}`} aria-hidden="true">
+            <Package className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block text-sm font-extrabold ${textPrimary}`}>Ver contenido del pedido</span>
+            <span className={`mt-0.5 block text-xs ${textSecondary}`}>
+              {currentItemCount > 0
+                ? `${currentItemCount} ${currentItemCount === 1 ? 'producto' : 'productos'} · Revisa qué lleva esta entrega`
+                : 'Consulta los productos de esta entrega'}
+            </span>
+          </span>
+          <span className={`text-lg ${textTertiary}`} aria-hidden="true">›</span>
+        </button>
+
         {/* ── MAPA DE NAVEGACIÓN IN-APP (lazy: no gasta datos hasta activarlo) ── */}
         {Boolean(addressObj.latitude && addressObj.longitude) && (
           <div className={`mt-3 overflow-hidden rounded-[28px] border shadow-[0_4px_24px_rgba(0,0,0,0.015)] ${cardBorder}`}>
@@ -3760,6 +3832,64 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
         )}
 
       </main>
+
+      {showOrderContents && (
+        <div className="fixed inset-0 z-[115] flex items-end justify-center bg-black/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="driver-order-contents-title" aria-describedby="driver-order-contents-description" onClick={() => setShowOrderContents(false)}>
+          <div className={`relative flex max-h-[min(88dvh,720px)] w-full max-w-md flex-col overflow-hidden rounded-[28px] border shadow-2xl ${darkMode ? 'border-zinc-700 bg-zinc-900 text-white' : 'border-black/5 bg-white text-neutral-900'}`} onClick={event => event.stopPropagation()}>
+            <div className={`shrink-0 border-b px-5 pb-4 pt-5 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${darkMode ? 'bg-red-400/10 text-red-300' : 'bg-red-50 text-red-700'}`} aria-hidden="true">
+                    <Package className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className={`text-[10px] font-extrabold uppercase tracking-[0.16em] ${darkMode ? 'text-red-400' : 'text-red-600'}`}>Contenido del pedido</p>
+                    <h2 id="driver-order-contents-title" className={`mt-1 text-lg font-black tracking-tight ${textPrimary}`}>
+                      {currentTicket.dailyCounter != null ? `Pedido #${String(currentTicket.dailyCounter).padStart(2, '0')}` : `Pedido ${currentTicket.orderReference.slice(-6)}`}
+                    </h2>
+                    <p id="driver-order-contents-description" className={`mt-1 text-xs ${textSecondary}`}>
+                      Para {fullCustomerName(currentTicket.customer)} · {currentItemCount} {currentItemCount === 1 ? 'producto' : 'productos'}
+                    </p>
+                  </div>
+                </div>
+                <button type="button" autoFocus onClick={() => setShowOrderContents(false)} aria-label="Cerrar contenido del pedido" className={`grid h-10 w-10 shrink-0 place-items-center rounded-full transition active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600 ${darkMode ? 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'}`}>
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-2">
+              {currentTicket.items?.length ? currentTicket.items.map((item, index) => (
+                <div key={item.id || `${item.product?.name || 'item'}-${index}`} className={`flex items-start gap-3 border-b py-3.5 last:border-0 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
+                  <span className={`grid h-10 min-w-10 shrink-0 place-items-center rounded-xl px-2 text-xs font-black ${darkMode ? 'bg-red-950/50 text-red-300' : 'bg-red-50 text-red-700'}`} aria-label={`Cantidad: ${item.quantity}`}>×{item.quantity}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className={`break-words text-sm font-extrabold leading-snug ${textPrimary}`}>{item.product?.name || 'Producto'}</p>
+                    {item.weightG ? <p className={`mt-0.5 text-xs ${textSecondary}`}>{item.weightG} g</p> : null}
+                    {item.options?.length > 0 && (
+                      <ul className={`mt-1.5 space-y-0.5 text-xs leading-relaxed ${textSecondary}`}>
+                        {item.options.map((option, optionIndex) => <li key={`${option.name}-${optionIndex}`}>• {option.name}</li>)}
+                      </ul>
+                    )}
+                    {item.specialInstructions && (
+                      <p className={`mt-2 rounded-xl border px-2.5 py-2 text-xs font-medium leading-relaxed ${darkMode ? 'border-amber-900/40 bg-amber-950/25 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                        Nota: {item.specialInstructions}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )) : (
+                <p className={`my-4 rounded-2xl border border-dashed px-4 py-6 text-center text-sm ${darkMode ? 'border-zinc-700 text-zinc-300' : 'border-neutral-200 text-neutral-500'}`}>
+                  No hay productos disponibles para este pedido.
+                </p>
+              )}
+            </div>
+            <div className={`shrink-0 border-t p-4 ${darkMode ? 'border-zinc-800' : 'border-neutral-100'}`}>
+              <button type="button" onClick={() => setShowOrderContents(false)} className="flex min-h-12 w-full items-center justify-center rounded-2xl bg-red-700 px-4 text-sm font-bold text-white transition hover:bg-red-800 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {navOpenFor === 'delivery' && addressObj.latitude && addressObj.longitude && (
         <DriverTurnByTurnOverlay

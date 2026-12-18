@@ -17,6 +17,7 @@ function isDriverDeliveryRoute(method: string, path: string): boolean {
   return (method === 'POST' && (path === '/wingslab/driver/delivery/claim' ||
     /^\/wingslab\/driver\/delivery\/orders\/[^/]+\/claim$/.test(path) ||
     /^\/wingslab\/driver\/delivery\/orders\/[^/]+\/(?:start|arrive|location|deliver|release)$/.test(path))) ||
+    (method === 'POST' && path === '/notifications/subscribe') ||
     (method === 'GET' && (path === '/wingslab/driver/delivery/available' || path === '/wingslab/driver/delivery/count-today' ||
       path === '/wingslab/driver/delivery/history' || path === '/wingslab/driver/delivery/release-capability' ||
       path === '/wingslab/driver/delivery/history/summary' ||

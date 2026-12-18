@@ -40,6 +40,7 @@ const TTL_BY_EVENT: Record<string, number> = {
   'order:new': 30 * MINUTE,
   'order:assigned': 30 * MINUTE,
   'new_chat_message': 10 * MINUTE,
+  'delivery:assigned': 15 * MINUTE,
 };
 
 const DEFAULT_TTL_MS = 30 * MINUTE;
