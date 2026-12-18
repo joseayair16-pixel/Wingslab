@@ -138,7 +138,7 @@ export function CustomerNavigation({ active, onHome, onAuthenticated, onLogout }
   }
   const days = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
   return <>
-    {navigating && <WingsLabLoading><button type="button" onClick={() => setNavigating(false)} className="absolute bottom-[max(2rem,env(safe-area-inset-bottom))] min-h-11 rounded-xl px-4 text-sm font-semibold text-neutral-900 underline dark:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-900 dark:focus-visible:outline-white">Volver</button></WingsLabLoading>}
+    {navigating && <WingsLabLoading><button type="button" onClick={() => setNavigating(false)} className="absolute bottom-[max(2rem,env(safe-area-inset-bottom))] min-h-11 rounded-xl px-4 text-sm font-semibold text-white underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Volver</button></WingsLabLoading>}
     <nav className="wl-bottom-nav wl-capsule-nav wl-customer-nav" aria-label="Navegación principal">
       <button type="button" aria-current={active === 'inicio' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('inicio')} onFocus={() => prefetchRoute('inicio')} onClick={() => navigate('inicio')}><Home aria-hidden="true" />Inicio</button>
       <button type="button" aria-current={active === 'pedidos' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('pedidos')} onFocus={() => prefetchRoute('pedidos')} onClick={() => navigate('pedidos')}><ReceiptText aria-hidden="true" />Pedidos</button>
