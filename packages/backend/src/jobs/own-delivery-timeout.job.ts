@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../config/database';
 import { emitNotification } from '../services/socket.service';
+import { sendPushNotification } from '../services/notification.service';
 import { enqueueCancellationRefunds } from '../services/order-cancellation-refunds';
 import { restoreStockForOrder } from '../services/stock.service';
 import { lockOwnDeliveryOrder } from '../services/own-delivery-lock';
@@ -85,6 +86,14 @@ export function startOwnDeliveryTimeoutJob(fastify: FastifyInstance) {
             status: 'CANCELLED',
             message: 'Tu pedido fue cancelado porque no se pudo completar la entrega.',
           });
+          await sendPushNotification(order.customer.userId, {
+            title: 'Pedido cancelado',
+            body: 'Tu pedido fue cancelado porque no se pudo completar la entrega. Si pagaste con tarjeta, revisa el estado del reembolso.',
+            icon: '/app-icon-192.png', badge: '/badge.png',
+            vibrate: [800, 200, 800], requireInteraction: true,
+            tag: `order-${order.id}`,
+            data: { orderId: order.id, event: 'order:cancelled', url: `/?orderId=${order.id}` },
+          }).catch(pushErr => logger.error(`[OwnDeliveryTimeout] Error al notificar cancelación al comensal ${order.customer.userId}:`, pushErr));
 
           logger.info(
             `[OwnDeliveryTimeout] Pedido ${order.orderReference} cancelado por reparto propio no completado en ${OWN_DELIVERY_CANCEL_HOURS}h.`

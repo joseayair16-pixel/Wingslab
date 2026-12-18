@@ -718,6 +718,14 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
                       orderId: updatedOrder.id,
                     }
                   );
+                  void sendPushNotification(updatedOrder.customer.user.id, {
+                    title: 'Repartidor asignado 🛵',
+                    body: `${assignResult.driver.user.name} ya está asignado a tu pedido.`,
+                    icon: '/app-icon-192.png', badge: '/badge.png',
+                    vibrate: [500, 200, 500], requireInteraction: false,
+                    tag: `order-${updatedOrder.id}`,
+                    data: { orderId: updatedOrder.id, event: 'order:driver-assigned', url: `/?orderId=${updatedOrder.id}` },
+                  }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar repartidor asignado al comensal ${updatedOrder.customer.user.id}`));
 
                   // Notify restaurant that driver was assigned
                   emitNotification(
@@ -1119,6 +1127,14 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             orderId: order.id,
           }
         );
+        void sendPushNotification(order.customer.user.id, {
+          title: 'Repartidor asignado 🛵',
+          body: `${order.driver.user.name} ya está asignado a tu pedido.`,
+          icon: '/app-icon-192.png', badge: '/badge.png',
+          vibrate: [500, 200, 500], requireInteraction: false,
+          tag: `order-${order.id}`,
+          data: { orderId: order.id, event: 'order:driver-assigned', url: `/?orderId=${order.id}` },
+        }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar repartidor asignado al comensal ${order.customer.user.id}`));
 
         return reply.send({
           success: true,
@@ -1261,6 +1277,14 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             orderId: updatedOrder.id,
           }
         );
+        void sendPushNotification(updatedOrder.customer.user.id, {
+          title: 'Estamos reasignando tu repartidor',
+          body: 'El repartidor anterior fue desvinculado. Buscaremos otro para tu entrega.',
+          icon: '/app-icon-192.png', badge: '/badge.png',
+          vibrate: [500, 200, 500], requireInteraction: false,
+          tag: `order-${updatedOrder.id}`,
+          data: { orderId: updatedOrder.id, event: 'order:driver-unassigned', url: `/?orderId=${updatedOrder.id}` },
+        }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar repartidor desvinculado al comensal ${updatedOrder.customer.user.id}`));
 
         // Notificar al repartidor que fue removido
         if (oldDriverUserId) {
@@ -1445,8 +1469,12 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           sendPushNotification(updatedOrder.customer.user.id, {
             title: '¡Pedido recogido! ✅',
             body: 'Gracias por tu compra. Que lo disfrutes.',
+            icon: '/app-icon-192.png',
+            badge: '/badge.png',
             vibrate: [300, 100, 300],
             requireInteraction: false,
+            tag: `order-${updatedOrder.id}`,
+            data: { orderId: updatedOrder.id, event: 'order:completed', url: `/?orderId=${updatedOrder.id}` },
           }).catch((pushErr) =>
             request.log.error({ err: pushErr }, `Fallo push "pedido recogido" al cliente ${updatedOrder.customer.user.id}`)
           );
@@ -1469,8 +1497,12 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             sendPushNotification(refreshedOrder.customer.user.id, {
               title: '🔄 Nuevo PIN de recolección',
               body: 'Tu PIN de recolección cambió. Consulta el nuevo PIN en la aplicación.',
+              icon: '/app-icon-192.png',
+              badge: '/badge.png',
               vibrate: [500, 250, 500],
               requireInteraction: true,
+              tag: `order-${refreshedOrder.id}`,
+              data: { orderId: refreshedOrder.id, event: 'order:pin-reset', url: `/?orderId=${refreshedOrder.id}` },
             }).catch((pushErr) =>
               request.log.error({ err: pushErr }, `Fallo push de PIN de recolección al cliente ${refreshedOrder.customer.user.id}`)
             );
@@ -1685,6 +1717,14 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             orderId: updatedOrder.id,
           }
         );
+        void sendPushNotification(updatedOrder.customer.user.id, {
+          title: '¡Tu pedido va en camino! 🛵',
+          body: `Tu pedido va en camino y será entregado por ${supportRestaurant.name}.`,
+          icon: '/app-icon-192.png', badge: '/badge.png',
+          vibrate: [500, 200, 500], requireInteraction: false,
+          tag: `order-${updatedOrder.id}`,
+          data: { orderId: updatedOrder.id, event: 'order:in-transit', url: `/?orderId=${updatedOrder.id}` },
+        }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar entrega en camino al comensal ${updatedOrder.customer.user.id}`));
 
         return reply.send({
           success: true,
@@ -1736,6 +1776,16 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
             orderId: params.data.id,
           }
         );
+        void sendPushNotification(customerUserId, {
+          title: parsed.data.approve ? 'Cancelación aprobada ✅' : 'Cancelación no aprobada',
+          body: parsed.data.approve
+            ? (parsed.data.note ? `Tu pedido fue cancelado. ${parsed.data.note}` : 'Tu pedido fue cancelado. Si pagaste con tarjeta, el reembolso se procesará automáticamente.')
+            : 'El restaurante no aprobó la cancelación. Tu pedido sigue en marcha.',
+          icon: '/app-icon-192.png', badge: '/badge.png',
+          vibrate: [800, 200, 800], requireInteraction: true,
+          tag: `order-${params.data.id}`,
+          data: { orderId: params.data.id, event, url: `/?orderId=${params.data.id}` },
+        }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar respuesta de cancelación al comensal ${customerUserId}`));
 
         // If driver was unassigned, notify them
         if (driverUserId && parsed.data.approve) {

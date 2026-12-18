@@ -56,7 +56,10 @@ export const setupNotificationSubscribers = (fastify: FastifyInstance) => {
         await sendPushNotification(order.customer.userId, {
           title: 'Actualización de tu pedido',
           body: `Tu pedido de ${order.restaurant.name} está ahora ${status}.`,
-          data: { orderId, status, url: `/?orderId=${orderId}` },
+          icon: '/app-icon-192.png', badge: '/badge.png',
+          vibrate: [300, 100, 300], requireInteraction: false,
+          tag: `order-${orderId}`,
+          data: { orderId, event: 'order_status_updated', status, url: `/?orderId=${orderId}` },
         });
       }
 
@@ -139,6 +142,14 @@ export const setupNotificationSubscribers = (fastify: FastifyInstance) => {
           orderId: order.id,
         }
       );
+      await sendPushNotification(order.customer.user.id, {
+        title: 'Repartidor asignado 🛵',
+        body: `${order.driver.user.name} ya está asignado a tu pedido.`,
+        icon: '/app-icon-192.png', badge: '/badge.png',
+        vibrate: [500, 200, 500], requireInteraction: false,
+        tag: `order-${order.id}`,
+        data: { orderId: order.id, event: 'order:driver-assigned', url: `/?orderId=${order.id}` },
+      }).catch(pushErr => logger.error('Error enviando push de repartidor asignado al comensal:', pushErr));
 
       // 3. Notify Restaurant
       emitNotification(

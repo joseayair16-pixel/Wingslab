@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   waitForNativeBridge,
   saveStoredPushEndpoint,
   finishPushRegistration,
+  readStoredSession,
+  requestJson,
 } from '@sadel/shared';
 import { getSubscriptionSecrets } from '../lib/subscriptionSecrets';
 import {
@@ -17,6 +19,8 @@ import { isAppleMobileBrowser } from '../lib/pushPlatform';
 
 
 const API_URL = '/api';
+const STORAGE_KEY = 'sadel.customer';
+const RECONCILE_RETRY_MS = 60_000;
 
 let cachedVapidKey: string | null = null;
 let vapidKeyPromise: Promise<string> | null = null;
@@ -27,7 +31,7 @@ async function fetchVapidKey(): Promise<string> {
 
   vapidKeyPromise = (async () => {
     try {
-      const res = await fetch(`${API_URL}/notifications/vapid-key`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`${API_URL}/notifications/vapid-key`, { signal: AbortSignal.timeout(5000), cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data?.configured !== true || typeof data.publicKey !== 'string' || !data.publicKey) {
         throw new Error('Las notificaciones push no están disponibles en este momento.');
@@ -106,11 +110,144 @@ export const usePushNotifications = () => {
   // silencio; la UI debe guiar a instalar en vez de intentar.
   const [needsIosInstall, setNeedsIosInstall] = useState(false);
 
+  const mountedRef = useRef(true);
+  const reconcileInFlightRef = useRef<Promise<boolean> | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+
   // Dentro del WebView de la app nativa NO existe web-push (service worker /
   // pushManager): las notificaciones van por FCM nativo. Este flag corta todo
   // el flujo web-push para no registrar suscripciones duplicadas en el mismo
   // dispositivo (FCM + web-push al mismo usuario).
   const isNative = typeof window !== 'undefined' && isNativePlatform();
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleReconcileRetry = useCallback((reconcile: () => Promise<unknown>) => {
+    if (typeof window === 'undefined' || retryTimerRef.current !== null) return;
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      if (!mountedRef.current || isNativePlatform() || Notification.permission !== 'granted') return;
+      if (!readStoredSession(STORAGE_KEY).token) return;
+      void reconcile().catch(() => {});
+    }, RECONCILE_RETRY_MS);
+  }, []);
+
+  const persistSecrets = useCallback(async (token?: string | null, endpointOverride?: string | null) => {
+    if (typeof window === 'undefined') return;
+    const nextToken = token || readStoredSession(STORAGE_KEY).token;
+    if (!nextToken) return;
+    // Si la sesión se cerró o cambió mientras se preparaba la suscripción,
+    // no restaurar secretos de una cuenta que ya no está activa.
+    if (readStoredSession(STORAGE_KEY).token !== nextToken) return;
+    try {
+      const vapidKey = await fetchVapidKey();
+      if (readStoredSession(STORAGE_KEY).token !== nextToken) return;
+      const existing = await getSubscriptionSecrets();
+      const endpoint = endpointOverride
+        || (existing && existing.token === nextToken ? existing.endpoint : undefined)
+        || window.localStorage.getItem(`${STORAGE_KEY}.push_endpoint`) || undefined;
+      if (readStoredSession(STORAGE_KEY).token !== nextToken) return;
+      await saveSubscriptionSecrets({ token: nextToken, vapidKey, ...(endpoint ? { endpoint } : {}) });
+    } catch {
+      // El fallo al persistir no debe romper la suscripción principal.
+    }
+  }, []);
+
+  /**
+   * Reconcilia la suscripción Web Push real del navegador con el backend.
+   * No pide permiso: solo actúa cuando el permiso ya está concedido. Se usa al
+   * montar, al volver a primer plano, al recuperar conexión, tras refresh de
+   * token y tras login/cambio de sesión. Si el permiso está concedido pero no
+   * existe suscripción (p. ej. se limpió), la crea automáticamente.
+   */
+  const reconcileWebPush = useCallback(async (tokenOverride?: string): Promise<boolean> => {
+    if (typeof window === 'undefined' || isNativePlatform() || !('serviceWorker' in navigator) || !('Notification' in window)) return false;
+    const session = readStoredSession(STORAGE_KEY);
+    const token = tokenOverride || session.token || '';
+    if (!token || Notification.permission !== 'granted' || getPushSupportIssue() || needsIosPwaInstall()) {
+      if (mountedRef.current) setIsSubscribed(false);
+      return false;
+    }
+
+    if (reconcileInFlightRef.current) return reconcileInFlightRef.current;
+    const task = (async () => {
+      try {
+        const registration = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>(resolve => window.setTimeout(() => resolve(null), 6000)),
+        ]);
+        if (!registration?.active) throw new Error('La aplicación todavía no está lista para activar las notificaciones.');
+
+        const publicKey = await fetchVapidKey();
+        let subscription = await registration.pushManager.getSubscription();
+        if (subscription && !subscriptionUsesVapidKey(subscription, publicKey)) {
+          try { await subscription.unsubscribe(); } catch { /* noop */ }
+          subscription = null;
+        }
+        if (!subscription) {
+          try {
+            subscription = await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(publicKey),
+            });
+          } catch (subscribeError: any) {
+            if (subscribeError?.name !== 'InvalidStateError') throw subscribeError;
+            const stale = await registration.pushManager.getSubscription();
+            if (stale) { try { await stale.unsubscribe(); } catch { /* noop */ } }
+            subscription = await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(publicKey),
+            });
+          }
+        }
+        if (!subscription) throw new Error('No se pudo crear la suscripción de notificaciones.');
+
+        // Guardar token/VAPID/endpoint ANTES de reportar al backend: si el POST
+        // falla (red o 401), el service worker ya puede reintentar la
+        // suscripción y rotarla en segundo plano sin perder la sesión.
+        await persistSecrets(token, subscription.endpoint);
+        await sendSubscriptionToBackend(subscription, token, persistSecrets);
+        clearRetryTimer();
+        if (mountedRef.current) {
+          setPermissionDenied(false);
+          setIsSubscribed(true);
+        }
+        return true;
+      } catch (error) {
+        if (mountedRef.current) {
+          if ('Notification' in window) setPermissionDenied(Notification.permission === 'denied');
+          setIsSubscribed(false);
+        }
+        if (typeof window !== 'undefined' && readStoredSession(STORAGE_KEY).token && Notification.permission === 'granted') {
+          // Sin tokenOverride: si la sesión rotó mientras tanto, el reintento
+          // debe usar la sesión vigente, no la credencial anterior.
+          scheduleReconcileRetry(() => reconcileWebPush());
+        }
+        if (process.env.NODE_ENV !== 'production') {
+          console.error('Error al reconciliar notificaciones push:', error);
+        }
+        throw error;
+      } finally {
+        reconcileInFlightRef.current = null;
+      }
+    })();
+
+    reconcileInFlightRef.current = task;
+    return task;
+  }, [clearRetryTimer, persistSecrets, scheduleReconcileRetry]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearRetryTimer();
+    };
+  }, [clearRetryTimer]);
 
   useEffect(() => {
     // El bridge de Capacitor se inyecta en el WebView y puede llegar DESPUÉS
@@ -143,52 +280,74 @@ export const usePushNotifications = () => {
         return;
       }
       setPermissionDenied(Notification.permission === 'denied');
-
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.ready
-          .then((registration) => registration.pushManager.getSubscription())
-          .then(async (sub) => {
-            if (cancelled) return;
-            if (Notification.permission !== 'granted' || !sub || !localStorage.getItem('sadel.customer.token')) {
-              setIsSubscribed(false);
-              return;
-            }
-            // Reconcile with the server: a local endpoint alone does not prove
-            // that this account is still registered after logout or DB changes.
-            await sendSubscriptionToBackend(sub);
-            // El service worker necesita el JWT y la VAPID vigentes para
-            // re-suscribirse solo si el navegador rota el endpoint.
-            await persistSecrets();
-            if (!cancelled) setIsSubscribed(true);
-          })
-          .catch(() => {
-            if (cancelled) return;
-            setIsSubscribed(false);
-          });
+      if (Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token && !getPushSupportIssue() && !needsIosPwaInstall()) {
+        void reconcileWebPush().catch(() => {});
+      } else {
+        setIsSubscribed(false);
       }
     };
 
     void waitForNativeBridge({ isReady: () => isNativePlatform() }).then((bridgeReady) => {
       if (cancelled) return;
-      if (bridgeReady) detectNative();
+      if (bridgeReady || isNativePlatform()) detectNative();
       else detectWeb();
     });
 
-    // Si la app vuelve del segundo plano, el bridge pudo inyectarse más tarde:
-    // se corrige el canal antes de asumir que es una web normal.
     const onVisible = () => {
-      if (!cancelled && document.visibilityState === 'visible' && isNativePlatform()) {
-        detectNative();
+      if (cancelled || document.visibilityState !== 'visible') return;
+      if (isNativePlatform()) detectNative();
+      else if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
+        void reconcileWebPush().catch(() => {});
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+    const onOnline = () => {
+      if (cancelled || isNativePlatform()) return;
+      if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
+        void reconcileWebPush().catch(() => {});
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && !cancelled && !isNativePlatform() && 'Notification' in window &&
+          Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
+        void reconcileWebPush().catch(() => {});
+      }
+    };
+    const onSessionChanged = () => {
+      if (cancelled || isNativePlatform()) return;
+      if ('Notification' in window) setPermissionDenied(Notification.permission === 'denied');
+      if (!readStoredSession(STORAGE_KEY).token) {
+        clearRetryTimer();
+        setIsSubscribed(false);
+        return;
+      }
+      if ('Notification' in window && Notification.permission === 'granted' && !getPushSupportIssue() && !needsIosPwaInstall()) {
+        void reconcileWebPush().catch(() => {});
+      } else {
+        setIsSubscribed(false);
+      }
+    };
+    const onPushReconcile = () => {
+      if (cancelled || isNativePlatform()) return;
+      if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
+        void reconcileWebPush().catch(() => {});
+      }
+    };
 
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('sadel:session-changed', onSessionChanged);
+    window.addEventListener('sadel:push-reconcile', onPushReconcile);
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('sadel:session-changed', onSessionChanged);
+      window.removeEventListener('sadel:push-reconcile', onPushReconcile);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reconcileWebPush]);
 
   const subscribe = useCallback(async (tokenOverride?: string) => {
     try {
@@ -203,7 +362,7 @@ export const usePushNotifications = () => {
           throw new Error('Permiso de notificación no concedido');
         }
 
-        const token = tokenOverride || localStorage.getItem('sadel.customer.token') || '';
+        const token = tokenOverride || readStoredSession(STORAGE_KEY).token || '';
         const result = await registerNativePush(API_URL, token);
         if (result.ok) {
           setIsSubscribed(true);
@@ -237,62 +396,7 @@ export const usePushNotifications = () => {
         throw new Error('Permite las notificaciones en los ajustes del navegador para activar los avisos.');
       }
 
-
-      // El registro del layout puede estar todavía instalando. Esperarlo
-      // brevemente evita pedir el permiso y fallar justo después.
-      const registration = await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise<null>(resolve => window.setTimeout(() => resolve(null), 6000)),
-      ]);
-      if (!registration?.active) throw new Error('La aplicación todavía no está lista para activar las notificaciones. Inténtalo de nuevo en unos segundos.');
-
-      // ROBUSTEZ: si ya existe una suscripción válida se REUTILIZA tal cual.
-      // Nunca se desuscribe una sub válida para re-crearla: eso mata las push
-      // (sobre todo en iOS) si la recreación falla a mitad.
-      const existingSub = await registration.pushManager.getSubscription();
-      if (existingSub) {
-        await sendSubscriptionToBackend(existingSub, tokenOverride);
-        setIsSubscribed(true);
-        await persistSecrets(tokenOverride ?? null);
-        return;
-      }
-
-      const publicKey = await fetchVapidKey();
-
-      let sub: PushSubscription | null = null;
-      let attempts = 0;
-      while (!sub && attempts < 3) {
-        try {
-          sub = await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(publicKey),
-          });
-        } catch (subscribeError: any) {
-          attempts++;
-          // AbortError: transitorio en iOS, se reintenta.
-          // InvalidStateError: la clave VAPID cambió y la sub vieja quedó huérfana;
-          // solo en ese caso (y no antes) se limpia y se vuelve a intentar.
-          if (subscribeError?.name === 'InvalidStateError') {
-            const stale = await registration.pushManager.getSubscription();
-            if (stale) {
-              try { await stale.unsubscribe(); } catch { /* noop */ }
-            }
-            await new Promise((r) => setTimeout(r, 500));
-            continue;
-          }
-          if (subscribeError?.name === 'AbortError' && attempts < 3) {
-            await new Promise((r) => setTimeout(r, 1000 * attempts));
-            continue;
-          }
-          throw subscribeError;
-        }
-      }
-      if (!sub) throw new Error('No se pudo crear la suscripción de notificaciones.');
-
-      await sendSubscriptionToBackend(sub, tokenOverride);
-      setIsSubscribed(true);
-      await persistSecrets(tokenOverride ?? null);
-
+      await reconcileWebPush(tokenOverride);
     } catch (error: any) {
       if (typeof window !== 'undefined' && 'Notification' in window) {
         setPermissionDenied(Notification.permission === 'denied');
@@ -304,7 +408,7 @@ export const usePushNotifications = () => {
       }
       throw error;
     }
-  }, []);
+  }, [reconcileWebPush]);
 
   // Cuando el navegador rota la suscripción push (pushsubscriptionchange), el service
   // worker nos avisa para volver a suscribirnos con un endpoint nuevo. El permiso ya
@@ -316,44 +420,53 @@ export const usePushNotifications = () => {
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED' &&
           !isNativePlatform() && window.Notification?.permission === 'granted' &&
-          localStorage.getItem('sadel.customer.token')) {
-        subscribe().catch(() => {});
+          readStoredSession(STORAGE_KEY).token) {
+        void reconcileWebPush().catch(() => {});
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [isNative, subscribe]);
-
-  useEffect(() => {
-    const reconcile = () => { void subscribe().catch(() => {}); };
-    window.addEventListener('sadel:push-reconcile', reconcile);
-    return () => window.removeEventListener('sadel:push-reconcile', reconcile);
-  }, [subscribe]);
+  }, [isNative, reconcileWebPush]);
 
   // Un refresh silencioso del JWT cambia la credencial con la que el service
-  // worker reportaría una rotación de suscripción. Si no se actualiza, el SW
-  // sigue usando el token viejo y el backend responde 401; el re-registro muere.
+  // worker reportaría una rotación de suscripción. Actualizamos los secretos y
+  // reconciliamos la suscripción con el token nuevo.
   useEffect(() => {
     if (isNative) return;
     const onTokenRefreshed = (event: Event) => {
       const nextToken = (event as CustomEvent<string>).detail;
-      if (!nextToken) return;
+      if (!nextToken || typeof window === 'undefined') return;
       void (async () => {
-        const secrets = await getSubscriptionSecrets();
-        if (secrets?.token === nextToken) return;
         await persistSecrets(nextToken);
         if (window.Notification?.permission === 'granted' &&
-            localStorage.getItem('sadel.customer.token') === nextToken) {
-          await subscribe(nextToken).catch(() => {});
+            readStoredSession(STORAGE_KEY).token === nextToken) {
+          await reconcileWebPush(nextToken).catch(() => {});
         }
       })();
     };
     window.addEventListener('sadel:token-refreshed', onTokenRefreshed);
     return () => window.removeEventListener('sadel:token-refreshed', onTokenRefreshed);
-  }, [isNative, subscribe]);
+  }, [isNative, persistSecrets, reconcileWebPush]);
 
   return { isSubscribed, pushSupportIssue, needsIosInstall, permissionDenied, subscribe };
 };
+
+function subscriptionUsesVapidKey(subscription: PushSubscription, publicKey: string): boolean {
+  try {
+    const options = subscription.options as PushSubscriptionOptions & { applicationServerKey?: ArrayBuffer | null };
+    const currentKey = options.applicationServerKey;
+    if (!currentKey) return true;
+    const expected = urlBase64ToUint8Array(publicKey);
+    const actual = new Uint8Array(currentKey);
+    if (actual.length !== expected.length) return false;
+    for (let index = 0; index < actual.length; index += 1) {
+      if (actual[index] !== expected[index]) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -366,51 +479,58 @@ function urlBase64ToUint8Array(base64String: string) {
   return outputArray;
 }
 
-async function sendSubscriptionToBackend(subscription: PushSubscription, tokenOverride?: string) {
+async function sendSubscriptionToBackend(
+  subscription: PushSubscription,
+  tokenOverride?: string,
+  persistSecrets?: (token?: string | null, endpoint?: string | null) => Promise<void>,
+) {
   const keys = subscription.toJSON().keys;
   if (!keys?.p256dh || !keys.auth) throw new Error('La suscripción de este dispositivo no es válida.');
 
-  const token = tokenOverride || (typeof window !== 'undefined' ? localStorage.getItem('sadel.customer.token') : null);
+  const token = tokenOverride || (typeof window !== 'undefined' ? readStoredSession(STORAGE_KEY).token : '');
   if (!token) throw new Error('Inicia sesión para activar las notificaciones.');
+  const sessionId = typeof window !== 'undefined' ? window.localStorage.getItem(`${STORAGE_KEY}.sessionId`) : null;
 
-  const response = await fetch(`${API_URL}/notifications/subscribe`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(8000),
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
+  // requestJson renueva el access token ante un 401 usando el refresh
+  // coordinado de la app; así una suscripción no se pierde por un JWT vencido.
+  const result = await requestJson<{ success: boolean; data?: { bindingId?: string } }>({
+    apiBase: API_URL,
+    path: '/notifications/subscribe',
+    token,
+    options: {
+      method: 'POST',
+      body: JSON.stringify({
+        endpoint: subscription.endpoint,
+        keys: { p256dh: keys.p256dh, auth: keys.auth },
+      }),
     },
-    body: JSON.stringify({
-      endpoint: subscription.endpoint,
-      keys: {
-        p256dh: keys.p256dh,
-        auth: keys.auth,
-      },
-    }),
+    timeoutMs: 8000,
+    retry: { attempts: 1, backoffMs: 500 },
   });
 
-  if (!response.ok) {
-    throw new Error('Fallo al guardar la suscripción en el backend');
+  const bindingId = result?.data?.bindingId;
+  if (typeof bindingId !== 'string' || !bindingId) {
+    throw new Error('El servidor no confirmó la suscripción de notificaciones.');
   }
-
-  const result = await response.json();
-  if (!await finishPushRegistration({ apiBase: API_URL, prefix: 'sadel.customer', kind: 'web', identifier: subscription.endpoint, authToken: token, bindingId: result.bindingId })) {
+  const launchToken = typeof window !== 'undefined' ? readStoredSession(STORAGE_KEY).token : '';
+  if (!launchToken) throw new Error('Inicia sesión para activar las notificaciones.');
+  const isSessionCurrent = () => {
+    if (typeof window === 'undefined') return false;
+    const currentToken = readStoredSession(STORAGE_KEY).token;
+    const currentSession = window.localStorage.getItem(`${STORAGE_KEY}.sessionId`);
+    return Boolean(currentToken) && (sessionId ? currentSession === sessionId : currentToken === launchToken);
+  };
+  if (!await finishPushRegistration({
+    apiBase: API_URL, prefix: STORAGE_KEY, kind: 'web', identifier: subscription.endpoint,
+    authToken: launchToken, bindingId, isSessionCurrent,
+  })) {
     throw new Error('La sesión cambió durante el registro de notificaciones.');
   }
-  saveStoredPushEndpoint('sadel.customer', subscription.endpoint);
-}
-
-// Guarda en IndexedDB el token y la VAPID public key para que el service worker
-// pueda re-suscribirse por sí solo en pushsubscriptionchange, aunque la app esté
-// cerrada. fetchVapidKey está cachead a nivel de módulo, así que esto es barato
-// después del primer llamado.
-async function persistSecrets(token?: string | null) {
-  const t = token || (typeof window !== 'undefined' ? localStorage.getItem('sadel.customer.token') : null);
-  if (!t) return;
-  try {
-    const vapidKey = await fetchVapidKey();
-    await saveSubscriptionSecrets({ token: t, vapidKey });
-  } catch {
-    // El fallo al persistir no debe romper la suscripción principal.
+  saveStoredPushEndpoint(STORAGE_KEY, subscription.endpoint);
+  if (persistSecrets) await persistSecrets(launchToken, subscription.endpoint);
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker.ready.then(registration => {
+      registration.active?.postMessage({ type: 'CLEAR_PENDING_SUBSCRIPTION', endpoint: subscription.endpoint });
+    }).catch(() => {});
   }
 }

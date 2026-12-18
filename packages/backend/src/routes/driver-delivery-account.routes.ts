@@ -343,13 +343,18 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
           ...(action === 'location' ? { latitude: order.lastDriverLatitude, longitude: order.lastDriverLongitude } : {}) };
         emitNotification(fastify.io, order.customer.user.id, 'CUSTOMER', event, payload, { orderId: order.id });
         emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', event, payload, { orderId: order.id });
-        if (action === 'deliver') {
+        if (action !== 'location') {
+          const content = action === 'deliver'
+            ? { title: '¡Pedido entregado!', body: 'Gracias por elegir WingsLab. ¡Que disfrutes tu pedido!', vibrate: [800, 200, 800], requireInteraction: true }
+            : action === 'start'
+              ? { title: '¡Tu pedido va en camino! 🛵', body: 'Tu pedido ya salió del restaurante y va en camino a tu domicilio.', vibrate: [500, 200, 500], requireInteraction: false }
+              : { title: '¡Tu repartidor ha llegado! 🛵', body: 'El repartidor ya está en tu domicilio con tu pedido. ¡Sal a recibirlo!', vibrate: [500, 200, 500], requireInteraction: true };
           void sendPushNotification(order.customer.user.id, {
-            title: '¡Pedido entregado!',
-            body: 'Gracias por elegir WingsLab. ¡Que disfrutes tu pedido!',
+            ...content,
             icon: '/app-icon-192.png', badge: '/badge.png',
+            tag: `order-${order.id}`,
             data: { orderId: order.id, event, url: `/?orderId=${order.id}` },
-          }).catch(err => fastify.log.error({ err, orderId: order.id }, 'No se pudo enviar el push de entrega'));
+          }).catch(err => fastify.log.error({ err, orderId: order.id, action }, 'No se pudo enviar el push de estado al comensal'));
         }
       }
       return reply.send({ success: true, data: { id: result.order.id, status: result.order.status, paymentStatus: result.order.paymentStatus } });

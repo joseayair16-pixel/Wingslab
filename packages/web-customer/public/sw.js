@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v26';
+const CACHE_NAME = 'wingslab-customer-v27';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
@@ -36,6 +36,7 @@ self.addEventListener('activate', function (event) {
   event.waitUntil(
     Promise.all([
       clients.claim(),
+      flushPendingSubscription().catch(function () {}),
       caches.keys().then(function (cacheNames) {
         return Promise.all(
           cacheNames.map(function (cacheName) {
@@ -51,40 +52,59 @@ self.addEventListener('activate', function (event) {
   );
 });
 
+function showPushNotification(data) {
+  const title = typeof data.title === 'string' && data.title.trim() ? data.title : 'Notificación de WingsLab';
+  const payloadData = Object.assign({}, data.data && typeof data.data === 'object' ? data.data : {});
+  const orderId = typeof payloadData.orderId === 'string' ? payloadData.orderId : '';
+  if (orderId && !payloadData.url) {
+    payloadData.url = '/?orderId=' + encodeURIComponent(orderId);
+  }
+  const options = {
+    body: typeof data.body === 'string' && data.body ? data.body : 'Tienes un nuevo mensaje sobre tu pedido.',
+    icon: notificationImage(data.icon),
+    badge: notificationImage(data.badge),
+    vibrate: Array.isArray(data.vibrate) && data.vibrate.length ? data.vibrate : [500, 250, 500, 250, 500],
+    requireInteraction: data.requireInteraction === true,
+    data: payloadData,
+    timestamp: Date.now(),
+  };
+  if (typeof data.silent === 'boolean') options.silent = data.silent;
+  if (data.tag) {
+    options.tag = String(data.tag);
+    // Si el aviso reemplaza a otro del mismo pedido, vuelve a alertar.
+    options.renotify = data.renotify !== false;
+  }
+  return self.registration.showNotification(title, options).catch(function (error) {
+    const minimal = {
+      body: options.body,
+      data: options.data,
+      tag: options.tag,
+      renotify: options.renotify,
+      requireInteraction: options.requireInteraction,
+      vibrate: options.vibrate,
+      timestamp: options.timestamp,
+    };
+    return self.registration.showNotification(title, minimal).catch(function (fallbackError) {
+      console.error('[SW] No se pudo mostrar la notificación push', error, fallbackError);
+    });
+  });
+}
+
 self.addEventListener('push', function (event) {
-  let data;
+  // Cada despertar push es una oportunidad para reportar una suscripción que
+  // haya quedado pendiente tras una rotación con error de red/sesión.
+  const syncPending = flushPendingSubscription().catch(function () {});
+  let data = {};
   try {
     data = event.data ? event.data.json() : {};
   } catch (e) {
     data = {};
   }
-
-  const title = data.title || 'Notificación de WingsLab';
-  const options = {
-    body: data.body || 'Tienes un nuevo mensaje sobre tu pedido.',
-    icon: notificationImage(data.icon),
-    badge: notificationImage(data.badge),
-    vibrate: data.vibrate || [500, 250, 500, 250, 500],
-    sound: data.sound || undefined,
-    requireInteraction: data.requireInteraction !== undefined ? data.requireInteraction : true,
-    data: data.data || {},
-  };
-
-  if (data.tag) {
-    options.tag = data.tag;
+  if (data && data.data && data.data.probe === true) {
+    event.waitUntil(syncPending);
+    return;
   }
-
-  event.waitUntil(
-    self.registration.showNotification(title, options).catch(function () {
-      if (options.icon) {
-        delete options.icon;
-      }
-      if (options.badge) {
-        delete options.badge;
-      }
-      return self.registration.showNotification(title, options).catch(function () {});
-    })
-  );
+  event.waitUntil(Promise.all([showPushNotification(data), syncPending]));
 });
 
 function notificationImage(value) {
@@ -115,39 +135,46 @@ self.addEventListener('notificationclick', function (event) {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async function (windowClients) {
-      let matchingClient = null;
-
-      for (let i = 0; i < windowClients.length; i++) {
-        const windowClient = windowClients[i];
-        if (new URL(windowClient.url).origin === self.location.origin) {
-          matchingClient = windowClient;
-          break;
-        }
-      }
+      const sameOrigin = windowClients.filter(function (client) {
+        try { return new URL(client.url).origin === self.location.origin; } catch { return false; }
+      });
+      // La PWA del comensal y la del repartidor comparten origen; preferir una
+      // ventana del comensal (fuera de /reparto/) al abrir una notificación.
+      let matchingClient = sameOrigin.find(function (client) {
+        try { return !new URL(client.url).pathname.startsWith('/reparto'); } catch { return false; }
+      }) || sameOrigin[0] || null;
 
       if (matchingClient) {
-        matchingClient.postMessage({
-          type: 'NOTIFICATION_CLICK',
-          orderId: data.orderId,
-          url: data.url,
-        });
+        try {
+          matchingClient.postMessage({
+            type: 'NOTIFICATION_CLICK',
+            orderId: data.orderId,
+            url: data.url,
+          });
+        } catch {}
+        if ('focus' in matchingClient) {
+          try { await matchingClient.focus(); } catch {}
+        }
         if ('navigate' in matchingClient && matchingClient.url !== urlToOpen) {
           try {
-            matchingClient = await matchingClient.navigate(urlToOpen) || matchingClient;
-          } catch { return clients.openWindow(urlToOpen); }
+            const navigated = await matchingClient.navigate(urlToOpen);
+            if (navigated) matchingClient = navigated;
+          } catch {
+            return clients.openWindow(urlToOpen);
+          }
         }
-        return matchingClient.focus();
-      } else {
-        return clients.openWindow(urlToOpen);
+        return matchingClient.focus ? matchingClient.focus().catch(function () {}) : matchingClient;
       }
+      return clients.openWindow(urlToOpen);
     })
   );
 });
 
 // ---------- Re-suscripción push auto-gestionada por el SW ----------
 // Cuando iOS/Android rota o expira la suscripción (pushsubscriptionchange), el SW
-// se re-suscribe por sí mismo y notifica al backend, SIN depender de que haya una
-// pestaña de la app abierta (si la hay, además avisa para sincronizar la UI).
+// se re-suscribe por sí mismo y notifica al backend, SIN depender de que haya
+// una pestaña de la app abierta. Si la red o la sesión fallan, deja la
+// suscripción pendiente para reintentarla en el siguiente despertar.
 
 function openSecretsDb() {
   return new Promise(function (resolve, reject) {
@@ -180,6 +207,97 @@ function readSecrets() {
   }).catch(function () { return null; });
 }
 
+function readSecretKey(key) {
+  return openSecretsDb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction('secrets', 'readonly');
+      var req = tx.objectStore('secrets').get(key);
+      req.onsuccess = function () {
+        db.close();
+        resolve(req.result || null);
+      };
+      req.onerror = function () {
+        db.close();
+        reject(req.error);
+      };
+    });
+  }).catch(function () { return null; });
+}
+
+function deleteSecretKey(key) {
+  return openSecretsDb().then(function (db) {
+    return new Promise(function (resolve) {
+      var tx = db.transaction('secrets', 'readwrite');
+      tx.objectStore('secrets').delete(key);
+      tx.oncomplete = function () { db.close(); resolve(); };
+      tx.onerror = tx.onabort = function () { db.close(); resolve(); };
+    });
+  }).catch(function () {});
+}
+
+function savePendingSubscription(subscription, expectedToken) {
+  var body = serializeSubscription(subscription);
+  if (!body) return Promise.resolve();
+  return readSecrets().then(function (current) {
+    // Si la sesión cambió o se cerró mientras se intentaba reportar, no
+    // guardamos una suscripción de la cuenta anterior.
+    if (expectedToken && (!current || current.token !== expectedToken)) return;
+    return openSecretsDb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction('secrets', 'readwrite');
+        var store = tx.objectStore('secrets');
+        var read = store.get('push');
+        read.onsuccess = function () {
+          if (read.result && read.result.token === current.token) {
+            store.put({ endpoint: body.endpoint, keys: body.keys, pendingAt: Date.now() }, 'pending-subscription');
+          }
+        };
+        tx.oncomplete = function () { db.close(); resolve(); };
+        tx.onerror = tx.onabort = function () { db.close(); resolve(); };
+      });
+    }).catch(function () {});
+  }).catch(function () {});
+}
+
+function updateStoredEndpoint(endpoint) {
+  return openSecretsDb().then(function (db) {
+    return new Promise(function (resolve) {
+      var tx = db.transaction('secrets', 'readwrite');
+      var store = tx.objectStore('secrets');
+      var read = store.get('push');
+      read.onsuccess = function () {
+        if (read.result && read.result.token) store.put(Object.assign({}, read.result, { endpoint: endpoint }), 'push');
+      };
+      tx.oncomplete = function () { db.close(); resolve(); };
+      tx.onerror = tx.onabort = function () { db.close(); resolve(); };
+    });
+  }).catch(function () {});
+}
+
+async function clearPendingSubscriptionIfMatches(endpoint) {
+  const pending = await readSecretKey('pending-subscription');
+  if (!pending) return;
+  if (!endpoint || pending.endpoint === endpoint) {
+    await deleteSecretKey('pending-subscription');
+  }
+}
+
+async function flushPendingSubscription() {
+  const pending = await readSecretKey('pending-subscription');
+  if (!pending || !pending.endpoint || !pending.keys) return false;
+  const secrets = await readSecrets();
+  if (!secrets || !secrets.token) return false;
+  const body = { endpoint: pending.endpoint, keys: pending.keys };
+  const ok = await reportSubscriptionToBackend({ endpoint: pending.endpoint, toJSON: function () { return { keys: pending.keys }; } }, secrets.token, body);
+  if (ok) {
+    await clearPendingSubscriptionIfMatches(pending.endpoint);
+    return true;
+  }
+  // Si el token expiró (401), conservamos el pendiente para que la página lo
+  // resuelva al abrirse con un token renovado; nunca descartamos el endpoint.
+  return false;
+}
+
 function urlBase64ToUint8Array(base64String) {
   var padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -202,7 +320,7 @@ function notifyOpenClients() {
 }
 
 function serializeSubscription(subscription) {
-  var keys = subscription.toJSON().keys;
+  var keys = subscription && typeof subscription.toJSON === 'function' ? subscription.toJSON().keys : null;
   if (!keys) return null;
   return {
     endpoint: subscription.endpoint,
@@ -210,8 +328,8 @@ function serializeSubscription(subscription) {
   };
 }
 
-async function reportSubscriptionToBackend(subscription, token) {
-  var body = serializeSubscription(subscription);
+async function reportSubscriptionToBackend(subscription, token, serializedBody) {
+  var body = serializedBody || serializeSubscription(subscription);
   if (!body || !token) return false;
   for (var attempt = 0; attempt < 3; attempt++) {
     // El usuario pudo cerrar sesión o cambiar de cuenta durante la espera.
@@ -233,7 +351,12 @@ async function reportSubscriptionToBackend(subscription, token) {
         // Commit only while the same session is still present. The logout
         // transaction atomically removes both secrets and this binding.
         var saved = await rememberWorkerBinding(token, subscription.endpoint, result.bindingId);
-        if (!saved) await flushWorkerUnpairs();
+        if (saved) {
+          await updateStoredEndpoint(subscription.endpoint);
+          await clearPendingSubscriptionIfMatches(subscription.endpoint);
+        } else {
+          await flushWorkerUnpairs();
+        }
         return saved;
       }
       if (response.status !== 429 && response.status < 500) return false;
@@ -304,10 +427,17 @@ async function flushWorkerUnpairs() {
 }
 
 self.addEventListener('message', function (event) {
-  if (event.data && event.data.type === 'FLUSH_PUSH_UNPAIRS') event.waitUntil(flushWorkerUnpairs());
+  if (!event.data) return;
+  if (event.data.type === 'FLUSH_PUSH_UNPAIRS') {
+    event.waitUntil(Promise.all([flushWorkerUnpairs(), flushPendingSubscription().catch(function () {})]));
+  } else if (event.data.type === 'FLUSH_PUSH_QUEUE') {
+    event.waitUntil(flushPendingSubscription().catch(function () {}));
+  } else if (event.data.type === 'CLEAR_PENDING_SUBSCRIPTION') {
+    event.waitUntil(clearPendingSubscriptionIfMatches(event.data.endpoint));
+  }
 });
 
-function resubscribeInServiceWorker(attempts) {
+function resubscribeInServiceWorker(attempts, providedSubscription) {
   attempts = attempts || 0;
   return readSecrets().then(function (secrets) {
     // Sin secrets no hay forma de re-suscribir ni reportar al backend estando
@@ -321,14 +451,23 @@ function resubscribeInServiceWorker(attempts) {
       options.applicationServerKey = urlBase64ToUint8Array(secrets.vapidKey);
     }
     function syncRotatedSubscription(newSubscription) {
-      return reportSubscriptionToBackend(newSubscription, secrets.token).then(notifyOpenClients);
+      if (!newSubscription) return notifyOpenClients();
+      return reportSubscriptionToBackend(newSubscription, secrets.token).then(function (reported) {
+        if (!reported) return savePendingSubscription(newSubscription, secrets.token).then(notifyOpenClients);
+        return notifyOpenClients();
+      });
     }
+    if (providedSubscription) return syncRotatedSubscription(providedSubscription);
     return self.registration.pushManager.subscribe(options)
       .then(syncRotatedSubscription)
       .catch(function (err) {
+        if (err && err.name === 'NotAllowedError') {
+          // Permiso revocado: no insistir en segundo plano.
+          return notifyOpenClients();
+        }
         // InvalidStateError: la sub vieja quedó huérfana y hay que limpiarla
         // antes de poder crear la nueva. Tras limpiarla, re-suscribimos y
-        // reportamos al backend (no abandonar sin su uscripción).
+        // reportamos al backend (no abandonar sin su suscripción).
         if (err && err.name === 'InvalidStateError') {
           return self.registration.pushManager.getSubscription()
             .then(function (stale) {
@@ -356,7 +495,7 @@ function resubscribeInServiceWorker(attempts) {
 }
 
 self.addEventListener('pushsubscriptionchange', function (event) {
-  event.waitUntil(resubscribeInServiceWorker(0));
+  event.waitUntil(resubscribeInServiceWorker(0, event.newSubscription || null));
 });
 
 

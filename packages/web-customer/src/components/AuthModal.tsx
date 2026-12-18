@@ -201,6 +201,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         replaceRefreshToken: true,
         user: payload.data.user,
       });
+      window.dispatchEvent(new Event('sadel:session-changed'));
 
       beginWelcome('login', payload.data.token, payload.data.user);
     } catch (requestError) {
@@ -338,6 +339,7 @@ export const AuthModal = memo(function AuthModal({ isOpen, onClose, onSuccess, a
         replaceRefreshToken: true,
         user: payload.data.user,
       });
+      window.dispatchEvent(new Event('sadel:session-changed'));
 
       beginWelcome('register', payload.data.token, payload.data.user);
     } catch (requestError) {

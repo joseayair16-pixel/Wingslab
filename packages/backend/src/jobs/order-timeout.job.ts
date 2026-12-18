@@ -108,6 +108,18 @@ export function startOrderTimeoutJob(fastify: FastifyInstance) {
               orderId: cr.id,
               note: 'El restaurante no respondió a tiempo. La cancelación fue aprobada automáticamente.',
             }, { requestId: crypto.randomBytes(8).toString('hex'), orderId: cr.id });
+            try {
+              await sendPushNotification(customerUserId, {
+                title: 'Cancelación aprobada ✅',
+                body: 'El restaurante no respondió a tiempo. Tu pedido fue cancelado automáticamente.',
+                icon: '/app-icon-192.png', badge: '/badge.png',
+                vibrate: [800, 200, 800], requireInteraction: true,
+                tag: `order-${cr.id}`,
+                data: { orderId: cr.id, event: 'order:cancellation-approved', url: `/?orderId=${cr.id}` },
+              });
+            } catch (pushErr) {
+              logger.error(`[OrderTimeoutJob] Error enviando push de cancelación aprobada al cliente ${customerUserId}:`, pushErr);
+            }
 
             if (driverUserId) {
               emitNotification(fastify.io, driverUserId, 'DRIVER', 'order:unassigned', { orderId: cr.id }, { requestId: crypto.randomBytes(8).toString('hex'), orderId: cr.id });

@@ -43,11 +43,17 @@ export default function SessionRefreshBootstrap() {
     const flush = () => {
       void navigator.serviceWorker.ready.then(registration => {
         registration.active?.postMessage({ type: 'FLUSH_PUSH_UNPAIRS' });
+        registration.active?.postMessage({ type: 'FLUSH_PUSH_QUEUE' });
       }).catch(() => {});
     };
     flush();
     window.addEventListener('online', flush);
-    return () => window.removeEventListener('online', flush);
+    const onVisible = () => { if (document.visibilityState === 'visible') flush(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
   return null;
 }

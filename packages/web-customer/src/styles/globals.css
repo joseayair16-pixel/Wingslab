@@ -595,8 +595,8 @@ html.dark .wl-auth-sheet button:disabled { opacity: .55; }
 .wl-auth-brand { display:flex; align-items:center; justify-content:center; min-height:82px; padding:15px 55px; background:transparent; }
 .wl-auth-brand img { display:block; width:165px; max-width:100%; height:auto; }
 .wl-logo-on-dark { display:none !important; }
-html.dark .wl-logo-on-light { display:none !important; }
-html.dark .wl-logo-on-dark { display:block !important; }
+html.dark .wl-logo-on-light { display:block !important; }
+html.dark .wl-logo-on-dark { display:none !important; }
 .wl-auth-sheet > button[aria-label='Cerrar modal de autenticación'] { top:20px; right:20px; min-width:44px; min-height:44px; background:var(--wl-surface-muted); color:var(--wl-text); }
 .wl-auth-sheet button[class*='bg-[#0a0a0a]']:not(:disabled) { background:#bb0a0e; color:#fff; border-radius:16px; }
 .wl-auth-sheet button[class*='bg-[#0a0a0a]']:not(:disabled):hover { background:#9f090c; }

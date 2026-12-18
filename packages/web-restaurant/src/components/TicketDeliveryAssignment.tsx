@@ -52,7 +52,7 @@ export function TicketDeliveryAssignment({ result, retry, onReassign, onRelease 
           <p role="status" className="mt-0.5 break-words text-sm font-bold text-neutral-900 dark:text-white">
             {result.state === 'loading' ? 'Consultando asignación…' : result.state === 'error' ? 'No se pudo consultar la asignación' : result.assignment ? result.assignment.driverName : 'Sin repartidor asignado'}
           </p>
-          {result.state === 'ready' && result.assignment && <p className="mt-0.5 text-xs text-neutral-600 dark:text-zinc-300">{result.assignment.status === 'IN_TRANSIT' ? 'En entrega' : 'Asignado · pendiente de recogida'}</p>}
+          {result.state === 'ready' && result.assignment && <p className="mt-0.5 text-xs text-neutral-600 dark:text-zinc-300">{result.assignment.status === 'IN_TRANSIT' ? 'En entrega' : 'Asignado · pendiente de recolección'}</p>}
         </div>
         {result.state === 'error' && <button type="button" onClick={retry} className="flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700 dark:text-red-300"><RefreshCw className="h-4 w-4" aria-hidden="true" /> Reintentar</button>}
       </div>

@@ -16,10 +16,10 @@ const RETRY_CLAIM_LEASE_MS = 2 * 60 * 1000;
 /**
  * Reenvía notificaciones críticas que fallaron en su primer intento y quedaron
  * encoladas (columna de seguridad: FCM caído, rate-limit, red, etc.). Corre
- * cada 5 minutos; el backoff interno espacia los reintentos por notificación.
+ * cada minuto; el backoff interno espacia los reintentos por notificación.
  */
 export function startNotificationRetryJob() {
-  cron.schedule('*/5 * * * *', async () => {
+  cron.schedule('* * * * *', async () => {
     try {
       const delivered = await processNotificationRetries();
       if (delivered > 0) {

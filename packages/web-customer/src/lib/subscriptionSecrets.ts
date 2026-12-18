@@ -1,16 +1,19 @@
-// Almacena en IndexedDB un pequeño objeto con el token JWT y la VAPID public
-// key, de modo que el service worker pueda RE-SUSCRIBIRSE por sí mismo cuando
-// iOS/Android rota la suscripción push (pushsubscriptionchange), aunque no haya
-// ninguna pestaña de la app abierta. IndexedDB es accesible tanto desde la ventana
-// como desde el SW (localStorage no lo es para el SW).
+// Almacena en IndexedDB un pequeño objeto con el token JWT, la VAPID public
+// key y el endpoint registrado, de modo que el service worker pueda
+// RE-SUSCRIBIRSE por sí mismo cuando iOS/Android rota la suscripción push
+// (pushsubscriptionchange) aunque no haya ninguna pestaña de la app abierta.
+// IndexedDB es accesible tanto desde la ventana como desde el SW (localStorage
+// no lo es para el SW).
 
 const DB_NAME = 'sadel-subscription';
 const STORE_NAME = 'secrets';
 const KEY = 'push';
+const PENDING_SUBSCRIPTION_KEY = 'pending-subscription';
 
 export type SubscriptionSecrets = {
   token: string;
   vapidKey: string;
+  endpoint?: string;
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -82,6 +85,7 @@ export async function clearSubscriptionSecrets(): Promise<{ endpoint: string; bi
       request.onsuccess = () => { binding = request.result || null; };
       store.delete(KEY);
       store.delete('worker-binding');
+      store.delete(PENDING_SUBSCRIPTION_KEY);
       tx.oncomplete = () => {
         db.close();
         resolve(binding);

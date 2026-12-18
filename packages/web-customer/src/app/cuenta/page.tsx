@@ -283,6 +283,7 @@ export default function CustomerAccount() {
       void revokeCustomerPush().catch(() => {});
       clearStoredSession(storageKey);
       setToken(''); setUser(null); setOrders([]); setAddresses([]);
+      window.dispatchEvent(new Event('sadel:session-changed'));
       setLoyalty(null); setAuthOpen(true);
     });
     return () => setGlobalSessionExpiredHandler(null);
@@ -607,6 +608,7 @@ export default function CustomerAccount() {
     }
     void revokeCustomerPush().catch(() => {});
     setToken(''); setUser(null); setOrders([]); setAddresses([]);
+    window.dispatchEvent(new Event('sadel:session-changed'));
     setOrdersPage(1); setOrdersPageLoading(false); setOrdersTotal(0); setOrdersSummary({ active: 0, completed: 0 });
     setOrdersLoading(true); setOrdersLoadFailed(false);
     markSessionClosedNotice();
@@ -1081,6 +1083,6 @@ export default function CustomerAccount() {
         </form>
       </div>
     )}
-    <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} apiBase={apiBase} onSuccess={(nextToken, nextUser) => { persistStoredSession({ storageKey, apiBase, token: nextToken, user: nextUser }); setToken(nextToken); setUser(nextUser); setAuthOpen(false); }} />
+    <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} apiBase={apiBase} onSuccess={(nextToken, nextUser) => { persistStoredSession({ storageKey, apiBase, token: nextToken, user: nextUser }); setToken(nextToken); setUser(nextUser); setAuthOpen(false); window.dispatchEvent(new Event('sadel:session-changed')); }} />
   </main>;
 }

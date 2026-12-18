@@ -3,7 +3,7 @@ import { webPushEnabled } from '../config/isolation';
 import { prisma } from '../config/database';
 import { logger } from '../utils/logger';
 import { isFcmConfigured, sendFcmNotification } from './fcm.service';
-import { computeRetryTtlMs, enqueueNotificationRetry } from './notification-retry.service';
+import { computePushTtlSeconds, enqueueNotificationRetry } from './notification-retry.service';
 import type { NotificationPayload, PushOptions } from './notification-types';
 
 export type { NotificationPayload, PushOptions };
@@ -101,11 +101,33 @@ export async function probePushSubscription(sub: {
   }
 }
 
-function determineUrgency(payload: NotificationPayload): 'high' | 'normal' {
+function isTransactionalOrderNotification(payload: NotificationPayload): boolean {
+  const data = payload.data || {};
+  const event = typeof data.event === 'string' ? data.event : '';
+  const type = typeof data.type === 'string' ? data.type : '';
+  return Boolean(data.orderId) || event.startsWith('order') || type === 'new_chat_message' || Boolean(payload.nativeRing);
+}
+
+export function determineUrgency(payload: NotificationPayload): 'high' | 'normal' {
+  // Los avisos de pedido son transaccionales: Android/Doze no debe diferirlos
+  // como si fueran campañas. Las campañas sin pedido conservan prioridad normal.
+  if (isTransactionalOrderNotification(payload)) return 'high';
   if (payload.sound) return 'high';
   if (payload.requireInteraction) return 'high';
   if (payload.vibrate && payload.vibrate.some(v => v >= 500)) return 'high';
   return 'normal';
+}
+
+/** Añade datos mínimos para que cualquier aviso de pedido sea accionable y agrupable. */
+function enrichPushPayload(payload: NotificationPayload): NotificationPayload {
+  const data = payload.data ? { ...payload.data } : {};
+  const orderId = typeof data.orderId === 'string' ? data.orderId.trim() : '';
+  if (orderId && !data.url) data.url = `/?orderId=${encodeURIComponent(orderId)}`;
+  const event = typeof data.event === 'string' ? data.event : '';
+  // Un tag estable por pedido evita pilas de estados obsoletos; los tags
+  // explícitos (chat, propuestas, etc.) se respetan tal cual.
+  const tag = payload.tag || (orderId && event !== 'order:driver-location' ? `order-${orderId}` : undefined);
+  return { ...payload, ...(tag ? { tag } : {}), data };
 }
 
 async function sendWithRetry(
@@ -169,10 +191,12 @@ export const sendPushNotification = async (
   let webPushResult: { success: boolean; totalSent: number; totalAttempted: number } | null = null;
   let fcmResult: { success: boolean; totalSent: number; totalAttempted: number } | null = null;
 
+  const effectivePayload = enrichPushPayload(payload);
+
   if (webPushEnabled) {
-    const payloadString = JSON.stringify(normalizePushImages(payload));
-    const ttl = options?.ttl ?? Math.ceil(computeRetryTtlMs(payload) / 1000);
-    const urgency = options?.urgency ?? determineUrgency(payload);
+    const payloadString = JSON.stringify(normalizePushImages(effectivePayload));
+    const ttl = options?.ttl ?? computePushTtlSeconds(effectivePayload);
+    const urgency = options?.urgency ?? determineUrgency(effectivePayload);
 
     const results = await Promise.allSettled(
       subscriptions.map(async (sub) => {
@@ -197,7 +221,7 @@ export const sendPushNotification = async (
             await prisma.pushSubscription.deleteMany({ where: { id: sub.id, userId, p256dh: sub.p256dh, auth: sub.auth } });
             logger.info(`[PushService] Suscripción expirada eliminada: ${sub.id}`);
           } else if (isTransientError(error) && !options?.skipRetryQueue) {
-            await enqueueNotificationRetry(userId, payload, 'Fallo temporal de Web Push', sub.id);
+            await enqueueNotificationRetry(userId, effectivePayload, 'Fallo temporal de Web Push', sub.id);
           }
 
           throw error;
@@ -218,9 +242,9 @@ export const sendPushNotification = async (
 
   if (fcmEnabled) {
     try {
-      fcmResult = await sendFcmNotification(userId, payload);
+      fcmResult = await sendFcmNotification(userId, effectivePayload);
     } catch (error: any) {
-      logger.error(`[PushService] FCM falló por completo — usuario ${userId}, título "${payload.title}": ${error?.message || 'desconocido'}`);
+      logger.error(`[PushService] FCM falló por completo — usuario ${userId}, título "${effectivePayload.title}": ${error?.message || 'desconocido'}`);
       fcmResult = { success: false, totalSent: 0, totalAttempted: fcmTokens.length };
     }
   }
@@ -231,7 +255,7 @@ export const sendPushNotification = async (
   // de reintentos, encolamos el reenvío en diferido. Así un aviso crítico no
   // se pierde por un bajón momentáneo de FCM/web-push: el job lo reintenta.
   if (fcmEnabled && !webPushEnabled && !delivered && !options?.skipRetryQueue) {
-    await enqueueNotificationRetry(userId, payload, 'Ningún canal entregó en el intento inicial').catch((err: any) => {
+    await enqueueNotificationRetry(userId, effectivePayload, 'Ningún canal entregó en el intento inicial').catch((err: any) => {
       logger.error(`[PushService] No se pudo encolar reenvío para usuario ${userId}: ${err?.message || err}`);
     });
   }

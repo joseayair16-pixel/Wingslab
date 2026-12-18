@@ -12,11 +12,12 @@ function loadHandlers(overrides = {}, globals = {}) {
     ...overrides,
   };
   const source = fs.readFileSync(path.join(__dirname, '../../public/sw.js'), 'utf8');
-  const context = { self, URL, Response, AbortSignal, console, ...globals };
+  const context = { self, URL, Response, AbortSignal, console, atob: globalThis.atob, ...globals };
   vm.runInNewContext(source, context);
   handlers.reportSubscription = context.reportSubscriptionToBackend;
   handlers.rememberWorkerBinding = context.rememberWorkerBinding;
   handlers.flushWorkerUnpairs = context.flushWorkerUnpairs;
+  handlers.resubscribeInServiceWorker = context.resubscribeInServiceWorker;
   return handlers;
 }
 
@@ -203,4 +204,81 @@ test('customer worker displays one order notification and preserves its destinat
   assert.equal(shown[0].title, 'Pedido listo');
   assert.equal(shown[0].options.tag, 'ready-123');
   assert.equal(shown[0].options.data.orderId, '123');
+  assert.equal(shown[0].options.data.url, '/?orderId=123');
+  assert.equal(shown[0].options.renotify, true);
+  assert.equal(shown[0].options.requireInteraction, false);
+  assert.equal(typeof shown[0].options.timestamp, 'number');
+});
+
+test('customer worker ignores silent probe pushes', async () => {
+  const shown = [];
+  const { push } = loadHandlers({ registration: {
+    async showNotification(title, options) { shown.push({ title, options }); },
+  } });
+  let completed;
+  push({
+    data: { json: () => ({ title: 'WingsLab', body: '', tag: 'sadel-push-probe', data: { probe: true } }) },
+    waitUntil: (promise) => { completed = promise; },
+  });
+  await completed;
+  assert.equal(shown.length, 0);
+});
+
+test('worker queues a failed rotated subscription and flushes it on the next push', async () => {
+  const records = new Map([['push', { token: 'session-token', vapidKey: 'test', endpoint: 'https://push.example/old' }]]);
+  function database() {
+    return {
+      close() {},
+      transaction() {
+        const tx = {};
+        const store = {
+          get(key) {
+            const request = { result: records.get(key) };
+            queueMicrotask(() => request.onsuccess?.());
+            return request;
+          },
+          getAllKeys() { return { result: [...records.keys()].sort() }; },
+          getAll() { return { result: [...records.keys()].sort().map(key => records.get(key)) }; },
+          put(value, key) { records.set(key, value); },
+          delete(key) { records.delete(key); },
+        };
+        tx.objectStore = () => store;
+        setImmediate(() => tx.oncomplete?.());
+        return tx;
+      },
+    };
+  }
+  let online = false;
+  const bodies = [];
+  const handlers = loadHandlers({}, {
+    indexedDB: { open() {
+      const request = { result: database() };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    } },
+    fetch: async (_, options) => {
+      bodies.push(JSON.parse(options.body));
+      if (!online) throw Error('offline');
+      return new Response(JSON.stringify({ bindingId: '11111111-1111-4111-8111-111111111111' }), { status: 200 });
+    },
+    setTimeout: queueMicrotask,
+    clients: { matchAll: async () => [] },
+  });
+  const rotated = {
+    endpoint: 'https://push.example/rotated',
+    toJSON: () => ({ keys: { p256dh: 'new-key', auth: 'new-auth' } }),
+  };
+  await handlers.resubscribeInServiceWorker(0, rotated);
+  assert.equal(records.get('pending-subscription').endpoint, rotated.endpoint);
+
+  online = true;
+  let completed;
+  handlers.push({
+    data: { json: () => ({ data: { probe: true } }) },
+    waitUntil: (promise) => { completed = promise; },
+  });
+  await completed;
+  assert.equal(records.has('pending-subscription'), false);
+  assert.equal(bodies.at(-1).endpoint, rotated.endpoint);
+  assert.equal(records.get('push').endpoint, rotated.endpoint);
 });

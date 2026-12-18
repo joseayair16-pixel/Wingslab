@@ -61,7 +61,9 @@ test('cancellation sweep fetches only used fields and preserves the five-minute 
       prisma, 'due', 'restaurant', true, 'Auto-aprobado por falta de respuesta del restaurante.',
     );
     expect(emitNotification).toHaveBeenCalledTimes(1);
-    expect(sendPushNotification).not.toHaveBeenCalled();
+    expect(sendPushNotification).toHaveBeenCalledWith('customer', expect.objectContaining({
+      data: expect.objectContaining({ orderId: 'due', event: 'order:cancellation-approved' }),
+    }));
   } finally {
     jest.useRealTimers();
   }

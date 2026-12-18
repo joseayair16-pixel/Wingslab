@@ -3,26 +3,46 @@ import { logger } from '../utils/logger';
 import type { NotificationPayload } from './notification-types';
 import { notificationRetryDedupeKey } from './notification-retry-key';
 
-// TTL por tipo de evento: cuánto tiempo tiene sentido reintentar un aviso.
-// Un pedido nuevo/repartidor llegó es urgente por horas; un chat, menos; y
-// avisos genéricos caducan rápido para no molestar tarde.
+const MINUTE = 60 * 1000;
+// TTL corto por evento: evita que avisos viejos lleguen horas después al
+// despertar el dispositivo. Los estados efímeros caducan rápido; los que
+// requieren acción del usuario conservan una ventana razonable.
 const TTL_BY_EVENT: Record<string, number> = {
-  'order:created': 5 * 60 * 1000,
-  'order:ready': 6 * 60 * 60 * 1000,
-  'order:driver-arrived': 4 * 60 * 60 * 1000,
-  'order:driver_arrived': 4 * 60 * 60 * 1000,
-  'order:arrival-reminder': 4 * 60 * 60 * 1000,
-  'order:in-transit': 4 * 60 * 60 * 1000,
-  'order:delivered': 4 * 60 * 60 * 1000,
-  'order:new': 6 * 60 * 60 * 1000,
-  'order:assigned': 6 * 60 * 60 * 1000,
-  'order:rejected': 6 * 60 * 60 * 1000,
-  'new_chat_message': 2 * 60 * 60 * 1000,
-  'order:eta-updated': 2 * 60 * 60 * 1000,
-  'order:no-drivers': 3 * 60 * 60 * 1000,
+  'order:created': 5 * MINUTE,
+  'order:accepted': 15 * MINUTE,
+  'order:preparing': 15 * MINUTE,
+  'order:eta-updated': 15 * MINUTE,
+  'order:rescheduled': 15 * MINUTE,
+  'order:in-transit': 30 * MINUTE,
+  'order:driver-arrived': 30 * MINUTE,
+  'order:driver_arrived': 30 * MINUTE,
+  'order:arrival-reminder': 15 * MINUTE,
+  'order:delivered': 30 * MINUTE,
+  'order:completed': 30 * MINUTE,
+  'order:cancelled': 30 * MINUTE,
+  'order:rejected': 30 * MINUTE,
+  'order:cancellation-approved': 30 * MINUTE,
+  'order:cancellation-rejected': 30 * MINUTE,
+  'order:driver-assigned': 30 * MINUTE,
+  'order:driver-unassigned': 30 * MINUTE,
+  'order:pin-reset': 30 * MINUTE,
+  'order:ready': 45 * MINUTE,
+  'order:nearly-ready': 30 * MINUTE,
+  'order:pickup-reminder': 15 * MINUTE,
+  'order:scheduled-upcoming': 30 * MINUTE,
+  'order:schedule-proposal': 60 * MINUTE,
+  'order:schedule-accepted': 30 * MINUTE,
+  'order:schedule-rejected': 30 * MINUTE,
+  'order:delay': 30 * MINUTE,
+  'order:no-drivers': 30 * MINUTE,
+  'order:no-drivers-available': 30 * MINUTE,
+  'order:support-picked-up': 30 * MINUTE,
+  'order:new': 30 * MINUTE,
+  'order:assigned': 30 * MINUTE,
+  'new_chat_message': 10 * MINUTE,
 };
 
-const DEFAULT_TTL_MS = 3 * 60 * 60 * 1000; // 3h por defecto
+const DEFAULT_TTL_MS = 30 * MINUTE;
 export const MAX_RETRY_ATTEMPTS = 12;
 
 /** Clave de dedupe: el mismo evento del mismo pedido no se encola dos veces. */
@@ -30,6 +50,11 @@ export function computeRetryTtlMs(payload: NotificationPayload): number {
   const event = typeof payload.data?.event === 'string' ? payload.data.event : '';
   const type = typeof payload.data?.type === 'string' ? payload.data.type : '';
   return TTL_BY_EVENT[event] ?? TTL_BY_EVENT[type] ?? DEFAULT_TTL_MS;
+}
+
+/** TTL del mensaje ante el proveedor push (independiente de la cola de reintentos). */
+export function computePushTtlSeconds(payload: NotificationPayload): number {
+  return Math.max(60, Math.ceil(computeRetryTtlMs(payload) / 1000));
 }
 
 /**
@@ -56,6 +81,9 @@ export async function enqueueNotificationRetry(
         payload: serialized,
         lastError: reason,
         expiresAt,
+        attempts: 0,
+        maxAttempts: MAX_RETRY_ATTEMPTS,
+        nextAttemptAt: new Date(),
       },
       create: {
         userId,

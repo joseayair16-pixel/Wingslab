@@ -1051,6 +1051,53 @@ export default function RestaurantPage({
   const [sendingChatMessage, setSendingChatMessage] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const notificationOpenFlight = useRef<string | null>(null);
+  const openOrderFromNotification = useCallback(async (orderId: string) => {
+    if (!orderId || !token || notificationOpenFlight.current === orderId) return;
+    notificationOpenFlight.current = orderId;
+    try {
+      const result = await requestJson<{ success: true; data: CustomerOrderDetail }>({
+        apiBase,
+        path: `/me/pedidos/${encodeURIComponent(orderId)}`,
+        token,
+      });
+      if (!result?.data) return;
+      setActiveOrderDetailsMap(prev => ({ ...prev, [result.data.id]: result.data }));
+      setSelectedOrderId(result.data.id);
+      setIsDetailModalOpen(true);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('orderId')) {
+        url.searchParams.delete('orderId');
+        window.history.replaceState(window.history.state, '', url.toString());
+      }
+    } catch {
+      // La próxima apertura o sincronización volverá a intentarlo.
+    } finally {
+      notificationOpenFlight.current = null;
+    }
+  }, [apiBase, token]);
+  useEffect(() => {
+    if (!isAuthReady || !token) return;
+    const raw = urlSearchParams?.orderId;
+    const orderId = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw[0] : '';
+    if (orderId) void openOrderFromNotification(orderId);
+  }, [isAuthReady, token, urlSearchParams, openOrderFromNotification]);
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onNotificationClick = (event: MessageEvent) => {
+      if (event.data?.type !== 'NOTIFICATION_CLICK') return;
+      const direct = typeof event.data.orderId === 'string' ? event.data.orderId : '';
+      if (direct) { void openOrderFromNotification(direct); return; }
+      if (typeof event.data.url === 'string') {
+        try {
+          const orderId = new URL(event.data.url, window.location.origin).searchParams.get('orderId');
+          if (orderId) void openOrderFromNotification(orderId);
+        } catch { /* URL inválida: ignorar */ }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onNotificationClick);
+    return () => navigator.serviceWorker.removeEventListener('message', onNotificationClick);
+  }, [openOrderFromNotification]);
   const [toastMsg, setToastMsg] = useState('');
   const [toastType, setToastType] = useState<'success' | 'error'>('success');
   const [isTrackingEnabled, setIsTrackingEnabled] = useState(false);
@@ -1079,6 +1126,7 @@ export default function RestaurantPage({
         void revokeCustomerPush().catch(() => {});
         setToken('');
         setSessionUser(null);
+        window.dispatchEvent(new Event('sadel:session-changed'));
         setSessionClosedOpen(true);
       } catch {
         window.alert('No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.');
@@ -1090,6 +1138,7 @@ export default function RestaurantPage({
     setToken(newToken);
     setSessionUser(newUser);
     setShowAuthModal(false);
+    window.dispatchEvent(new Event('sadel:session-changed'));
 
     if (newUser.status && newUser.status !== 'ACTIVE') {
       showTransientNotice({
@@ -1902,6 +1951,7 @@ export default function RestaurantPage({
       clearStoredSession(storageKey);
       setToken('');
       setSessionUser(null);
+      window.dispatchEvent(new Event('sadel:session-changed'));
       setShowAuthModal(true);
     });
     return () => setGlobalSessionExpiredHandler(null);
