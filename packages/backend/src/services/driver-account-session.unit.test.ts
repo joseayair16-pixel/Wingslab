@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { prisma } from '../config/database';
 import { ABSOLUTE_INTERVAL_SQL, IDLE_INTERVAL_SQL } from '../config/session-windows';
 import { newDriverRefreshToken, hashDriverRefreshToken } from './driver-session-token';
-import { createDriverAccountSession, revokeDriverAccountSessionByRefresh, rotateDriverAccountSession, validateDriverAccountSession } from './driver-account-session.service';
+import { createDriverAccountSession, revokeDriverAccountSession, revokeDriverAccountSessionByRefresh, rotateDriverAccountSession, validateDriverAccountSession } from './driver-account-session.service';
 
 describe('driver session ledger (isolated)', () => {
   const id = '12345678-1234-1234-1234-123456789012';
@@ -83,7 +83,7 @@ describe('driver session ledger (isolated)', () => {
 
   it('revokes by historical token under a family row lock, without granting refresh', async () => {
     const oldToken = newDriverRefreshToken();
-    const query = jest.fn().mockResolvedValue([{ id }]);
+    const query = jest.fn().mockResolvedValue([{ id, userId: 'driver' }]);
     const execute = jest.fn().mockResolvedValue(1);
     const transaction = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: any) => fn({ $queryRaw: query, $executeRaw: execute })) as any);
     expect(await revokeDriverAccountSessionByRefresh(oldToken)).toBe(true);
@@ -94,6 +94,27 @@ describe('driver session ledger (isolated)', () => {
     expect(query.mock.calls[0].slice(1)).toContain(hashDriverRefreshToken(oldToken));
     expect(execute.mock.calls[0].slice(1)).toContain(id);
     expect(execute.mock.calls[0].slice(1)).not.toContain(oldToken);
+    const deletes = execute.mock.calls.slice(1);
+    expect(deletes.map(call => call[0].join(' '))).toEqual([
+      expect.stringContaining('DELETE FROM "PushSubscription"'),
+      expect.stringContaining('DELETE FROM "FcmToken"'),
+    ]);
+    for (const call of deletes) {
+      expect(call.slice(1)).toEqual(['driver', id]);
+    }
+  });
+
+  it('revokes a driver session by access principal and deletes its push registrations', async () => {
+    const execute = jest.fn().mockResolvedValue(1);
+    jest.spyOn(prisma, '$transaction').mockImplementation(((fn: any) => fn({ $executeRaw: execute })) as any);
+    await revokeDriverAccountSession(id, 'driver');
+    const statements = execute.mock.calls.map(call => call[0].join(' '));
+    expect(statements[0]).toContain('UPDATE "WingslabDriverSession"');
+    expect(statements[1]).toContain('DELETE FROM "PushSubscription"');
+    expect(statements[2]).toContain('DELETE FROM "FcmToken"');
+    for (const call of execute.mock.calls.slice(1)) {
+      expect(call.slice(1)).toEqual(['driver', id]);
+    }
   });
 
   it('cannot revoke with an unknown token and does not mutate any family', async () => {

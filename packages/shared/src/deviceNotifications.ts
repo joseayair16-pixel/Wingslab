@@ -371,6 +371,25 @@ async function flushPendingQueue(apiBase: string, canRemove: boolean): Promise<b
 }
 
 /**
+ * Desuscribe el endpoint Web Push de este navegador. Se usa al cerrar sesión
+ * para que el dispositivo no conserve una suscripción activa que pueda volver
+ * a reportarse o recibir avisos de la cuenta anterior.
+ */
+export async function unsubscribeBrowserPush(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const pushManager = registration?.pushManager;
+    if (!pushManager) return false;
+    const subscription = await pushManager.getSubscription();
+    if (!subscription) return true;
+    return await subscription.unsubscribe();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Cierra las notificaciones activas mostradas en la bandeja del sistema (PWA / Web).
  */
 export function closeActiveWebNotifications(): void {

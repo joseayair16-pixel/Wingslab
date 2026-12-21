@@ -27,7 +27,7 @@ test('register and tombstone execute only through the transactional callback', a
   await mutateRestaurantPushV2(principal, register);
   expect(fence.mock.calls[0][0]).toMatchObject({ sessionId, userId: 'restaurant', tombstone: false, payload: '["register","android",null]' });
   expect(tx.fcmToken.upsert).toHaveBeenCalledWith(expect.objectContaining({
-    where: { token: 'device' }, update: expect.objectContaining({ userId: 'restaurant', bindingId: operationId }),
+    where: { token: 'device' }, update: expect.objectContaining({ userId: 'restaurant', sessionId, bindingId: operationId }),
   }));
   await mutateRestaurantPushV2(principal, { action: 'remove', token: 'device', operationId, expectedRevision: '1' });
   expect(fence.mock.calls[1][0].tombstone).toBe(true);
@@ -54,8 +54,8 @@ test('web subscription register is session-fenced and stores the exact binding o
   });
   expect(tx.pushSubscription.upsert).toHaveBeenCalledWith({
     where: { endpoint },
-    create: { endpoint, userId: 'restaurant', p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
-    update: { userId: 'restaurant', p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
+    create: { endpoint, userId: 'restaurant', sessionId, p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
+    update: { userId: 'restaurant', sessionId, p256dh: body.p256dh, auth: body.auth, bindingId: operationId },
   });
 });
 

@@ -128,8 +128,8 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
         }, async (tx, bindingId) => {
           await tx.pushSubscription.upsert({
             where: { endpoint },
-            update: { userId: principal.sub, p256dh: keys.p256dh, auth: keys.auth, bindingId },
-            create: { userId: principal.sub, endpoint, p256dh: keys.p256dh, auth: keys.auth, bindingId },
+            update: { userId: principal.sub, sessionId: principal.sid, p256dh: keys.p256dh, auth: keys.auth, bindingId },
+            create: { userId: principal.sub, sessionId: principal.sid, endpoint, p256dh: keys.p256dh, auth: keys.auth, bindingId },
           });
         });
         if (!fenced) return reply.status(401).send({ success: false, error: { code: 'UNAUTHORIZED' } });
@@ -139,16 +139,19 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       }
 
       const bindingId = randomUUID();
+      const sessionId = typeof principal.sid === 'string' && principal.sid ? principal.sid : null;
       await prisma.pushSubscription.upsert({
         where: { endpoint },
         update: {
           userId: payload.sub,
+          sessionId,
           p256dh: keys.p256dh,
           auth: keys.auth,
           bindingId,
         },
         create: {
           userId: payload.sub,
+          sessionId,
           endpoint,
           p256dh: keys.p256dh,
           auth: keys.auth,
@@ -188,21 +191,24 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
       });
     }
 
-    const payload = request.user as { sub: string };
+    const payload = request.user as { sub: string; sid?: string };
     const { token, platform, appVersion } = parsed.data;
     const bindingId = randomUUID();
+    const sessionId = typeof payload.sid === 'string' && payload.sid ? payload.sid : null;
 
     try {
       await prisma.fcmToken.upsert({
         where: { token },
         update: {
           userId: payload.sub,
+          sessionId,
           platform: platform || 'android',
           bindingId,
           ...(appVersion !== undefined ? { appVersion } : {}),
         },
         create: {
           userId: payload.sub,
+          sessionId,
           token,
           bindingId,
           platform: platform || 'android',

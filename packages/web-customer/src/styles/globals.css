@@ -1057,7 +1057,7 @@ html.dark .wl-checkout-fulfillment--delivery { background:#482428; border-color:
 .wl-stamp-circle img { width:90%; height:auto; }
 .is-stamped .wl-stamp-circle { background:#bb0a0e; border:2px solid #ff7e81; transform:rotate(-10deg); box-shadow:inset 0 0 0 3px #bb0a0e,inset 0 0 0 4px #ff7e81; }
 /* Modal de detalle de sello: identidad WingsLab, limpio y legible en claro/oscuro. */
-.wl-stamp-modal { position:relative; width:100%; max-width:400px; max-height:100%; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--wl-border); border-radius:30px; background:var(--wl-surface); color:var(--wl-text); box-shadow:0 30px 90px rgba(15,10,10,.34); }
+.wl-stamp-modal { position:relative; width:100%; max-width:400px; max-height:100%; margin:auto; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--wl-border); border-radius:30px; background:var(--wl-surface); color:var(--wl-text); box-shadow:0 30px 90px rgba(15,10,10,.34); }
 .wl-stamp-modal-hero { position:relative; overflow:hidden; padding:16px 20px 20px; background:radial-gradient(circle at 100% 0%,#e33a3f 0%,transparent 45%),linear-gradient(135deg,#c20d13 0%,#9e080d 100%); color:#fff; }
 .wl-stamp-modal-hero::before { content:''; position:absolute; right:-28px; bottom:-56px; width:154px; height:154px; border-radius:50%; background:#ffffff12; pointer-events:none; }
 .wl-stamp-modal-hero::after { content:''; position:absolute; left:34%; top:-58px; width:96px; height:96px; border-radius:50%; background:#00000012; pointer-events:none; }

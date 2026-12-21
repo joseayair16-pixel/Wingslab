@@ -606,7 +606,7 @@ export default function CustomerAccount() {
       window.alert('No se pudo confirmar el cierre de sesión. Revisa tu conexión e inténtalo de nuevo; tu sesión sigue activa.');
       return;
     }
-    void revokeCustomerPush().catch(() => {});
+    await revokeCustomerPush().catch(() => {});
     setToken(''); setUser(null); setOrders([]); setAddresses([]);
     window.dispatchEvent(new Event('sadel:session-changed'));
     setOrdersPage(1); setOrdersPageLoading(false); setOrdersTotal(0); setOrdersSummary({ active: 0, completed: 0 });
@@ -903,7 +903,7 @@ export default function CustomerAccount() {
       </dialog>
     )}
     {!authOpen && !detailOpen && !selectedStamp && !showLoyaltyQr && <CustomerNavigation active={section} onAuthenticated={(nextToken, nextUser) => { setToken(nextToken); setUser(nextUser); }} onLogout={logout} />}
-    {selectedStamp && <div className="fixed inset-0 z-[90] flex items-end justify-center bg-neutral-950/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-md sm:items-center" onClick={() => setSelectedStamp(null)}>
+    {selectedStamp && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-neutral-950/60 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-md" onClick={() => setSelectedStamp(null)}>
       <section role="dialog" aria-modal="true" aria-labelledby="stamp-detail-title" className="wl-stamp-modal" onClick={event => event.stopPropagation()}>
         <div className="wl-stamp-modal-hero">
           <div className="wl-stamp-modal-top">

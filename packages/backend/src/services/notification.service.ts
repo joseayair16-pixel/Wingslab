@@ -40,6 +40,51 @@ export function normalizePushImages(payload: NotificationPayload): NotificationP
   return { ...payload, icon: normalize(payload.icon), badge: normalize(payload.badge) };
 }
 
+type PushSessionWindow = {
+  id: string;
+  expiresAt: Date;
+  idleExpiresAt?: Date | null;
+  absoluteExpiresAt?: Date | null;
+  revokedAt?: Date | null;
+};
+
+/**
+ * Devuelve solo las sesiones vigentes. Un registro push sin sesión acreditable
+ * (legacy) no se considera entregable: de lo contrario un dispositivo que cerró
+ * sesión seguiría recibiendo avisos hasta que el endpoint caducara.
+ */
+export function activePushSessionIds(rows: PushSessionWindow[], now = Date.now()): Set<string> {
+  const active = new Set<string>();
+  for (const row of rows) {
+    if (row.revokedAt) continue;
+    const idleExpiresAt = (row.idleExpiresAt ?? row.expiresAt).getTime();
+    const absoluteExpiresAt = (row.absoluteExpiresAt ?? row.expiresAt).getTime();
+    if (idleExpiresAt > now && absoluteExpiresAt > now) active.add(row.id);
+  }
+  return active;
+}
+
+export function deliverablePushRegistrations<T extends { sessionId?: string | null }>(
+  rows: T[],
+  activeSessions: Set<string>,
+): T[] {
+  return rows.filter(row => Boolean(row.sessionId) && activeSessions.has(row.sessionId!));
+}
+
+async function readActivePushSessionIds(userId: string): Promise<Set<string>> {
+  const [accountSessions, driverSessions] = await Promise.all([
+    prisma.accountSession.findMany({
+      where: { userId, revokedAt: null },
+      select: { id: true, expiresAt: true, idleExpiresAt: true, absoluteExpiresAt: true, revokedAt: true },
+    }),
+    prisma.wingslabDriverSession.findMany({
+      where: { userId, revokedAt: null },
+      select: { id: true, expiresAt: true, idleExpiresAt: true, absoluteExpiresAt: true, revokedAt: true },
+    }),
+  ]);
+  return activePushSessionIds([...accountSessions, ...driverSessions]);
+}
+
 const RETRY_CONFIG = {
   maxAttempts: 3,
   baseDelayMs: 1000,
@@ -174,10 +219,34 @@ export const sendPushNotification = async (
     return { success: false, reason: 'WEB_PUSH_DISABLED', totalSent: 0, totalAttempted: 0 };
   }
 
-  const [subscriptions, fcmTokens] = await Promise.all([
+  const [loadedSubscriptions, loadedFcmTokens] = await Promise.all([
     vapidConfigured ? prisma.pushSubscription.findMany({ where: { userId, id: options?.webSubscriptionId } }) : [],
     !options?.webSubscriptionId && isFcmConfigured() ? prisma.fcmToken.findMany({ where: { userId } }) : [],
   ]);
+
+  let subscriptions = loadedSubscriptions;
+  let fcmTokens = loadedFcmTokens;
+  if (loadedSubscriptions.length > 0 || loadedFcmTokens.length > 0) {
+    const activeSessions = await readActivePushSessionIds(userId);
+    const staleSubscriptionIds = loadedSubscriptions
+      .filter(sub => !sub.sessionId || !activeSessions.has(sub.sessionId))
+      .map(sub => sub.id);
+    const staleFcmIds = loadedFcmTokens
+      .filter(token => !token.sessionId || !activeSessions.has(token.sessionId))
+      .map(token => token.id);
+    subscriptions = deliverablePushRegistrations(loadedSubscriptions, activeSessions);
+    fcmTokens = deliverablePushRegistrations(loadedFcmTokens, activeSessions);
+    if (staleSubscriptionIds.length > 0) {
+      await prisma.pushSubscription.deleteMany({
+        where: { userId, id: { in: staleSubscriptionIds } },
+      }).catch(() => undefined);
+    }
+    if (staleFcmIds.length > 0) {
+      await prisma.fcmToken.deleteMany({
+        where: { userId, id: { in: staleFcmIds } },
+      }).catch(() => undefined);
+    }
+  }
 
   const webPushEnabled = vapidConfigured && subscriptions.length > 0;
   // Preserve the existing FCM dispatcher for the APK, but don't activate it

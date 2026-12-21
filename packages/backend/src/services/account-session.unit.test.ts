@@ -88,6 +88,21 @@ test('logout accepts historical hash without requiring active refresh', async ()
   expect(sql(query.mock.calls[0])).not.toContain('"revokedAt"');
   expect(sql(execute.mock.calls[0])).toContain('UPDATE "AccountSession"');
 });
+
+test('logout deletes only the push registrations bound to the revoked session', async () => {
+  query.mockResolvedValueOnce([family]);
+  await revokeAccountSession(token);
+  const deletes = execute.mock.calls.filter(call => sql(call).includes('DELETE FROM'));
+  expect(deletes.map(call => sql(call))).toEqual([
+    expect.stringContaining('DELETE FROM "PushSubscription"'),
+    expect.stringContaining('DELETE FROM "FcmToken"'),
+  ]);
+  for (const call of deletes) {
+    expect(sql(call)).toContain('"userId" = ? AND "sessionId" = ?');
+    expect(call.slice(1)).toEqual([family.userId, family.id]);
+    expect(sql(call)).not.toContain('OR');
+  }
+});
 test('invalid input and tokens without session are rejected', async () => {
   expect(await rotateAccountSession('short')).toBeNull();
   await revokeAccountSession('short');

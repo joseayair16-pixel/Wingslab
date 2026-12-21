@@ -1,4 +1,4 @@
-import { clearStoredPushEndpoint, readStoredPushEndpoint, readPushBinding, revokeDevicePush } from '@sadel/shared';
+import { clearStoredPushEndpoint, readStoredPushEndpoint, readPushBinding, revokeDevicePush, unsubscribeBrowserPush } from '@sadel/shared';
 import { clearNativeFcmToken, readNativeFcmToken } from './native';
 import { clearSubscriptionSecrets } from './subscriptionSecrets';
 
@@ -15,5 +15,6 @@ export async function revokeCustomerPush() {
   await Promise.all([
     revokeDevicePush({ apiBase: '/api', jwt, endpoint, fcmToken, fcmBindingId, endpointBindingId, timeoutMs: 3500 }),
     ...(workerBinding ? [revokeDevicePush({ apiBase: '/api', jwt, endpoint: workerBinding.endpoint, endpointBindingId: workerBinding.bindingId, timeoutMs: 3500 })] : []),
+    unsubscribeBrowserPush(),
   ]);
 }

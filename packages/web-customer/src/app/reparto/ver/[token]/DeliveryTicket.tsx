@@ -23,6 +23,7 @@ import DeliveryHistory from '../../DeliveryHistory';
 import { DriverPullToRefresh } from '../../DriverPullToRefresh';
 import { driverAccountPhase } from '../../../../lib/driver-account-phase';
 import { driverReleaseCapability, getDriverDeliveryCountToday } from '../../../../lib/driver-delivery-account';
+import { unsubscribeBrowserPush } from '@sadel/shared';
 import { getDriverProfile, logoutDriver, readDriverSession } from '../../../../lib/driver-session';
 import { useAvailableDeliveries } from '../../use-available-deliveries';
 import { useDriverPushNotifications } from '../../../../hooks/useDriverPushNotifications';
@@ -2547,7 +2548,7 @@ export default function DeliveryTicket({ token, accountMode = false }: { token?:
                     const session = readDriverSession(localStorage);
                     if (!session) { router.replace('/reparto/acceso'); return; }
                     setAccountBusy(true);
-                    void logoutDriver(localStorage, session).then(() => router.replace('/reparto/acceso')).catch(() => {
+                    void logoutDriver(localStorage, session).then(() => unsubscribeBrowserPush()).then(() => router.replace('/reparto/acceso')).catch(() => {
                       setError('No se pudo confirmar el cierre de sesión. Comprueba tu conexión e intenta de nuevo.');
                     }).finally(() => setAccountBusy(false));
                   }}

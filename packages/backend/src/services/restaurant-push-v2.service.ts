@@ -66,7 +66,7 @@ export async function mutateRestaurantPushV2(
   }, async tx => {
     if (data.action === 'register') {
       // Stable across retries. A replay does not execute this callback.
-      const association = { userId: principal.userId, platform: data.platform,
+      const association = { userId: principal.userId, sessionId: principal.sessionId, platform: data.platform,
         appVersion: data.appVersion, bindingId: data.operationId };
       await tx.fcmToken.upsert({
         where: { token: data.token },
@@ -99,7 +99,7 @@ export async function mutateRestaurantWebPushV2(
     requiredRole: 'RESTAURANT',
   }, async tx => {
     if (data.action === 'register') {
-      const association = { userId: principal.userId, p256dh: data.p256dh, auth: data.auth,
+      const association = { userId: principal.userId, sessionId: principal.sessionId, p256dh: data.p256dh, auth: data.auth,
         bindingId: data.operationId };
       await tx.pushSubscription.upsert({
         where: { endpoint: data.endpoint },

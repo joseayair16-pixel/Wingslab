@@ -201,7 +201,10 @@ describe('cuentas de repartidor WingsLab', () => {
     }));
     expect(tx.user.updateMany).toHaveBeenCalledWith({ where: { id: 'user-d1', role: 'DRIVER' }, data: { status: 'INACTIVE' } });
     expect(tx.refreshToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'user-d1', revokedAt: null } }));
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    const statements = tx.$executeRaw.mock.calls.map((call: unknown[]) => (call[0] as string[]).join(''));
+    expect(statements.filter(sql => sql.includes('DELETE FROM "PushSubscription"'))).toHaveLength(1);
+    expect(statements.filter(sql => sql.includes('DELETE FROM "FcmToken"'))).toHaveLength(1);
   });
 
   it('emite sesión limitada y comprueba estado en cada consulta', async () => {

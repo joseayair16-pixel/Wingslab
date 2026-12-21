@@ -120,10 +120,16 @@ export async function validateDriverAccountSession(id: unknown, userId: unknown)
 }
 
 export async function revokeDriverAccountSession(id: string, userId: string): Promise<void> {
-  await prisma.$executeRaw`
-    UPDATE "WingslabDriverSession" SET "revokedAt" = CURRENT_TIMESTAMP
-    WHERE "id" = ${id} AND "userId" = ${userId} AND "revokedAt" IS NULL
-  `;
+  await prisma.$transaction(async tx => {
+    await tx.$executeRaw`
+      UPDATE "WingslabDriverSession" SET "revokedAt" = COALESCE("revokedAt", CURRENT_TIMESTAMP)
+      WHERE "id" = ${id} AND "userId" = ${userId}
+    `;
+    await tx.$executeRaw`DELETE FROM "PushSubscription"
+      WHERE "userId" = ${userId} AND "sessionId" = ${id}`;
+    await tx.$executeRaw`DELETE FROM "FcmToken"
+      WHERE "userId" = ${userId} AND "sessionId" = ${id}`;
+  }, { isolationLevel: 'ReadCommitted' });
 }
 
 /** Allows logout after the short-lived access token has expired. */
@@ -135,18 +141,23 @@ export async function revokeDriverAccountSessionByRefresh(token: unknown): Promi
     // Lock the family row, not the changing refreshHash. READ COMMITTED ensures
     // that after waiting for a concurrent rotation, the subsequent update sees
     // its committed state. Historical hashes only grant revocation.
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT s."id" FROM "WingslabDriverSessionToken" t
+    const rows = await tx.$queryRaw<Array<{ id: string; userId: string }>>`
+      SELECT s."id", s."userId" FROM "WingslabDriverSessionToken" t
       JOIN "WingslabDriverSession" s ON s."id" = t."sessionId"
       WHERE t."hash" = ${hash}
         AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > CURRENT_TIMESTAMP
       FOR UPDATE OF s
     `;
     if (rows.length !== 1) return false;
+    const session = rows[0];
     await tx.$executeRaw`
       UPDATE "WingslabDriverSession" SET "revokedAt" = COALESCE("revokedAt", CURRENT_TIMESTAMP)
-      WHERE "id" = ${rows[0].id}
+      WHERE "id" = ${session.id}
     `;
+    await tx.$executeRaw`DELETE FROM "PushSubscription"
+      WHERE "userId" = ${session.userId} AND "sessionId" = ${session.id}`;
+    await tx.$executeRaw`DELETE FROM "FcmToken"
+      WHERE "userId" = ${session.userId} AND "sessionId" = ${session.id}`;
     return true;
   }, { isolationLevel: 'ReadCommitted' });
 }

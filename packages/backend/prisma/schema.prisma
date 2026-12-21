@@ -1190,9 +1190,11 @@ model Region {
 
 // ============== Push Notifications ==============
 model PushSubscription {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Sesión que registró este dispositivo (AccountSession o WingslabDriverSession).
+  sessionId String?
 
   endpoint  String  @unique
   p256dh    String
@@ -1203,6 +1205,8 @@ model PushSubscription {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([sessionId])
+  @@index([userId, sessionId])
 }
 
 // Marketing consent is separate from device/browser notification permission.
@@ -1220,9 +1224,11 @@ model MarketingConsent {
 // Tokens de dispositivos móviles (FCM) para la app nativa Android.
 // Aditivo: convive con PushSubscription (web-push) sin tocarlo.
 model FcmToken {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Sesión que registró este dispositivo (AccountSession o WingslabDriverSession).
+  sessionId String?
 
   token      String  @unique
   platform   String  @default("android")
@@ -1235,6 +1241,8 @@ model FcmToken {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([sessionId])
+  @@index([userId, sessionId])
 }
 
 // Cola de reenvío de notificaciones críticas. Si un push falla tras los

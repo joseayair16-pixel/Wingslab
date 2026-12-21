@@ -9,7 +9,7 @@ const { webcrypto } = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, 'deviceNotifications.ts'), 'utf8');
 const mod = new Module('deviceNotifications');
 mod._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, 'deviceNotifications.js');
-const { savePendingDeviceUnpair, readPendingDeviceUnpair, clearPendingDeviceUnpair, flushPendingDeviceUnpair, revokeDevicePush, finishPushRegistration, readPushBinding } = mod.exports;
+const { savePendingDeviceUnpair, readPendingDeviceUnpair, clearPendingDeviceUnpair, flushPendingDeviceUnpair, revokeDevicePush, finishPushRegistration, readPushBinding, unsubscribeBrowserPush } = mod.exports;
 
 beforeEach(() => {
   const map = new Map();
@@ -254,4 +254,40 @@ test('identidad obsoleta sin binding válido no revoca por posesión', async () 
     }), false);
   }
   assert.equal(readPendingDeviceUnpair(), null);
+});
+
+test('unsubscribeBrowserPush desuscribe el endpoint del navegador al cerrar sesión', async () => {
+  let unsubscribed = false;
+  Object.defineProperty(global, 'navigator', {
+    configurable: true,
+    value: {
+      serviceWorker: {
+        getRegistration: async () => ({
+          pushManager: {
+            getSubscription: async () => ({
+              unsubscribe: async () => { unsubscribed = true; return true; },
+            }),
+          },
+        }),
+      },
+    },
+  });
+  assert.equal(await unsubscribeBrowserPush(), true);
+  assert.equal(unsubscribed, true);
+});
+
+test('unsubscribeBrowserPush no falla si no hay service worker o suscripción', async () => {
+  Object.defineProperty(global, 'navigator', { configurable: true, value: {} });
+  assert.equal(await unsubscribeBrowserPush(), false);
+  Object.defineProperty(global, 'navigator', {
+    configurable: true,
+    value: {
+      serviceWorker: {
+        getRegistration: async () => ({
+          pushManager: { getSubscription: async () => null },
+        }),
+      },
+    },
+  });
+  assert.equal(await unsubscribeBrowserPush(), true);
 });

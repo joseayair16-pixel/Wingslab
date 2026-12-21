@@ -1092,7 +1092,7 @@ export default function RestaurantPage({
       if (!expectedToken) return;
       try {
         if (await logoutStoredSession(apiBase, storageKey, expectedToken) !== 'closed' || readStoredSession(storageKey).token) return;
-        void revokeCustomerPush().catch(() => {});
+        await revokeCustomerPush().catch(() => {});
         setToken('');
         setSessionUser(null);
         window.dispatchEvent(new Event('sadel:session-changed'));

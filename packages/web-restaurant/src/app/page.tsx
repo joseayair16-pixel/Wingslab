@@ -59,6 +59,7 @@ import {
   waitForNativeBridge,
   revokeDevicePush,
   closeActiveWebNotifications,
+  unsubscribeBrowserPush,
   saveStoredPushEndpoint,
   readStoredPushEndpoint,
   clearStoredPushEndpoint,
@@ -2370,10 +2371,50 @@ function LegacyHome({ v2, v2Login }: {
     return () => window.removeEventListener('sadel:push-reconcile', reconcile);
   }, []);
 
+  // Re-sincroniza la suscripción al volver a primer plano (p. ej. tras una
+  // actualización del backend que exige ligar el dispositivo a la sesión).
+  useEffect(() => {
+    if (!token) return;
+    let lastSync = 0;
+    const resync = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSync < 60_000) return;
+      lastSync = now;
+      const current = v2 ? v2.ui.read()?.token : readStoredSession(storageKey).token;
+      if (current && 'Notification' in window && Notification.permission === 'granted') {
+        void subscribeToPushRef.current?.(current);
+      }
+    };
+    document.addEventListener('visibilitychange', resync);
+    window.addEventListener('online', resync);
+    return () => {
+      document.removeEventListener('visibilitychange', resync);
+      window.removeEventListener('online', resync);
+    };
+  }, [token, v2]);
+
+  async function revokeRestaurantPush(jwt?: string | null) {
+    const fcmToken = readNativeFcmToken();
+    const endpoint = readStoredPushEndpoint('sadel.restaurant');
+    const fcmBindingId = readPushBinding('sadel.restaurant', 'fcm', fcmToken);
+    const endpointBindingId = readPushBinding('sadel.restaurant', 'web', endpoint);
+    clearNativeFcmToken();
+    clearStoredPushEndpoint('sadel.restaurant');
+    await Promise.allSettled([
+      revokeDevicePush({ apiBase, jwt, fcmToken, endpoint, fcmBindingId, endpointBindingId, timeoutMs: 3500 }),
+      unsubscribeBrowserPush(),
+    ]);
+  }
+
   async function remoteLogout(message: string) {
     try {
       if (v2) {
-        if (await v2.ui.logout(v2.session.generation)) setShowLogoutWarningModal(false);
+        const currentToken = v2.ui.read()?.token || token || null;
+        if (await v2.ui.logout(v2.session.generation)) {
+          setShowLogoutWarningModal(false);
+          await revokeRestaurantPush(currentToken);
+        }
         return;
       }
       if (await logoutStoredSession(apiBase, storageKey, token) !== 'closed' || readStoredSession(storageKey).token) return;
@@ -2445,23 +2486,9 @@ function LegacyHome({ v2, v2Login }: {
       socketRef.current = null;
     }
 
-    // 4. Revocar registros push del dispositivo en el backend antes de limpiar credenciales
+    // 4. Revocar registros push del dispositivo y desuscribir el navegador
     const currentToken = token || readStoredSession(storageKey).token;
-    const currentFcm = readNativeFcmToken();
-    const currentEndpoint = readStoredPushEndpoint('sadel.restaurant');
-
-    void revokeDevicePush({
-      apiBase,
-      jwt: currentToken,
-      fcmToken: currentFcm,
-      endpoint: currentEndpoint,
-      fcmBindingId: readPushBinding('sadel.restaurant', 'fcm', currentFcm),
-      endpointBindingId: readPushBinding('sadel.restaurant', 'web', currentEndpoint),
-      timeoutMs: 3500,
-    }).catch(() => {});
-
-    clearNativeFcmToken();
-    clearStoredPushEndpoint('sadel.restaurant');
+    void revokeRestaurantPush(currentToken).catch(() => {});
 
     // 5. Limpiar estados y referencias locales
     promptedIncomingOrderIdsRef.current = [];
@@ -12354,24 +12381,6 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                 )}
                               </div>
 
-                              {/* Pickup: Confirmar recolección */}
-                              {((order as any).fulfillmentType === 'PICKUP' && order.status === 'READY') ? (
-                                <div className="flex flex-col sm:flex-row gap-2 mt-2" onClick={(e) => e.stopPropagation()}>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setPickupConfirmOrderId(order.id);
-                                      setPickupConfirmPinInput('');
-                                      setPickupConfirmError(null);
-                                      setPickupConfirmAttemptsLeft(3);
-                                    }}
-                                    className="flex-1 rounded-xl border border-emerald-200 bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-[0_4px_12px_rgba(16,185,129,0.2)] transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-500"
-                                  >
-                                    ✅ Confirmar recolección
-                                  </button>
-                                </div>
-                              ) : null}
-
                               {/* Boton de Emergencia: Asumir Reparto o Pedir Apoyo (solo delivery) */}
                               {((order as any).fulfillmentType !== 'PICKUP' && !order.supportRestaurantId && (order.status === 'READY' || ((order.status === 'CONFIRMED' || order.status === 'PREPARING') && order.noDriversAvailable)) && !order.driver) ? (
                                 <div className="flex flex-col gap-2 mt-2" onClick={(e) => e.stopPropagation()}>
@@ -12724,6 +12733,23 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                           </ActionButton>
                                         );
                                       })}
+                                    </div>
+                                  ) : null}
+
+                                  {!isHelper && (order as any).fulfillmentType === 'PICKUP' && order.status === 'READY' ? (
+                                    <div className="wl-order-detail-action-group">
+                                      <ActionButton
+                                        tone="success"
+                                        onClick={() => {
+                                          setPickupConfirmOrderId(order.id);
+                                          setPickupConfirmPinInput('');
+                                          setPickupConfirmError(null);
+                                          setPickupConfirmAttemptsLeft(3);
+                                        }}
+                                      >
+                                        <Check className="h-4 w-4" aria-hidden="true" />
+                                        Confirmar recolección
+                                      </ActionButton>
                                     </div>
                                   ) : null}
 

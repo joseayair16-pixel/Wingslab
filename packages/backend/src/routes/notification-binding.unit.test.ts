@@ -22,7 +22,13 @@ describe('generaciones de asociación push', () => {
   const endpoint = 'https://fcm.googleapis.com/example';
   beforeAll(async () => {
     app.addHook('onRequest', async request => {
-      (request as any).jwtVerify = async () => { (request as any).user = { sub: request.headers['x-user'] || 'A', role: 'CUSTOMER' }; };
+      (request as any).jwtVerify = async () => {
+        (request as any).user = {
+          sub: request.headers['x-user'] || 'A',
+          role: 'CUSTOMER',
+          ...(request.headers['x-sid'] ? { sid: request.headers['x-sid'] } : {}),
+        };
+      };
     });
     await registerNotificationRoutes(app);
     await app.ready();
@@ -86,5 +92,16 @@ describe('generaciones de asociación push', () => {
     const result = await app.inject({ method: 'POST', url: '/notifications/unpair', payload: { fcmToken: 'device' } });
     expect(result.statusCode).toBe(200);
     expect(rows.device).toBeUndefined();
+  });
+
+  test('FCM guarda la sesión autenticada que registró el dispositivo', async () => {
+    const sid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const result = await app.inject({
+      method: 'POST', url: '/notifications/fcm-token',
+      headers: { 'x-sid': sid },
+      payload: { token: 'with-session', platform: 'android' },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(rows['with-session']).toMatchObject({ userId: 'A', sessionId: sid });
   });
 });

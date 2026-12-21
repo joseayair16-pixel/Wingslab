@@ -174,8 +174,15 @@ export async function revokeAccountSession(token: unknown): Promise<void> {
     if (!family) return;
     await lockUser(tx, family.userId);
     await lockFamily(tx, family.id);
-    await tx.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = clock_timestamp()
-      WHERE "id" = ${family.id} AND "userId" = ${family.userId} AND "revokedAt" IS NULL`;
+    await tx.$executeRaw`UPDATE "AccountSession" SET "revokedAt" = COALESCE("revokedAt", clock_timestamp())
+      WHERE "id" = ${family.id} AND "userId" = ${family.userId}`;
+    // La sesión cerrada deja de recibir notificaciones aunque el cliente no
+    // alcance a completar su desvinculación local. Otros dispositivos del
+    // mismo usuario conservan sus propias sesiones y suscripciones.
+    await tx.$executeRaw`DELETE FROM "PushSubscription"
+      WHERE "userId" = ${family.userId} AND "sessionId" = ${family.id}`;
+    await tx.$executeRaw`DELETE FROM "FcmToken"
+      WHERE "userId" = ${family.userId} AND "sessionId" = ${family.id}`;
   }, { isolationLevel: 'ReadCommitted' });
 }
 

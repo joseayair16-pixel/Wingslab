@@ -11,6 +11,52 @@ import { logger } from '../utils/logger';
 const STALE_DAYS = 30;
 const BATCH_SIZE = 25;
 
+const ACTIVE_PUSH_SESSION_SQL = `
+  (s."revokedAt" IS NULL
+    AND COALESCE(s."idleExpiresAt", s."expiresAt") > CURRENT_TIMESTAMP
+    AND COALESCE(s."absoluteExpiresAt", s."expiresAt") > CURRENT_TIMESTAMP)`;
+
+/**
+ * Elimina registros push cuya sesión fue revocada, expiró o ya no existe.
+ * Es la limpieza estructural que complementa la baja inmediata en logout y el
+ * filtro de envío: ningún endpoint de una sesión cerrada debe quedar vivo.
+ */
+export async function cleanupOrphanedSessionRegistrations(): Promise<{ web: number; fcm: number }> {
+  const web = await prisma.$executeRawUnsafe(`
+    DELETE FROM "PushSubscription" AS ps
+    WHERE ps."sessionId" IS NULL
+       OR NOT (
+         EXISTS (
+           SELECT 1 FROM "AccountSession" AS s
+           WHERE s."id" = ps."sessionId" AND s."userId" = ps."userId"
+             AND ${ACTIVE_PUSH_SESSION_SQL}
+         )
+         OR EXISTS (
+           SELECT 1 FROM "WingslabDriverSession" AS s
+           WHERE s."id" = ps."sessionId" AND s."userId" = ps."userId"
+             AND ${ACTIVE_PUSH_SESSION_SQL}
+         )
+       )
+  `);
+  const fcm = await prisma.$executeRawUnsafe(`
+    DELETE FROM "FcmToken" AS ft
+    WHERE ft."sessionId" IS NULL
+       OR NOT (
+         EXISTS (
+           SELECT 1 FROM "AccountSession" AS s
+           WHERE s."id" = ft."sessionId" AND s."userId" = ft."userId"
+             AND ${ACTIVE_PUSH_SESSION_SQL}
+         )
+         OR EXISTS (
+           SELECT 1 FROM "WingslabDriverSession" AS s
+           WHERE s."id" = ft."sessionId" AND s."userId" = ft."userId"
+             AND ${ACTIVE_PUSH_SESSION_SQL}
+         )
+       )
+  `);
+  return { web: Number(web) || 0, fcm: Number(fcm) || 0 };
+}
+
 /**
  * Barre suscripciones push obsoletas y elimina las que ya no están activas
  * (el navegador responde 410/404). Complementa la limpieza "lazy" que ocurre
@@ -97,6 +143,15 @@ async function cleanupStaleFcmTokens(): Promise<number> {
 
 export function startCleanupPushSubscriptionsJob() {
   cron.schedule('0 4 * * 1', async () => {
+    try {
+      const orphaned = await cleanupOrphanedSessionRegistrations();
+      if (orphaned.web > 0 || orphaned.fcm > 0) {
+        logger.info(`[CleanupPush] ${orphaned.web} suscripciones web y ${orphaned.fcm} tokens FCM de sesiones cerradas eliminados.`);
+      }
+    } catch (err) {
+      logger.error('[CleanupPush] Error limpiando registros de sesiones cerradas:', err);
+    }
+
     try {
       const deleted = await cleanupStalePushSubscriptions();
       if (deleted > 0) {

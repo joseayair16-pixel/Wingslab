@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { unsubscribeBrowserPush } from '@sadel/shared';
 import { clearDriverSession, driverSessionReplaced, DriverAuthError, ensureDriverSession, getDriverProfile, loginDriver, logoutDriver, migrateLegacyDriverSession, readDriverSession, sameDriverSession, type DriverProfile, type DriverSession } from '../../../lib/driver-session';
 import redWordmark from '../../../assets/wingslab-wordmark-red.png';
 import whiteWordmark from '../../../assets/wingslab-wordmark.png';
@@ -82,6 +83,7 @@ export default function DriverAccountPage() {
     setBusy(true);
     try {
       await logoutDriver(localStorage, session);
+      await unsubscribeBrowserPush();
       setSession(null); setProfile(null); setError(''); setPassword('');
     } catch {
       setError('No se pudo confirmar el cierre de sesión. Comprueba tu conexión e intenta de nuevo.');
