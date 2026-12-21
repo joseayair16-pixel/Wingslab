@@ -6,6 +6,7 @@ import ServiceWorkerRegister from './ServiceWorkerRegister';
 import SessionRefreshBootstrap from '../components/SessionRefreshBootstrap';
 import InstallAppButton from '../components/InstallAppButton';
 import AppUpdateBanner from '../components/AppUpdateBanner';
+import { CustomerPushPrompt } from '../components/CustomerPushPrompt';
 import SplashScreen from '../components/SplashScreen';
 import DriverArrivalModal from '../components/DriverArrivalModal';
 import { ClientOnly, PageContent } from '../components/ClientOnly';
@@ -178,6 +179,7 @@ export default function RootLayout({
         <SessionRefreshBootstrap />
         <ClientOnly><InstallAppButton /></ClientOnly>
         <ClientOnly><AppUpdateBanner /></ClientOnly>
+        <ClientOnly><CustomerPushPrompt /></ClientOnly>
         <SplashScreen />
         <PageContent>{children}</PageContent>
         <ClientOnly><DriverArrivalModal /></ClientOnly>

@@ -21,6 +21,7 @@ import { isAppleMobileBrowser } from '../lib/pushPlatform';
 const API_URL = '/api';
 const STORAGE_KEY = 'sadel.customer';
 const RECONCILE_RETRY_MS = 60_000;
+const PUSH_STATUS_EVENT = 'sadel:push-status';
 
 let cachedVapidKey: string | null = null;
 let vapidKeyPromise: Promise<string> | null = null;
@@ -102,6 +103,9 @@ function needsIosPwaInstall(): boolean {
 
 export const usePushNotifications = () => {
   const [isSubscribed, setIsSubscribed] = useState(false);
+  // `ready` evita mostrar el modal de activación mientras se reconcilia la
+  // suscripción real (permiso concedido + registro en backend) al abrir/login.
+  const [ready, setReady] = useState(false);
   // Estado (no valor en render) para evitar mismatch de hidratación: en SSR es null,
   // y se calcula del lado del cliente tras montar.
   const [pushSupportIssue, setPushSupportIssue] = useState<string | null>(null);
@@ -113,6 +117,22 @@ export const usePushNotifications = () => {
   const mountedRef = useRef(true);
   const reconcileInFlightRef = useRef<Promise<boolean> | null>(null);
   const retryTimerRef = useRef<number | null>(null);
+
+  const applySubscribed = useCallback((value: boolean) => {
+    if (mountedRef.current) setIsSubscribed(value);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(PUSH_STATUS_EVENT, { detail: { subscribed: value } }));
+    }
+  }, []);
+
+  useEffect(() => {
+    const onStatus = (event: Event) => {
+      const next = (event as CustomEvent<{ subscribed?: boolean }>).detail?.subscribed;
+      if (typeof next === 'boolean' && mountedRef.current) setIsSubscribed(next);
+    };
+    window.addEventListener(PUSH_STATUS_EVENT, onStatus);
+    return () => window.removeEventListener(PUSH_STATUS_EVENT, onStatus);
+  }, []);
 
   // Dentro del WebView de la app nativa NO existe web-push (service worker /
   // pushManager): las notificaciones van por FCM nativo. Este flag corta todo
@@ -170,7 +190,7 @@ export const usePushNotifications = () => {
     const session = readStoredSession(STORAGE_KEY);
     const token = tokenOverride || session.token || '';
     if (!token || Notification.permission !== 'granted' || getPushSupportIssue() || needsIosPwaInstall()) {
-      if (mountedRef.current) setIsSubscribed(false);
+      applySubscribed(false);
       return false;
     }
 
@@ -213,16 +233,14 @@ export const usePushNotifications = () => {
         await persistSecrets(token, subscription.endpoint);
         await sendSubscriptionToBackend(subscription, token, persistSecrets);
         clearRetryTimer();
-        if (mountedRef.current) {
-          setPermissionDenied(false);
-          setIsSubscribed(true);
-        }
+        if (mountedRef.current) setPermissionDenied(false);
+        applySubscribed(true);
         return true;
       } catch (error) {
-        if (mountedRef.current) {
-          if ('Notification' in window) setPermissionDenied(Notification.permission === 'denied');
-          setIsSubscribed(false);
+        if (mountedRef.current && 'Notification' in window) {
+          setPermissionDenied(Notification.permission === 'denied');
         }
+        applySubscribed(false);
         if (typeof window !== 'undefined' && readStoredSession(STORAGE_KEY).token && Notification.permission === 'granted') {
           // Sin tokenOverride: si la sesión rotó mientras tanto, el reintento
           // debe usar la sesión vigente, no la credencial anterior.
@@ -239,7 +257,18 @@ export const usePushNotifications = () => {
 
     reconcileInFlightRef.current = task;
     return task;
-  }, [clearRetryTimer, persistSecrets, scheduleReconcileRetry]);
+  }, [applySubscribed, clearRetryTimer, persistSecrets, scheduleReconcileRetry]);
+
+  const silentReconcile = useCallback(async (tokenOverride?: string) => {
+    if (mountedRef.current) setReady(false);
+    try {
+      await reconcileWebPush(tokenOverride);
+    } catch {
+      // El estado queda en `isSubscribed=false` y el modal ofrece reintentar.
+    } finally {
+      if (mountedRef.current) setReady(true);
+    }
+  }, [reconcileWebPush]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -256,82 +285,66 @@ export const usePushNotifications = () => {
     // recibe nada. Se espera al bridge (con límite) antes de decidir canal.
     let cancelled = false;
 
-    const detectNative = () => {
+    const detectNative = async () => {
       // Consultar el permiso nativo sin mostrar el diálogo (FCM). Se distingue
       // denegado permanente (guiar a ajustes) de aún-no-preguntado (invitar):
       // colapsarlo todo a "no concedido" prometía activaciones imposibles.
-      getNativePushPermissionState()
-        .then((state) => {
-          if (cancelled) return;
-          setPermissionDenied(state === 'denied');
-          setIsSubscribed(state === 'granted' && Boolean(readNativeFcmToken()));
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setIsSubscribed(false);
-        });
+      try {
+        const state = await getNativePushPermissionState();
+        if (cancelled) return;
+        setPermissionDenied(state === 'denied');
+        applySubscribed(state === 'granted' && Boolean(readNativeFcmToken()));
+      } catch {
+        if (cancelled) return;
+        applySubscribed(false);
+      } finally {
+        if (!cancelled) setReady(true);
+      }
     };
 
-    const detectWeb = () => {
-      setPushSupportIssue(getPushSupportIssue());
-      setNeedsIosInstall(needsIosPwaInstall());
+    const detectWeb = async () => {
+      const supportIssue = getPushSupportIssue();
+      const needsInstall = needsIosPwaInstall();
+      setPushSupportIssue(supportIssue);
+      setNeedsIosInstall(needsInstall);
       if (typeof window === 'undefined' || !('Notification' in window)) {
         // Sin API no hay permiso que evaluar (pushSupportIssue ya lo cubre).
+        applySubscribed(false);
+        setReady(true);
         return;
       }
       setPermissionDenied(Notification.permission === 'denied');
-      if (Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token && !getPushSupportIssue() && !needsIosPwaInstall()) {
-        void reconcileWebPush().catch(() => {});
-      } else {
-        setIsSubscribed(false);
+      const token = readStoredSession(STORAGE_KEY).token;
+      if (Notification.permission === 'granted' && token && !supportIssue && !needsInstall) {
+        await silentReconcile();
+        return;
       }
+      applySubscribed(false);
+      setReady(true);
+    };
+
+    const sync = () => {
+      if (cancelled) return;
+      if (isNativePlatform()) void detectNative();
+      else void detectWeb();
     };
 
     void waitForNativeBridge({ isReady: () => isNativePlatform() }).then((bridgeReady) => {
       if (cancelled) return;
-      if (bridgeReady || isNativePlatform()) detectNative();
-      else detectWeb();
+      if (bridgeReady || isNativePlatform()) void detectNative();
+      else void detectWeb();
     });
 
     const onVisible = () => {
       if (cancelled || document.visibilityState !== 'visible') return;
-      if (isNativePlatform()) detectNative();
-      else if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
-        void reconcileWebPush().catch(() => {});
-      }
+      sync();
     };
-    const onOnline = () => {
-      if (cancelled || isNativePlatform()) return;
-      if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
-        void reconcileWebPush().catch(() => {});
-      }
-    };
+    const onOnline = () => { if (!cancelled && !isNativePlatform()) sync(); };
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted && !cancelled && !isNativePlatform() && 'Notification' in window &&
-          Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
-        void reconcileWebPush().catch(() => {});
-      }
+      if (event.persisted && !cancelled && !isNativePlatform()) sync();
     };
-    const onSessionChanged = () => {
-      if (cancelled || isNativePlatform()) return;
-      if ('Notification' in window) setPermissionDenied(Notification.permission === 'denied');
-      if (!readStoredSession(STORAGE_KEY).token) {
-        clearRetryTimer();
-        setIsSubscribed(false);
-        return;
-      }
-      if ('Notification' in window && Notification.permission === 'granted' && !getPushSupportIssue() && !needsIosPwaInstall()) {
-        void reconcileWebPush().catch(() => {});
-      } else {
-        setIsSubscribed(false);
-      }
-    };
-    const onPushReconcile = () => {
-      if (cancelled || isNativePlatform()) return;
-      if ('Notification' in window && Notification.permission === 'granted' && readStoredSession(STORAGE_KEY).token) {
-        void reconcileWebPush().catch(() => {});
-      }
-    };
+    const onSessionChanged = () => { if (!cancelled) sync(); };
+    const onPushReconcile = () => { if (!cancelled) sync(); };
 
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onPageShow);
@@ -346,8 +359,7 @@ export const usePushNotifications = () => {
       window.removeEventListener('sadel:session-changed', onSessionChanged);
       window.removeEventListener('sadel:push-reconcile', onPushReconcile);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reconcileWebPush]);
+  }, [applySubscribed, silentReconcile]);
 
   const subscribe = useCallback(async (tokenOverride?: string) => {
     try {
@@ -359,13 +371,15 @@ export const usePushNotifications = () => {
         // App nativa: pedir permiso FCM y registrar el token en el backend.
         const perm = await requestNativePushPermission();
         if (perm !== 'granted') {
+          setPermissionDenied(perm === 'denied');
           throw new Error('Permiso de notificación no concedido');
         }
 
         const token = tokenOverride || readStoredSession(STORAGE_KEY).token || '';
         const result = await registerNativePush(API_URL, token);
         if (result.ok) {
-          setIsSubscribed(true);
+          setPermissionDenied(false);
+          applySubscribed(true);
           return;
         }
         throw new Error(
@@ -393,10 +407,12 @@ export const usePushNotifications = () => {
         await Notification.requestPermission();
       }
       if (Notification.permission !== 'granted') {
+        setPermissionDenied(Notification.permission === 'denied');
         throw new Error('Permite las notificaciones en los ajustes del navegador para activar los avisos.');
       }
 
-      await reconcileWebPush(tokenOverride);
+      const subscribed = await reconcileWebPush(tokenOverride);
+      if (!subscribed) throw new Error('No se pudieron activar las notificaciones en este dispositivo.');
     } catch (error: any) {
       if (typeof window !== 'undefined' && 'Notification' in window) {
         setPermissionDenied(Notification.permission === 'denied');
@@ -408,7 +424,7 @@ export const usePushNotifications = () => {
       }
       throw error;
     }
-  }, [reconcileWebPush]);
+  }, [applySubscribed, reconcileWebPush]);
 
   // Cuando el navegador rota la suscripción push (pushsubscriptionchange), el service
   // worker nos avisa para volver a suscribirnos con un endpoint nuevo. El permiso ya
@@ -421,12 +437,12 @@ export const usePushNotifications = () => {
       if (event.data?.type === 'PUSH_SUBSCRIPTION_CHANGED' &&
           !isNativePlatform() && window.Notification?.permission === 'granted' &&
           readStoredSession(STORAGE_KEY).token) {
-        void reconcileWebPush().catch(() => {});
+        void silentReconcile();
       }
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [isNative, reconcileWebPush]);
+  }, [isNative, silentReconcile]);
 
   // Un refresh silencioso del JWT cambia la credencial con la que el service
   // worker reportaría una rotación de suscripción. Actualizamos los secretos y
@@ -440,15 +456,19 @@ export const usePushNotifications = () => {
         await persistSecrets(nextToken);
         if (window.Notification?.permission === 'granted' &&
             readStoredSession(STORAGE_KEY).token === nextToken) {
-          await reconcileWebPush(nextToken).catch(() => {});
+          await silentReconcile(nextToken);
         }
       })();
     };
     window.addEventListener('sadel:token-refreshed', onTokenRefreshed);
     return () => window.removeEventListener('sadel:token-refreshed', onTokenRefreshed);
-  }, [isNative, persistSecrets, reconcileWebPush]);
+  }, [isNative, persistSecrets, silentReconcile]);
 
-  return { isSubscribed, pushSupportIssue, needsIosInstall, permissionDenied, subscribe };
+  const refresh = useCallback(() => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('sadel:push-reconcile'));
+  }, []);
+
+  return { isSubscribed, ready, pushSupportIssue, needsIosInstall, permissionDenied, subscribe, refresh };
 };
 
 function subscriptionUsesVapidKey(subscription: PushSubscription, publicKey: string): boolean {

@@ -1,7 +1,7 @@
 'use client';
 import { PAYMENT_METHODS, WINGSLAB_BUSINESS, type SupportedPaymentMethod } from '@sadel/shared';
 import { getWingslabSocketUrl } from '@sadel/shared';
-import { AlertTriangle, ArrowLeft, BadgePercent, Banknote, Bell, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Plus, RefreshCw, Search, ShoppingBag, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Drumstick, Utensils } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BadgePercent, Banknote, Bike, Check, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CirclePlus, ClipboardCheck, Clock, CreditCard, DollarSign, Home, Loader2, Mail, Map, MapPin, MessageCircle, Minus, Plus, RefreshCw, Search, ShoppingBag, Store, Tag, Ticket, Trash2, User, X, ZoomIn, Drumstick, Utensils } from 'lucide-react';
 import officialWordmark from '../../../assets/wingslab-wordmark-red.png';
 import officialWhiteWordmark from '../../../assets/wingslab-wordmark.png';
 import { stableCategoryAtScrollLine, categoryScrollLine } from '../../../lib/categoryScroll';
@@ -71,8 +71,6 @@ type OrderStatus =
   | 'CANCELLED'
   | 'REJECTED';
 
-import { canOfferCustomerWebPush, usePushNotifications } from '../../../hooks/usePushNotifications';
-import { PushActivationButton } from '../../../components/PushActivationButton';
 import { revokeCustomerPush } from '../../../lib/revokeCustomerPush';
 import { useCustomerSounds } from '../../../hooks/useCustomerSounds';
 import { ScheduleProposalModal } from '../../../components/ScheduleProposalModal';
@@ -925,14 +923,6 @@ export default function RestaurantPage({
   const [token, setToken] = useState('');
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
-  const { isSubscribed, subscribe: subscribePush } = usePushNotifications();
-  const [isPushReminderModalOpen, setIsPushReminderModalOpen] = useState(false);
-  useEffect(() => {
-    if (!isPushReminderModalOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsPushReminderModalOpen(false); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [isPushReminderModalOpen]);
   const [showMaxCashModal, setShowMaxCashModal] = useState(false);
   const [showGpsCashModal, setShowGpsCashModal] = useState(false);
   const [rawRestaurant, setRawRestaurant] = useState<PublicRestaurantDetail | null>(initialRestaurant ?? null);
@@ -2671,7 +2661,7 @@ export default function RestaurantPage({
   }, [apiBase, sessionUser?.id, token]);
 
   useEffect(() => {
-    if (!isCheckoutOpen || cardCheckoutDraft || showMaxCashModal || showGpsCashModal || deliveryErrorModal || locationNotice || isPushReminderModalOpen || showCardSessionNotice || transientNotice) {
+    if (!isCheckoutOpen || cardCheckoutDraft || showMaxCashModal || showGpsCashModal || deliveryErrorModal || locationNotice || showCardSessionNotice || transientNotice) {
       return;
     }
 
@@ -2685,7 +2675,7 @@ export default function RestaurantPage({
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
     };
-  }, [closeCheckout, isCheckoutOpen, cardCheckoutDraft, showMaxCashModal, showGpsCashModal, deliveryErrorModal, locationNotice, isPushReminderModalOpen, showCardSessionNotice, transientNotice]);
+  }, [closeCheckout, isCheckoutOpen, cardCheckoutDraft, showMaxCashModal, showGpsCashModal, deliveryErrorModal, locationNotice, showCardSessionNotice, transientNotice]);
 
   useEffect(() => {
     if (locationNotice && locationNoticeRef.current && !locationNoticeRef.current.open) {
@@ -3183,10 +3173,10 @@ export default function RestaurantPage({
   const loyaltyApplied = loyaltySelectionValid && !loyaltyReviewRequired;
   const loyaltyNeedsReview = loyaltySelectionNeedsReview(selectedLoyaltyCard, loyaltyApplied);
   useEffect(() => {
-    if (!loyaltyAvailable || !loyaltyQuote?.eligibility || !loyaltyQuote.cardId || loyaltyOfferShown.current || isCheckoutOpen || customizingProduct || showAuthModal || isRatingModalOpen || cancelledOrderNotice || isDetailModalOpen || isChatOpen || isHoursModalOpen || isPushReminderModalOpen || closedProductPrompt || deliveryErrorModal || locationNotice || showDistanceNotice || previewLightboxOpen) return;
+    if (!loyaltyAvailable || !loyaltyQuote?.eligibility || !loyaltyQuote.cardId || loyaltyOfferShown.current || isCheckoutOpen || customizingProduct || showAuthModal || isRatingModalOpen || cancelledOrderNotice || isDetailModalOpen || isChatOpen || isHoursModalOpen || closedProductPrompt || deliveryErrorModal || locationNotice || showDistanceNotice || previewLightboxOpen) return;
     loyaltyOfferShown.current = true;
     setLoyaltyOfferOpen(true);
-  }, [loyaltyAvailable, loyaltyQuote, isCheckoutOpen, customizingProduct, showAuthModal, isRatingModalOpen, cancelledOrderNotice, isDetailModalOpen, isChatOpen, isHoursModalOpen, isPushReminderModalOpen, closedProductPrompt, deliveryErrorModal, locationNotice, showDistanceNotice, previewLightboxOpen]);
+  }, [loyaltyAvailable, loyaltyQuote, isCheckoutOpen, customizingProduct, showAuthModal, isRatingModalOpen, cancelledOrderNotice, isDetailModalOpen, isChatOpen, isHoursModalOpen, closedProductPrompt, deliveryErrorModal, locationNotice, showDistanceNotice, previewLightboxOpen]);
   useEffect(() => { if (!loyaltyAvailable && loyaltyOfferOpen) { loyaltyOfferShown.current = false; setLoyaltyOfferOpen(false); } }, [loyaltyAvailable, loyaltyOfferOpen]);
   const loyaltyDiscount = loyaltyApplied ? (loyaltyQuote?.discountCents || 0) / 100 : 0;
   const loyaltyExtras = loyaltyApplied && loyaltyQuote?.gift ? giftExtrasCents(giftSelection?.options || []) / 100 : 0;
@@ -4341,13 +4331,10 @@ function triggerHaptic(pattern: number | number[] = 10) {
       });
       triggerHaptic([30, 50, 30]); // Double vibration
 
-      // Recordatorio de notificaciones (no bloqueante): se sugiere activar push
-      // tras el éxito del pedido, en lugar de condicionar la confirmación.
-      if (!payload.isDuplicate && !isSubscribed) {
-        void canOfferCustomerWebPush().then((available) => {
-          if (!available || recentCreatedOrderRef.current?.id !== payload.data.id) return;
-          setIsPushReminderModalOpen(true);
-        });
+      // Recordatorio explícito tras crear el pedido; el modal global decide si
+      // ya está activo, si hay otro diálogo abierto o si debe mostrarse.
+      if (!payload.isDuplicate) {
+        window.dispatchEvent(new CustomEvent('sadel:open-push-prompt', { detail: { reason: 'order' } }));
       }
 
       // Lleva al usuario arriba para ver el banner del pedido activo y lo "late".
@@ -4453,7 +4440,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
   return (
     <main
       className="wl-storefront min-h-[100dvh] text-neutral-900"
-      data-order-overlay={isCartOpen || isCheckoutOpen || !!customizingProduct || showAuthModal || isPushReminderModalOpen || !!cardCheckoutDraft ? 'open' : undefined}
+      data-order-overlay={isCartOpen || isCheckoutOpen || !!customizingProduct || showAuthModal || !!cardCheckoutDraft ? 'open' : undefined}
     >
       {showCardSessionNotice && (
         <dialog
@@ -6574,38 +6561,6 @@ function triggerHaptic(pattern: number | number[] = 10) {
               >
                 Entendido
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Push Reminder Modal */}
-      {isPushReminderModalOpen && (
-        <div role="dialog" aria-modal="true" aria-labelledby="wl-push-reminder-title" className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onClick={() => setIsPushReminderModalOpen(false)}></div>
-          <div className="relative w-full max-w-sm rounded-[32px] border border-black/5 bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:border-neutral-700 dark:bg-neutral-900">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-3xl dark:bg-red-950/40">
-              <Bell className="h-8 w-8 text-[var(--accent)] dark:text-red-300" strokeWidth={1.5} />
-            </div>
-            <h3 id="wl-push-reminder-title" className="text-center text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
-              ¡No pierdas de vista tu pedido!
-            </h3>
-            <p className="mt-3 text-center text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-              Tu pedido ya se envió. Puedes activar avisos en este dispositivo o consultar el estado desde Pedidos.
-            </p>
-            <div className="mt-6 flex flex-col gap-3">
-                  <PushActivationButton
-                    activate={subscribePush}
-                    onActivated={() => setIsPushReminderModalOpen(false)}
-                    className="w-full rounded-full bg-[#bb0a0e] px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_16px_rgba(187,10,14,0.25)] transition hover:bg-[#94070b] active:scale-[0.98] active-scale disabled:opacity-60 dark:bg-red-700 dark:text-white dark:shadow-[0_8px_16px_rgba(0,0,0,0.35)] dark:hover:bg-red-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsPushReminderModalOpen(false)}
-                    className="w-full rounded-full px-4 py-3 text-sm font-semibold text-neutral-500 transition hover:bg-neutral-100 active:scale-[0.98] active-scale dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  >
-                    Ahora no
-                  </button>
             </div>
           </div>
         </div>

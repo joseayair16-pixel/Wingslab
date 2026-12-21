@@ -208,7 +208,7 @@ export const restaurantOrderHistorySelect = Prisma.validator<Prisma.OrderSelect>
   address: { select: { street: true, number: true, apartment: true, neighborhood: true, city: true, state: true, zipCode: true, country: true, reference: true } },
   items: { select: { id: true, quantity: true, unitPrice: true, subtotal: true, specialInstructions: true, sellBy: true, weightG: true,
     options: { select: { id: true, name: true, price: true } },
-    product: { select: { id: true, name: true } },
+    product: { select: { id: true, name: true, image: true } },
   } },
   restaurant: { select: { id: true, name: true, hasOwnDelivery: true } },
   supportRestaurant: { select: { id: true, name: true, contactPhone: true } },

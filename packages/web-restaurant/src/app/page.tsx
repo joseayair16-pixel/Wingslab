@@ -11,7 +11,7 @@ import {
   mexicoCityTimeInputValue,
   mexicoCityWallTimeToDate,
 } from '../lib/mexico-city-time';
-import { AlertTriangle, ArrowRight, ArrowUpDown, Award, Bike, CalendarDays, Check, ChefHat, ChevronDown, CircleDot, ClipboardList, Clock, Home as HomeIcon, Info, Layers, LayoutGrid, Loader2, Lock, LogOut, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, RotateCcw, Search, Settings, ShoppingBag, SlidersHorizontal, Sparkles, Store, Tag, Trash2, Truck, User, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUpDown, Award, Banknote, Bike, CalendarDays, Check, ChefHat, ChevronDown, CircleDot, ClipboardList, Clock, CreditCard, Home as HomeIcon, Info, Layers, LayoutGrid, Loader2, Lock, LogOut, Mail, MapPin, Megaphone, MessageCircle, MessageSquareText, Minus, Moon, Package, Pencil, Phone, Plus, Printer, RefreshCw, RotateCcw, Search, Settings, ShoppingBag, SlidersHorizontal, Sparkles, Store, Tag, Trash2, Truck, User, Users, X } from 'lucide-react';
 import redWordmark from '../assets/wingslab-wordmark-red.png';
 import { SectionHeader } from '../components/SectionHeader';
 import whiteWordmark from '../assets/wingslab-wordmark-white.png';
@@ -9320,10 +9320,15 @@ function LegacyHome({ v2, v2Login }: {
                                       </button>
                                     </div>
                                   ) : (
-                                    category.products.map((product) => (
+                                    category.products.map((product) => {
+                                      const hasDiscount = product.discountPrice != null && product.discountPrice > 0 && product.discountPrice < product.price;
+                                      const discountPercent = hasDiscount && product.price > 0
+                                        ? Math.round((1 - product.discountPrice! / product.price) * 100)
+                                        : 0;
+                                      return (
                                       <div
                                         key={product.id}
-                                        className={`wl-menu-manager-product flex flex-col gap-3 px-4 py-3.5 transition hover:bg-neutral-50 ${selectedProductIds.has(product.id) ? 'bg-sky-50/60' : ''} sm:flex-row sm:items-center sm:gap-4`}
+                                        className={`wl-menu-manager-product flex flex-col gap-3 px-4 py-3.5 transition hover:bg-neutral-50 ${selectedProductIds.has(product.id) ? 'bg-sky-50/60' : ''} ${hasDiscount ? 'is-offer' : ''} sm:flex-row sm:items-center sm:gap-4`}
                                       >
                                         <div className="flex min-w-0 flex-1 items-start gap-3">
                                         {isSelectionMode ? (
@@ -9346,6 +9351,13 @@ function LegacyHome({ v2, v2Login }: {
                                         <div className="min-w-0 flex-1 py-0.5">
                                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                             <p className="min-w-0 truncate text-[15px] font-semibold leading-5 text-neutral-950">{product.name}</p>
+                                            {hasDiscount ? (
+                                              <span className="wl-product-offer-badge">
+                                                <Tag aria-hidden="true" />
+                                                Oferta
+                                                {discountPercent > 0 ? <strong>-{discountPercent}%</strong> : null}
+                                              </span>
+                                            ) : null}
                                             {product.promoType === 'MULTI_BUY' && product.promoBuyQuantity != null && product.promoPayQuantity != null && product.promoBuyQuantity > 0 && product.promoPayQuantity > 0 ? (
                                               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                                                 {product.promoBuyQuantity} x {product.promoPayQuantity}
@@ -9358,8 +9370,11 @@ function LegacyHome({ v2, v2Login }: {
                                         </div>
                                         </div>
                                         <div className="flex flex-wrap items-center justify-between gap-3 min-[420px]:flex-nowrap sm:w-auto sm:justify-start sm:gap-4">
-                                          <div className="flex min-w-0 items-center gap-2.5">
-                                            <span className="shrink-0 text-[15px] font-bold text-neutral-950">{product.discountPrice ? formatCurrency(product.discountPrice) : formatCurrency(product.price)}</span>
+                                          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                                            <span className={`shrink-0 text-[15px] font-bold ${hasDiscount ? 'text-[#bb0a0e]' : 'text-neutral-950'}`}>{formatCurrency(hasDiscount ? product.discountPrice! : product.price)}</span>
+                                            {hasDiscount ? (
+                                              <del className="shrink-0 text-[12px] font-medium text-neutral-400" title="Precio anterior">{formatCurrency(product.price)}</del>
+                                            ) : null}
                                             <span className={`text-xs font-medium ${product.isAvailable ? 'text-emerald-700' : 'text-neutral-500'}`}>{product.isAvailable ? 'Disponible' : 'Agotado'}</span>
                                             <Toggle
                                               checked={product.isAvailable}
@@ -9391,7 +9406,8 @@ function LegacyHome({ v2, v2Login }: {
                                           </div>
                                         </div>
                                       </div>
-                                    ))
+                                      );
+                                    })
                                   )}
                                 </div>
                               </section>
@@ -11581,7 +11597,17 @@ const CountdownText = memo(function CountdownText({ order, className = "" }: Cou
   );
 });
 
+function ComandaProductImage({ image, name }: { image?: string | null; name?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!image || failed) return <Package aria-hidden="true" />;
+  return <img src={image} alt={name ? `Imagen de ${name}` : ''} loading="lazy" onError={() => setFailed(true)} />;
+}
+
 function TicketReading({ order, prepCountdown }: { order: OrderItem; prepCountdown?: React.ReactNode }) {
+  const isCompleted = ['DELIVERED', 'COMPLETED'].includes(order.status);
+  const stepLabels = ['Preparación', 'Lista', order.fulfillmentType === 'PICKUP' ? 'Recogida' : 'En entrega', 'Completada'];
+  const currentStep = ['PENDING', 'CONFIRMED', 'PREPARING'].includes(order.status) ? 0 : order.status === 'READY' ? 1 : ['PICKED_UP', 'IN_TRANSIT'].includes(order.status) ? 2 : isCompleted ? stepLabels.length : 3;
+  const customerNote = parseStoreNotes(order.notes);
   return <>
     <div className="wl-comanda-customer">
       <div className="wl-comanda-customer-info">
@@ -11591,10 +11617,26 @@ function TicketReading({ order, prepCountdown }: { order: OrderItem; prepCountdo
       </div>
       {prepCountdown}
     </div>
-    {!['CANCELLED', 'REJECTED'].includes(order.status) && <div className="wl-comanda-progress" aria-label="Progreso del pedido">{['Preparación', 'Lista', order.fulfillmentType === 'PICKUP' ? 'Recogida' : 'En entrega', 'Completada'].map((label, index) => { const current = ['PENDING', 'CONFIRMED', 'PREPARING'].includes(order.status) ? 0 : order.status === 'READY' ? 1 : ['PICKED_UP', 'IN_TRANSIT'].includes(order.status) ? 2 : 3; return <div key={label} className={index < current ? 'is-done' : index === current ? 'is-current' : ''} aria-current={index === current ? 'step' : undefined}><span>{index < current ? <Check aria-hidden="true" /> : index === current ? <i aria-hidden="true" /> : null}</span><small>{label}</small></div>; })}</div>}
-    {['DELIVERED', 'COMPLETED'].includes(order.status) && <div className="wl-comanda-stamp-area"><span className="wl-comanda-stamp">Entregado</span></div>}
-    <div className="wl-comanda-products"><h3>Productos ({order.items?.length || 0})</h3>{(order.items || []).map((item) => <div className="wl-comanda-product" key={item.id}><span className="wl-order-thumb">{item.product?.image ? <img src={item.product.image} alt="" /> : <Package aria-hidden="true" />}</span><div><strong>{item.product?.name || 'Producto'}{item.weightG ? ` (${item.weightG} g)` : ''}</strong>{item.options?.length ? <p>{item.options.map(option => option.name).join(' · ')}</p> : null}{item.specialInstructions && <p>{item.specialInstructions}</p>}</div><b>×{item.quantity}</b>{item.unitPrice != null && <b>{formatCurrency(Number(item.unitPrice) * item.quantity)}</b>}</div>)}</div>
-    {parseStoreNotes(order.notes) && <div className="wl-comanda-note"><strong>Nota del cliente</strong><p>{parseStoreNotes(order.notes)}</p></div>}
+    {!['CANCELLED', 'REJECTED'].includes(order.status) && <div className="wl-comanda-progress" aria-label="Progreso del pedido">{stepLabels.map((label, index) => <div key={label} className={index < currentStep ? 'is-done' : index === currentStep ? 'is-current' : ''} aria-current={index === currentStep ? 'step' : undefined}><span>{index < currentStep ? <Check aria-hidden="true" /> : index === currentStep ? <i aria-hidden="true" /> : null}</span><small>{label}</small></div>)}</div>}
+    {isCompleted && <div className="wl-comanda-stamp-area"><span className="wl-comanda-stamp"><Check aria-hidden="true" />{order.status === 'COMPLETED' ? 'Pedido completado' : 'Pedido entregado'}</span></div>}
+    <div className="wl-comanda-products">
+      <div className="wl-comanda-section-head"><h3>Productos</h3><span className="wl-comanda-count">{order.items?.length || 0}</span></div>
+      <div className="wl-comanda-product-list">
+        {(order.items || []).map((item) => <div className="wl-comanda-product" key={item.id}>
+          <span className="wl-order-thumb wl-comanda-product-thumb"><ComandaProductImage image={item.product?.image} name={item.product?.name} /></span>
+          <div className="wl-comanda-product-info">
+            <strong>{item.product?.name || 'Producto'}{item.weightG ? ` (${item.weightG} g)` : ''}</strong>
+            {item.options?.length ? <p className="wl-comanda-product-options">{item.options.map(option => option.name).join(' · ')}</p> : null}
+            {item.specialInstructions && <p className="wl-comanda-product-note">{item.specialInstructions}</p>}
+          </div>
+          <div className="wl-comanda-product-price">
+            <span className="wl-comanda-product-qty">×{item.quantity}</span>
+            {item.unitPrice != null && <strong>{formatCurrency(Number(item.unitPrice) * item.quantity)}</strong>}
+          </div>
+        </div>)}
+      </div>
+    </div>
+    {customerNote && <div className="wl-comanda-note"><strong>Nota del cliente</strong><p>{customerNote}</p></div>}
   </>;
 }
 
@@ -11605,19 +11647,33 @@ function HistoryTicketReading({ order }: { order: OrderItem }) {
   const paymentStatus: Record<string, string> = {
     PENDING: 'Pendiente', COMPLETED: 'Pagado', FAILED: 'Fallido',
   };
+  const deliveryLabel = order.fulfillmentType === 'PICKUP' ? 'Para recoger' : order.fulfillmentType === 'DELIVERY' ? 'A domicilio' : 'No indicado';
+  const paymentLabel = order.paymentMethod ? paymentMethod[order.paymentMethod] || 'Otro' : 'No indicado';
+  const paymentStatusLabel = order.paymentStatus ? paymentStatus[order.paymentStatus] || order.paymentStatus : 'Estado no indicado';
   return <>
-    <p className="wl-orders-overview-note">Los nombres de productos y los datos de contacto o dirección pueden reflejar información actual.</p>
+    <p className="wl-comanda-notice"><Info aria-hidden="true" /><span>Los nombres de productos y los datos de contacto o dirección pueden reflejar información actual.</span></p>
     <TicketReading order={order} />
-    <div className="wl-order-details grid gap-2 text-sm">
-      <p><strong>Tipo:</strong> {order.fulfillmentType === 'PICKUP' ? 'Para recoger' : order.fulfillmentType === 'DELIVERY' ? 'A domicilio' : 'No indicado'}</p>
-      <p><strong>Pago:</strong> {order.paymentMethod ? paymentMethod[order.paymentMethod] || 'Otro' : 'No indicado'} · {order.paymentStatus ? paymentStatus[order.paymentStatus] || order.paymentStatus : 'Estado no indicado'}</p>
-      {order.subtotal != null && <p><strong>Subtotal:</strong> {formatCurrency(order.subtotal)}</p>}
-      {order.taxAmount != null && <p><strong>Impuestos:</strong> {formatCurrency(order.taxAmount)}</p>}
-      {order.serviceFee != null && <p><strong>Servicio:</strong> {formatCurrency(order.serviceFee)}</p>}
-      {order.fulfillmentType === 'DELIVERY' && order.deliveryFee != null && <p><strong>Envío:</strong> {formatCurrency(order.deliveryFee)}</p>}
-      {order.promoDiscountAmount != null && order.promoDiscountAmount > 0 && <p><strong>Descuento:</strong> −{formatCurrency(order.promoDiscountAmount)}{order.promoCode ? ` (${order.promoCode})` : ''}</p>}
-      {order.cancellationReason && <p><strong>Motivo de cancelación:</strong> {order.cancellationReason}</p>}
-    </div>
+    <section className="wl-comanda-summary" aria-label="Resumen del pedido">
+      <h3>Resumen del pedido</h3>
+      <div className="wl-comanda-summary-grid">
+        <div className="wl-comanda-summary-item">
+          <span className="wl-comanda-summary-icon">{order.fulfillmentType === 'PICKUP' ? <Store aria-hidden="true" /> : <Truck aria-hidden="true" />}</span>
+          <div><small>Tipo de entrega</small><strong>{deliveryLabel}</strong></div>
+        </div>
+        <div className="wl-comanda-summary-item">
+          <span className="wl-comanda-summary-icon">{order.paymentMethod === 'CASH' ? <Banknote aria-hidden="true" /> : <CreditCard aria-hidden="true" />}</span>
+          <div><small>Pago</small><strong>{paymentLabel}</strong><span className={`wl-comanda-pay-status${order.paymentStatus === 'COMPLETED' ? ' is-paid' : ''}`}>{paymentStatusLabel}</span></div>
+        </div>
+      </div>
+      <dl className="wl-comanda-costs">
+        {order.subtotal != null && <div><dt>Subtotal</dt><dd>{formatCurrency(order.subtotal)}</dd></div>}
+        {order.taxAmount != null && <div><dt>Impuestos</dt><dd>{formatCurrency(order.taxAmount)}</dd></div>}
+        {order.serviceFee != null && <div><dt>Servicio</dt><dd>{formatCurrency(order.serviceFee)}</dd></div>}
+        {order.fulfillmentType === 'DELIVERY' && order.deliveryFee != null && <div><dt>Envío</dt><dd>{formatCurrency(order.deliveryFee)}</dd></div>}
+        {order.promoDiscountAmount != null && order.promoDiscountAmount > 0 && <div className="is-discount"><dt>Descuento{order.promoCode ? ` (${order.promoCode})` : ''}</dt><dd>−{formatCurrency(order.promoDiscountAmount)}</dd></div>}
+      </dl>
+      {order.cancellationReason && <p className="wl-comanda-cancel-reason"><strong>Motivo de cancelación</strong><span>{order.cancellationReason}</span></p>}
+    </section>
   </>;
 }
 
