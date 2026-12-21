@@ -41,6 +41,11 @@ function statusCopy(status: LoyaltyOfferStatus): string {
     : 'Puedes incluir esta recompensa en el pedido que completará tu tarjeta.';
 }
 
+function lineStatusCopy(status: LoyaltyOfferStatus, applied: boolean): string {
+  if (applied) return 'En este pedido';
+  return status === 'earned' ? 'Disponible' : 'Completa tu pedido';
+}
+
 function RewardIcon({ type }: { type: LoyaltyOfferReward['type'] }) {
   return type === 'gift' ? <Gift aria-hidden="true" /> : <Tag aria-hidden="true" />;
 }
@@ -105,13 +110,12 @@ export function LoyaltyOfferLine({ reward, status, applied, disabled = false, on
       <div className={styles.lineBody}>
         <div className={styles.lineTop}>
           <div className={styles.lineText}>
-            <strong>{reward.type === 'gift' ? reward.description.replace(/\s*·\s*Gratis$/i, '') : reward.description}</strong>
+            <div className={styles.lineTitle}>
+              <strong>{reward.type === 'gift' ? reward.description.replace(/\s*·\s*Gratis$/i, '') : reward.description}</strong>
+              {reward.type === 'gift' && <span className={styles.linePrice}>Gratis</span>}
+            </div>
             <span className={styles.lineLabel}><Gift aria-hidden="true" /> {reward.type === 'gift' ? 'Regalo de fidelidad' : 'Recompensa de fidelidad'}</span>
           </div>
-          {reward.type === 'gift' && <span className={styles.linePrice}>Gratis</span>}
-        </div>
-        <div className={styles.lineBottom}>
-          <span>{applied ? 'Seleccionada para este pedido' : statusCopy(status)}</span>
           <button
             type="button"
             className={`${styles.lineAction} ${applied ? styles.lineActionRemove : styles.lineActionAdd}`}
@@ -121,20 +125,21 @@ export function LoyaltyOfferLine({ reward, status, applied, disabled = false, on
             {applied ? 'Quitar' : 'Agregar'}
           </button>
         </div>
-        {hasCustomization && (
-          <div className={styles.lineCustomization}>
-            {customizationLines.length > 0 && (
-              <div className={styles.lineCustomizationText}>
-                {customizationLines.map(line => <p key={line}>{line}</p>)}
-              </div>
-            )}
-            {customization?.canEdit && customization.onEdit && (
-              <button type="button" className={styles.lineEdit} disabled={disabled} onClick={customization.onEdit}>
-                Editar regalo
-              </button>
-            )}
-          </div>
-        )}
+        <div className={styles.lineBottom}>
+          <span>{lineStatusCopy(status, applied)}</span>
+          {hasCustomization && (
+            <div className={styles.lineCustomization}>
+              {customizationLines.length > 0 && (
+                <p className={styles.lineCustomizationText}>{customizationLines.join(' · ')}</p>
+              )}
+              {customization?.canEdit && customization.onEdit && (
+                <button type="button" className={styles.lineEdit} disabled={disabled} onClick={customization.onEdit}>
+                  Editar
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
