@@ -101,6 +101,22 @@ test('staging keeps its existing restaurant-hours default', () => {
   expect(configuredJobSelection(env)).toEqual({ restaurantHours: true });
 });
 
+test('the review timeout needs an explicit opt-in on Railway production with the staging feature profile', () => {
+  const env: NodeJS.ProcessEnv = {
+    WINGSLAB_DEPLOYMENT_TARGET: 'railway',
+    WINGSLAB_PROFILE: 'railway',
+    WINGSLAB_ENVIRONMENT: 'staging',
+    WINGSLAB_RUNTIME_AUTHORIZED: 'railway',
+    RAILWAY_ENVIRONMENT_NAME: 'production',
+  };
+  expect(configuredJobSelection(env).orderReviewTimeout).toBeUndefined();
+  expect(configuredJobSelection({ ...env, RAILWAY_ENVIRONMENT_NAME: 'staging', WINGSLAB_ORDER_REVIEW_TIMEOUT_ENABLED: 'true' }).orderReviewTimeout).toBeUndefined();
+  const optedIn = { ...env, WINGSLAB_ORDER_REVIEW_TIMEOUT_ENABLED: 'true' };
+  expect(configuredJobSelection(optedIn)).toMatchObject({ orderReviewTimeout: true, restaurantHours: true });
+  expect(validateJobSelection(configuredJobSelection(optedIn), optedIn).orderReviewTimeout).toBe(true);
+  expect(() => validateJobSelection({ orderReviewTimeout: true }, env)).toThrow();
+});
+
 test('reviewed local container keeps its existing order-review timeout', () => {
   const env: NodeJS.ProcessEnv = {
     WINGSLAB_PROFILE: 'container',

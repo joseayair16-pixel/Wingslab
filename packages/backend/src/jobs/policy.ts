@@ -1,4 +1,8 @@
-import { restaurantHoursJobEnabled, webPushRetryJobEnabled } from '../config/isolation';
+import {
+  railwayOrderReviewTimeoutEnabled,
+  restaurantHoursJobEnabled,
+  webPushRetryJobEnabled,
+} from '../config/isolation';
 
 /** Capability inventory, independent from cron registration and domain logic. */
 export const JOB_GROUPS = {
@@ -63,11 +67,12 @@ export function configuredJobSelection(env: NodeJS.ProcessEnv = process.env): Jo
   if (productionAllowlist !== null) {
     return Object.fromEntries([...productionAllowlist].map(name => [name, true])) as JobSelection;
   }
+  const localOrderReviewTimeout = env.WINGSLAB_PROFILE === 'container' &&
+    env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b';
   return {
     ...(webPushRetryJobEnabled(env) ? { notificationRetry: true } : {}),
     ...(restaurantHoursJobEnabled(env) ? { restaurantHours: true } : {}),
-    ...(env.WINGSLAB_PROFILE === 'container' &&
-        env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b'
+    ...((localOrderReviewTimeout || railwayOrderReviewTimeoutEnabled(env))
       ? { orderReviewTimeout: true }
       : {}),
   };
@@ -89,8 +94,10 @@ export function validateJobSelection(
     } else if (!(
       (name === 'notificationRetry' && webPushRetryJobEnabled(env)) ||
       (name === 'restaurantHours' && restaurantHoursJobEnabled(env)) ||
-      (name === 'orderReviewTimeout' && env.WINGSLAB_PROFILE === 'container' &&
-        env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b')
+      (name === 'orderReviewTimeout' && (
+        (env.WINGSLAB_PROFILE === 'container' && env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b') ||
+        railwayOrderReviewTimeoutEnabled(env)
+      ))
     )) {
       throw new Error(`[WingsLab] Job ${name} is not authorized for this runtime.`);
     }

@@ -306,6 +306,13 @@ siembra automáticamente al reiniciar.
   pedidos reales y emitirán eventos internos según corresponda; configurarlas
   requiere aprobación operativa y esquema/datos listos. Esta implementación y
   sus pruebas unitarias no las ejecutan.
+- **Vencimiento de revisión en Railway producción con perfil staging:** los
+  servicios que conservan `WINGSLAB_ENVIRONMENT=staging` para mantener activos
+  los gates de reparto QR pueden habilitar únicamente el vencimiento de cinco
+  minutos con `WINGSLAB_ORDER_REVIEW_TIMEOUT_ENABLED=true`. Solo surte efecto
+  con `WINGSLAB_DEPLOYMENT_TARGET=railway`, `WINGSLAB_PROFILE=railway`,
+  `WINGSLAB_RUNTIME_AUTHORIZED=railway` y `RAILWAY_ENVIRONMENT_NAME=production`;
+  no reemplaza la lista comercial ni enciende otros jobs.
 - La lista excluye `cleanupPushSubscriptions` (sondas externas), `cleanupOrphanMedia`
   (borrado en Cloudinary) y `notificationRetry` (puede reproducir notificaciones
   externas). Esos trabajos requieren una autorización y configuración separadas.

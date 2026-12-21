@@ -7,34 +7,126 @@ import { emitNotification } from '../services/socket.service';
 import { sendPushNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
 import crypto from 'node:crypto';
-import { ORDER_DECISION_STARTED, ORDER_DECISION_WINDOW_MS } from '../services/order-decision-window';
+import {
+  ORDER_DECISION_STARTED,
+  ORDER_DECISION_WINDOW_MS,
+  isDecisionWindowExpired,
+  resolveDecisionStartMs,
+} from '../services/order-decision-window';
+import { readReviewQueue } from '../services/review-queue';
 
-/** Only orders explicitly presented by the WingsLab panel can expire. */
-export async function expireReviewedOrders(fastify: FastifyInstance) {
-  const orders = await prisma.order.findMany({
-    where: { status: 'PENDING', tracking: { some: { status: 'PENDING', notes: ORDER_DECISION_STARTED, createdAt: { lte: new Date(Date.now() - ORDER_DECISION_WINDOW_MS) } } } },
-    take: 50,
-    select: { id: true, restaurant: { select: { id: true, userId: true } }, customer: { select: { userId: true } } },
+type ReviewTimeoutOrder = {
+  id: string;
+  createdAt: Date;
+  scheduledDeliveryAt: Date | null;
+  restaurant: { id: string; userId: string };
+  customer: { userId: string };
+  tracking: Array<{ createdAt: Date }>;
+};
+
+async function rejectExpiredReviewOrder(fastify: FastifyInstance, order: ReviewTimeoutOrder) {
+  await updateOrderStatusByRestaurant({
+    prisma,
+    restaurantUserId: order.restaurant.userId,
+    orderId: order.id,
+    nextStatus: OrderStatus.REJECTED,
+    trackingNote: 'Pedido rechazado automáticamente: venció el plazo de cinco minutos.',
   });
+  const { nextOrderId, queueLength } = await dequeueRestaurantOrder(order.restaurant.id, order.id);
+  const payload = { orderId: order.id, status: OrderStatus.REJECTED };
+  const context = { requestId: crypto.randomUUID(), orderId: order.id };
+  emitNotification(fastify.io, order.customer.userId, 'CUSTOMER', 'order:rejected', payload, context);
+  emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:rejected', payload, context);
+  if (nextOrderId && queueLength > 0) {
+    emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:queue-next',
+      { orderId: nextOrderId, queueLength }, { requestId: context.requestId, orderId: nextOrderId });
+  }
+  await sendPushNotification(order.customer.userId, {
+    title: 'Pedido no aceptado a tiempo',
+    body: 'El restaurante no respondió a tiempo y tu pedido fue rechazado.',
+    icon: '/app-icon-192.png',
+    badge: '/badge.png',
+    data: { orderId: order.id, event: 'order:rejected', url: `/?orderId=${order.id}` },
+  }).catch(error => logger.error('[OrderReview] No se pudo avisar al cliente', { orderId: order.id, error }));
+}
+
+/**
+ * Vence los PENDING cuyo plazo de decisión de cinco minutos ya expiró.
+ *
+ * La fila durable ORDER_DECISION_STARTED ancla los pedidos que el panel ya
+ * mostró. Los pedidos que el panel nunca abrió también vencen: para la cabeza
+ * de la cola se usa el marcador active-since de Redis (o createdAt si el
+ * pedido quedó huérfano de la cola). Los pedidos que esperan turno conservan
+ * el reloj pausado hasta que la cola los promueve. Los programados sin liberar
+ * no entran al respaldo por createdAt.
+ */
+export async function expireReviewedOrders(fastify: FastifyInstance) {
+  const now = Date.now();
+  const threshold = new Date(now - ORDER_DECISION_WINDOW_MS);
+  const orders = await prisma.order.findMany({
+    where: {
+      status: OrderStatus.PENDING,
+      OR: [
+        { tracking: { some: { status: 'PENDING', notes: ORDER_DECISION_STARTED, createdAt: { lte: threshold } } } },
+        {
+          scheduledDeliveryAt: null,
+          createdAt: { lte: threshold },
+          tracking: { none: { status: 'PENDING', notes: ORDER_DECISION_STARTED } },
+        },
+      ],
+    },
+    take: 50,
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      createdAt: true,
+      scheduledDeliveryAt: true,
+      restaurant: { select: { id: true, userId: true } },
+      customer: { select: { userId: true } },
+      tracking: {
+        where: { status: 'PENDING', notes: ORDER_DECISION_STARTED },
+        orderBy: { createdAt: 'asc' },
+        take: 1,
+        select: { createdAt: true },
+      },
+    },
+  });
+
+  const queueHeads = new Map<string, string[] | 'unavailable'>();
+  const getQueueHead = async (restaurantId: string): Promise<string | null | 'unavailable'> => {
+    const cached = queueHeads.get(restaurantId);
+    if (cached === 'unavailable') return cached;
+    if (cached) return cached[0] ?? null;
+    try {
+      const queue = await readReviewQueue(restaurantId, prisma.order);
+      queueHeads.set(restaurantId, queue);
+      return queue[0] ?? null;
+    } catch (error) {
+      logger.error('[OrderReview] No se pudo consultar la cola para expirar pedidos', { restaurantId, error });
+      queueHeads.set(restaurantId, 'unavailable');
+      return 'unavailable';
+    }
+  };
+
   for (const order of orders) {
     try {
-      await updateOrderStatusByRestaurant({ prisma, restaurantUserId: order.restaurant.userId, orderId: order.id, nextStatus: OrderStatus.REJECTED, trackingNote: 'Pedido rechazado automáticamente: venció el plazo de cinco minutos.' });
-      const { nextOrderId, queueLength } = await dequeueRestaurantOrder(order.restaurant.id, order.id);
-      const payload = { orderId: order.id, status: OrderStatus.REJECTED };
-      const context = { requestId: crypto.randomUUID(), orderId: order.id };
-      emitNotification(fastify.io, order.customer.userId, 'CUSTOMER', 'order:rejected', payload, context);
-      emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:rejected', payload, context);
-      if (nextOrderId && queueLength > 0) {
-        emitNotification(fastify.io, order.restaurant.userId, 'RESTAURANT', 'order:queue-next',
-          { orderId: nextOrderId, queueLength }, { requestId: context.requestId, orderId: nextOrderId });
+      const startedAt = order.tracking[0]?.createdAt;
+      let expired = false;
+      if (startedAt) {
+        expired = isDecisionWindowExpired(startedAt.getTime(), now);
+      } else if (!order.scheduledDeliveryAt) {
+        const head = await getQueueHead(order.restaurant.id);
+        if (head === 'unavailable') continue;
+        if (head === null) {
+          expired = isDecisionWindowExpired(order.createdAt.getTime(), now);
+        } else if (head === order.id) {
+          const activeSinceMs = await getActiveSinceMs(order.id);
+          const startMs = resolveDecisionStartMs(order.createdAt, activeSinceMs, now);
+          expired = isDecisionWindowExpired(startMs, now);
+        }
       }
-      await sendPushNotification(order.customer.userId, {
-        title: 'Pedido no aceptado a tiempo',
-        body: 'El restaurante no respondió a tiempo y tu pedido fue rechazado.',
-        icon: '/app-icon-192.png',
-        badge: '/badge.png',
-        data: { orderId: order.id, event: 'order:rejected', url: `/?orderId=${order.id}` },
-      }).catch(error => logger.error('[OrderReview] No se pudo avisar al cliente', { orderId: order.id, error }));
+      if (!expired) continue;
+      await rejectExpiredReviewOrder(fastify, order);
     } catch (error) {
       if ((error as { statusCode?: number }).statusCode !== 409) logger.error('[OrderReview] No se pudo vencer el pedido', { orderId: order.id, error });
     }
@@ -51,6 +143,7 @@ export function registerOrderReviewTimeout(fastify: FastifyInstance) {
     };
     timer = setInterval(tick, 5000);
     timer.unref();
+    logger.info('[OrderReview] Vencimiento de revisión activo (cada 5 segundos).');
   });
   fastify.addHook('onClose', async () => { if (timer) clearInterval(timer); await running; });
 }

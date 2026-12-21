@@ -70,15 +70,69 @@ describe('contrato recuperable de revisión', () => {
   });
 
   it('solo inicia la cabeza, es idempotente y falla cerrado con Redis caído', async () => {
-    const tracking = { findFirst: jest.fn().mockResolvedValueOnce({ id: 'eligible' }).mockResolvedValueOnce({ createdAt: new Date('2026-01-01T00:00:00Z') }) };
-    const tx = { $executeRaw: jest.fn(), $queryRaw: jest.fn(), order: { findFirst: jest.fn().mockResolvedValue({ restaurantId: 'r' }), findMany: jest.fn().mockResolvedValue([{ id: 'normal' }, { id: 'scheduled' }]) }, orderTracking: tracking };
+    const createdAt = new Date('2026-01-01T00:00:00Z');
+    const tracking = {
+      findFirst: jest.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ createdAt }),
+      create: jest.fn(async ({ data }: any) => ({ createdAt: data.createdAt })),
+    };
+    const tx = {
+      $executeRaw: jest.fn(),
+      $queryRaw: jest.fn(),
+      order: {
+        findFirst: jest.fn().mockResolvedValue({ restaurantId: 'r', createdAt }),
+        findMany: jest.fn().mockResolvedValue([{ id: 'normal' }, { id: 'scheduled' }]),
+      },
+      orderTracking: tracking,
+    };
     jest.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => fn(tx)) as never);
     const request = (id: string) => app.inject({ method: 'POST', url: `/restaurant-panel/pedidos/${id}/iniciar-revision`, headers: { authorization } });
     expect((await request('scheduled')).statusCode).toBe(409);
     const res = await request('normal');
     expect(res.statusCode).toBe(200);
     expect(res.json().data.expiresAt).toBe(new Date('2026-01-01T00:05:00Z').getTime());
+    expect(tracking.create).toHaveBeenCalledTimes(1);
+    expect(tracking.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ createdAt }),
+      select: { createdAt: true },
+    });
+    const repeat = await request('normal');
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.json().data.expiresAt).toBe(new Date('2026-01-01T00:05:00Z').getTime());
+    expect(tracking.create).toHaveBeenCalledTimes(1);
     zrange.mockRejectedValue(new Error('offline'));
     expect((await request('normal')).json().error.code).toBe('REVIEW_QUEUE_UNAVAILABLE');
+  });
+
+  it('ancla la ventana al momento en que el pedido llegó a la cabeza', async () => {
+    const createdAt = new Date('2026-01-01T00:00:00Z');
+    const activeSince = new Date('2026-01-01T00:01:00Z').getTime();
+    zrange.mockResolvedValue(['normal']);
+    const tracking = {
+      findFirst: jest.fn().mockResolvedValueOnce(null),
+      create: jest.fn(async ({ data }: any) => ({ createdAt: data.createdAt })),
+    };
+    const tx = {
+      $executeRaw: jest.fn(),
+      $queryRaw: jest.fn(),
+      order: {
+        findFirst: jest.fn().mockResolvedValue({ restaurantId: 'r', createdAt }),
+        findMany: jest.fn().mockResolvedValue([{ id: 'normal' }]),
+      },
+      orderTracking: tracking,
+    };
+    jest.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => fn(tx)) as never);
+    (redisConfig.getRedis as jest.Mock).mockReturnValue({
+      zrange,
+      get: jest.fn().mockResolvedValue(String(activeSince)),
+    } as never);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/restaurant-panel/pedidos/normal/iniciar-revision',
+      headers: { authorization },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.expiresAt).toBe(activeSince + 5 * 60_000);
   });
 });

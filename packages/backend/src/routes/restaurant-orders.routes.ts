@@ -27,6 +27,7 @@ import {
   handoverOrderFromRestaurant,
   completePickupByRestaurant,
   dequeueRestaurantOrder,
+  getActiveSinceMs,
   respondToCancellationRequest,
   cancelOrderByRestaurant,
   notifyCustomerNoDriversAvailable,
@@ -35,7 +36,7 @@ import {
 import { restaurantOrderHistorySelect, restaurantOrderListSelect } from '../services/order-selects';
 import { restaurantOrderResponse } from '../services/restaurant-order-response';
 import { getOrCreateDeliveryToken } from '../services/delivery-token.service';
-import { ORDER_DECISION_ELIGIBLE, ORDER_DECISION_STARTED, ORDER_DECISION_WINDOW_MS } from '../services/order-decision-window';
+import { ORDER_DECISION_WINDOW_MS, ORDER_DECISION_STARTED, resolveDecisionStartMs } from '../services/order-decision-window';
 import { getOrCreateRequestContext } from '../utils/request-context';
 
 export const restaurantLiveLocationSchema = z.object({
@@ -204,7 +205,10 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
       const started = await prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`order-review:${user.sub}`}))`;
         await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} FOR UPDATE`;
-        const order = await tx.order.findFirst({ where: { id, status: 'PENDING', restaurant: { userId: user.sub } }, select: { restaurantId: true } });
+        const order = await tx.order.findFirst({
+          where: { id, status: 'PENDING', restaurant: { userId: user.sub } },
+          select: { restaurantId: true, createdAt: true },
+        });
         if (!order) return null;
         let head: string | undefined;
         try {
@@ -214,9 +218,15 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
           return 'unavailable' as const;
         }
         if (head !== id) return null;
-        if (!await tx.orderTracking.findFirst({ where: { orderId: id, notes: ORDER_DECISION_ELIGIBLE }, select: { id: true } })) return { createdAt: null };
         const existing = await tx.orderTracking.findFirst({ where: { orderId: id, notes: ORDER_DECISION_STARTED, status: 'PENDING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
-        return existing ?? tx.orderTracking.create({ data: { orderId: id, status: 'PENDING', notes: ORDER_DECISION_STARTED }, select: { createdAt: true } });
+        if (existing) return existing;
+        // La ventana corre desde que el pedido llegó a la cabeza de la cola,
+        // aunque el panel se abra tarde o nunca se haya abierto.
+        const startMs = resolveDecisionStartMs(order.createdAt, await getActiveSinceMs(id));
+        return tx.orderTracking.create({
+          data: { orderId: id, status: 'PENDING', notes: ORDER_DECISION_STARTED, createdAt: new Date(startMs) },
+          select: { createdAt: true },
+        });
       });
       if (started === 'unavailable') return reply.status(503).send({ success: false, error: { code: 'REVIEW_QUEUE_UNAVAILABLE', message: 'La cola de revisión no está disponible. Intenta nuevamente.' } });
       if (!started) return reply.status(409).send({ success: false, error: { code: 'NOT_QUEUE_HEAD', message: 'Este pedido ya no está al frente de la cola.' } });

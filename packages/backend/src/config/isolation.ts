@@ -39,6 +39,20 @@ export function webPushRetryJobEnabled(env: NodeJS.ProcessEnv = process.env): bo
   return webPushEnabled(env) && env.WINGSLAB_WEB_PUSH_RETRY_JOB_ENABLED === 'true';
 }
 
+/**
+ * Five-minute order review timeout for Railway production services that keep
+ * the staging feature profile (required by the QR/driver delivery gates).
+ * Requires an explicit opt-in and the real Railway production environment.
+ */
+export function railwayOrderReviewTimeoutEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.WINGSLAB_DEPLOYMENT_TARGET === 'railway' &&
+    env.WINGSLAB_PROFILE === 'railway' &&
+    env.WINGSLAB_RUNTIME_AUTHORIZED === 'railway' &&
+    env.WINGSLAB_ENVIRONMENT === 'staging' &&
+    env.RAILWAY_ENVIRONMENT_NAME === 'production' &&
+    env.WINGSLAB_ORDER_REVIEW_TIMEOUT_ENABLED === 'true';
+}
+
 /** First-party schedule enforcement, limited to the isolated reviewed runtime. */
 export function restaurantHoursJobEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.WINGSLAB_RUNTIME_AUTHORIZED === 'reviewed-phase-2b' &&

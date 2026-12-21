@@ -398,7 +398,11 @@ export async function getRestaurantScopedOrder(
   });
 }
 
-import { ORDER_DECISION_STARTED, ORDER_DECISION_WINDOW_MS } from './order-decision-window';
+import {
+  ORDER_DECISION_STARTED,
+  isDecisionWindowExpired,
+  resolveDecisionStartMs,
+} from './order-decision-window';
 import { enqueueCancellationRefunds } from './order-cancellation-refunds';
 
 export async function updateOrderStatusByRestaurant({
@@ -524,7 +528,13 @@ export async function updateOrderStatusByRestaurant({
         }
       }
       const started = await tx.orderTracking.findFirst({ where: { orderId, status: 'PENDING', notes: ORDER_DECISION_STARTED }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
-      if (started && Date.now() >= started.createdAt.getTime() + ORDER_DECISION_WINDOW_MS) {
+      let decisionStartMs = started?.createdAt.getTime();
+      if (decisionStartMs === undefined && !order.scheduledDeliveryAt) {
+        // Mismo ancla que usa el job de vencimiento: no depende de que el
+        // panel haya llamado a iniciar-revision.
+        decisionStartMs = resolveDecisionStartMs(order.createdAt, await getActiveSinceMs(orderId));
+      }
+      if (decisionStartMs !== undefined && isDecisionWindowExpired(decisionStartMs)) {
         throw createDomainError(
           409,
           'ORDER_DECISION_EXPIRED',
