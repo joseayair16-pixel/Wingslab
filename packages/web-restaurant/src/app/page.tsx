@@ -11626,7 +11626,7 @@ function TicketReading({ order, prepCountdown }: { order: OrderItem; prepCountdo
       {prepCountdown}
     </div>
     {!['CANCELLED', 'REJECTED'].includes(order.status) && <div className="wl-comanda-progress" aria-label="Progreso del pedido">{stepLabels.map((label, index) => <div key={label} className={index < currentStep ? 'is-done' : index === currentStep ? 'is-current' : ''} aria-current={index === currentStep ? 'step' : undefined}><span>{index < currentStep ? <Check aria-hidden="true" /> : index === currentStep ? <i aria-hidden="true" /> : null}</span><small>{label}</small></div>)}</div>}
-    {isCompleted && <div className="wl-comanda-stamp-area"><span className="wl-comanda-stamp"><Check aria-hidden="true" />{order.status === 'COMPLETED' ? 'Pedido completado' : 'Pedido entregado'}</span></div>}
+    {isCompleted && <div className="wl-comanda-stamp-area"><span className="wl-comanda-stamp"><Check aria-hidden="true" />Pedido entregado</span></div>}
     <div className="wl-comanda-products">
       <div className="wl-comanda-section-head"><h3>Productos</h3><span className="wl-comanda-count">{order.items?.length || 0}</span></div>
       <div className="wl-comanda-product-list">

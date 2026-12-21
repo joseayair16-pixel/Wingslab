@@ -1,19 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 
 import { io } from 'socket.io-client';
 import { MapPin, Plus, Search, Star, Trash2, LogOut, X, Loader2, Pencil, Camera, Smartphone, PackageCheck, ReceiptText, QrCode, Gift, Award, UserRound, Check, Store } from 'lucide-react';
 import { getWingslabApiUrl, getWingslabSocketUrl, getOrderStatusLabel, readStoredSession, persistStoredSession, requestJson, clearStoredSession, logoutStoredSession, forceSessionExpired, setGlobalSessionExpiredHandler, flushPendingDeviceUnpair, type AuthUser } from '@sadel/shared';
 import { installSocketRecovery } from '../../../../shared/src/socket-recovery';
-import { AuthModal } from '../../components/AuthModal';
 import { markSessionClosedNotice } from '../../components/SessionClosedModal';
 import { OrdersView } from '../../views/OrdersView';
 import { CustomerNavigation } from '../../components/CustomerNavigation';
 import { CustomerSupport } from '../../components/CustomerSupport';
 import { PageHeader } from '../../components/PageHeader';
-import { LoyaltyQrPanel } from '../../components/LoyaltyQrPanel';
 import { createPlacesSource, fetchSelectedPlaceFields, type PlacesSuggestion } from '../../lib/places';
 import { ensureGoogleMapsScript } from '../../lib/googleMaps';
 import { usePushNotifications } from '../../hooks/usePushNotifications';
@@ -22,7 +21,22 @@ import { revokeCustomerPush } from '../../lib/revokeCustomerPush';
 import officialLogo from '../../assets/wingslab-wordmark.png';
 import { LoyaltyCard } from '../../../../shared/src/loyalty-card';
 
+const AuthModal = dynamic(() => import('../../components/AuthModal').then(module => module.AuthModal), { ssr: false });
+const LoyaltyQrPanel = dynamic(() => import('../../components/LoyaltyQrPanel').then(module => module.LoyaltyQrPanel), {
+  ssr: false,
+  loading: () => <p role="status" className="wl-fidelity-message">Cargando tu QR…</p>,
+});
+
 const storageKey = 'sadel.customer';
+const ACCOUNT_SECTION_CACHE_MS = 30_000;
+
+type AccountSection = 'pedidos' | 'fidelidad' | 'perfil' | 'soporte';
+
+function accountSectionFromHash(): AccountSection {
+  if (typeof window === 'undefined') return 'perfil';
+  const hash = window.location.hash.slice(1);
+  return hash === 'pedidos' || hash === 'fidelidad' || hash === 'soporte' ? hash : 'perfil';
+}
 const ORDERS_PAGE_SIZE = 15;
 
 function OrderNotificationSettings({ token }: { token: string }) {
@@ -225,7 +239,9 @@ export default function CustomerAccount() {
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
   }, [detailOpen]);
-  const [section, setSection] = useState<'pedidos' | 'fidelidad' | 'perfil' | 'soporte'>('perfil');
+  const [section, setSection] = useState<AccountSection>(accountSectionFromHash);
+  const sectionFetchMetaRef = useRef({ token: '', profile: 0, addresses: 0, loyalty: 0, loyaltyRevision: -1 });
+  const loadOrdersRef = useRef<() => void>(() => {});
   const [addressModalOpen, setAddressModalOpen] = useState(false);
   const [addressQuery, setAddressQuery] = useState('');
   const [addressSuggestions, setAddressSuggestions] = useState<PlacesSuggestion[]>([]);
@@ -242,8 +258,15 @@ export default function CustomerAccount() {
   const [loyaltyError, setLoyaltyError] = useState(false);
   const apiBase = getWingslabApiUrl();
   useEffect(() => {
-    const sync = () => { const hash = window.location.hash.slice(1); setSection(hash === 'pedidos' || hash === 'fidelidad' || hash === 'soporte' ? hash : 'perfil'); window.scrollTo(0, 0); };
-    sync(); window.addEventListener('hashchange', sync); return () => window.removeEventListener('hashchange', sync);
+    const sync = () => {
+      const hash = window.location.hash.slice(1);
+      const next: AccountSection = hash === 'pedidos' || hash === 'fidelidad' || hash === 'soporte' ? hash : 'perfil';
+      startTransition(() => setSection(next));
+      window.scrollTo(0, 0);
+    };
+    sync();
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
   }, []);
   useEffect(() => {
     const saved = readStoredSession(storageKey);
@@ -292,6 +315,15 @@ export default function CustomerAccount() {
   // el login solo entrega un subconjunto. Una sola fuente de verdad: `user`.
   useEffect(() => {
     if (!token || section !== 'perfil') return;
+    const meta = sectionFetchMetaRef.current;
+    if (meta.token !== token) {
+      meta.token = token;
+      meta.profile = 0;
+      meta.addresses = 0;
+      meta.loyalty = 0;
+      meta.loyaltyRevision = -1;
+    }
+    if (meta.profile && Date.now() - meta.profile < ACCOUNT_SECTION_CACHE_MS) return;
     let active = true;
     void requestJson<any>({ apiBase, path: '/customer/profile', token })
       .then(result => {
@@ -308,20 +340,30 @@ export default function CustomerAccount() {
           } : current);
         }
         setCustomerStats({ totalOrders: Number(result.data?.totalOrders) || 0 });
+        meta.profile = Date.now();
       })
       .catch(() => {});
     return () => { active = false; };
   }, [apiBase, token, section]);
   useEffect(() => {
     if (!token || section !== 'perfil') return;
+    const meta = sectionFetchMetaRef.current;
+    if (meta.token !== token) {
+      meta.token = token;
+      meta.profile = 0;
+      meta.addresses = 0;
+      meta.loyalty = 0;
+      meta.loyaltyRevision = -1;
+    }
+    if (meta.addresses && Date.now() - meta.addresses < ACCOUNT_SECTION_CACHE_MS) return;
     let active = true;
     void requestJson<any>({ apiBase, path: '/customer/addresses', token })
-      .then(result => { if (active) setAddresses(result.data); })
+      .then(result => { if (active) { setAddresses(result.data); meta.addresses = Date.now(); } })
       .catch(() => { if (active) setError('No se pudieron consultar tus direcciones.'); });
     return () => { active = false; };
   }, [apiBase, token, section]);
   useEffect(() => {
-    if (!token || section !== 'pedidos') return;
+    if (!token) return;
     let active = true;
     let ordersInFlight = false;
     let ordersRefreshPending = false;
@@ -360,7 +402,16 @@ export default function CustomerAccount() {
         }
       }
     };
+    loadOrdersRef.current = load;
     void load();
+    return () => {
+      active = false;
+      if (loadOrdersRef.current === load) loadOrdersRef.current = () => {};
+    };
+  }, [apiBase, token, ordersPage]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
     // Leer el token de localStorage en cada intento evita reconectar con el
     // access token viejo después de una rotación.
     const getSocketToken = () => readStoredSession(storageKey).token || token;
@@ -373,7 +424,7 @@ export default function CustomerAccount() {
     const handleReconnectAttempt = () => { socket.auth = { token: getSocketToken() }; };
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
     const stopRecovery = installSocketRecovery({ apiBase, storageKey, socket, isActive: () => active, onLoggedOut: () => forceSessionExpired() });
-    const refreshVisible = () => { if (document.visibilityState === 'visible') void load(); };
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void loadOrdersRef.current(); };
     let connectedBefore = false;
     socket.on('connect', () => {
       socket.emit('join-room');
@@ -393,10 +444,23 @@ export default function CustomerAccount() {
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       socket.disconnect();
     };
-  }, [apiBase, token, section, ordersPage]);
+  }, [apiBase, token]);
   useEffect(() => {
     if (!token) { setLoyalty(null); setLoyaltyError(false); return; }
     if (section !== 'fidelidad') return;
+    const meta = sectionFetchMetaRef.current;
+    if (meta.token !== token) {
+      meta.token = token;
+      meta.profile = 0;
+      meta.addresses = 0;
+      meta.loyalty = 0;
+      meta.loyaltyRevision = -1;
+    }
+    if (meta.loyaltyRevision !== loyaltyRevision) {
+      meta.loyalty = 0;
+      meta.loyaltyRevision = loyaltyRevision;
+    }
+    if (meta.loyalty && Date.now() - meta.loyalty < ACCOUNT_SECTION_CACHE_MS) return;
     let active = true;
     void requestJson<any>({ apiBase, path: '/customer/lealtad', token }).then(result => {
       if (!active) return;
@@ -407,6 +471,7 @@ export default function CustomerAccount() {
       }
       setLoyalty(result.data);
       setLoyaltyError(false);
+      meta.loyalty = Date.now();
     }).catch(() => { if (active) setLoyaltyError(true); });
     return () => { active = false; };
   }, [apiBase, token, section, loyaltyRevision]);

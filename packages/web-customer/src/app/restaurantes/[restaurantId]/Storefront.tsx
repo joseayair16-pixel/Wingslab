@@ -5262,7 +5262,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
         {/* Modal de pedido listo para recoger (pickup) */}
         {pickupReadyOrder && (
           <div
-            className="fixed inset-0 z-[80] flex items-end justify-center bg-neutral-950/65 backdrop-blur-sm animate-overlay-fade sm:items-center sm:p-6"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950/65 p-4 backdrop-blur-sm animate-overlay-fade sm:p-6"
             onClick={() => setPickupReadyOrder(null)}
           >
             <div
@@ -5272,7 +5272,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
               aria-modal="true"
               aria-labelledby="pickup-ready-title"
               aria-describedby="pickup-ready-description"
-              className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[420px] flex-col overflow-hidden rounded-t-[28px] border border-neutral-200/70 bg-white shadow-[0_28px_80px_-20px_rgba(0,0,0,0.45)] animate-modal-pop focus:outline-none dark:border-white/10 dark:bg-zinc-900 sm:max-h-[calc(100dvh-3rem)] sm:rounded-[28px]"
+              className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-[400px] flex-col overflow-hidden rounded-[28px] border border-neutral-200/70 bg-white shadow-[0_28px_80px_-20px_rgba(0,0,0,0.45)] animate-modal-pop focus:outline-none dark:border-white/10 dark:bg-zinc-900 sm:max-h-[calc(100dvh-3rem)]"
               onClick={(e) => e.stopPropagation()}
             >
               <button
@@ -5284,57 +5284,57 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 pt-7 sm:px-7 sm:pb-6">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-6 sm:px-6 sm:pb-5">
                 <div className="text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/50">
-                    <Check className="h-6 w-6" strokeWidth={2.4} aria-hidden="true" />
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[18px] bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/50">
+                    <Check className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
                   </div>
 
-                  <h3 id="pickup-ready-title" className="mt-3 text-[26px] font-black leading-tight tracking-tight text-neutral-950 dark:text-neutral-50">
+                  <h3 id="pickup-ready-title" className="mt-2.5 text-[23px] font-black leading-tight tracking-tight text-neutral-950 dark:text-neutral-50">
                     Tu pedido está listo
                   </h3>
-                  <p id="pickup-ready-description" className="mx-auto mt-1.5 max-w-[19rem] text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
+                  <p id="pickup-ready-description" className="mx-auto mt-1 max-w-[19rem] text-[13px] leading-relaxed text-neutral-500 dark:text-zinc-400">
                     Recógelo en <span className="font-semibold text-neutral-800 dark:text-zinc-200">{pickupReadyOrder.restaurant.name}</span> mostrando tu PIN.
                   </p>
                   {pickupReadyOrder.dailyCounter && (
-                    <p className="mt-3 inline-flex items-center rounded-full bg-neutral-100 px-3 py-1 text-[11px] font-bold tracking-wide text-neutral-600 dark:bg-white/10 dark:text-zinc-300">
+                    <p className="mt-2 inline-flex items-center rounded-full bg-neutral-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-neutral-600 dark:bg-white/10 dark:text-zinc-300">
                       Pedido #{String(pickupReadyOrder.dailyCounter).padStart(3, '0')}
                     </p>
                   )}
                 </div>
 
-                <div className="mt-5 space-y-3">
+                <div className="mt-3.5 space-y-2.5">
                   {/* PIN de recolección: elemento principal */}
                   {pickupReadyOrder.pickupPin && (
-                    <div className="rounded-2xl border border-red-200/80 bg-[#fff8f7] px-4 py-4 text-center dark:border-red-500/25 dark:bg-red-950/20">
-                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-red-600 dark:text-red-400">PIN de recolección</p>
-                      <div aria-hidden="true" className="mt-2.5 flex justify-center gap-2">
+                    <div className="rounded-2xl border border-red-200/80 bg-[#fff8f7] px-3.5 py-3.5 text-center dark:border-red-500/25 dark:bg-red-950/20">
+                      <p className="text-[9px] font-black uppercase tracking-[0.16em] text-red-600 dark:text-red-400">PIN de recolección</p>
+                      <div aria-hidden="true" className="mt-2 flex justify-center gap-1.5">
                         {pickupReadyOrder.pickupPin.split('').map((digit, index) => (
-                          <span key={`${digit}-${index}`} className="flex h-14 min-w-12 items-center justify-center rounded-2xl bg-neutral-950 font-mono text-2xl font-black tabular-nums text-white shadow-sm dark:bg-zinc-800 sm:text-[28px]">
+                          <span key={`${digit}-${index}`} className="flex h-12 min-w-10 items-center justify-center rounded-xl bg-neutral-950 font-mono text-xl font-black tabular-nums text-white shadow-sm dark:bg-zinc-800 sm:text-2xl">
                             {digit}
                           </span>
                         ))}
                       </div>
                       <span className="sr-only">PIN de recolección: {pickupReadyOrder.pickupPin.split('').join(' ')}</span>
-                      <p className="mt-2.5 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
+                      <p className="mt-1.5 text-[10px] leading-snug text-neutral-500 dark:text-zinc-400">
                         Muéstralo al recoger tu pedido.
                       </p>
                     </div>
                   )}
 
                   {/* Pago */}
-                  <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+                  <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-3.5 dark:border-white/10 dark:bg-white/[0.04]">
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0 text-left">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">
                           {pickupReadyOrder.paymentMethod === 'CASH' ? 'Total a pagar en caja' : 'Total del pedido'}
                         </p>
-                        <p className="mt-1.5 text-[26px] font-black leading-none tracking-tight text-neutral-900 dark:text-white">
+                        <p className="mt-1 text-[22px] font-black leading-none tracking-tight text-neutral-900 dark:text-white">
                           {formatCurrency(pickupReadyOrder.totalAmount)}
                         </p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold ${
                           pickupReadyOrder.paymentMethod === 'CASH'
                             ? 'border-amber-200/80 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
                             : 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
@@ -5342,7 +5342,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
                           {pickupReadyOrder.paymentMethod === 'CASH' ? <Banknote className="h-3.5 w-3.5" aria-hidden="true" /> : <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />}
                           {pickupReadyOrder.paymentMethod === 'CASH' ? 'Efectivo' : 'Tarjeta'}
                         </span>
-                        <p className="mt-1.5 text-[10px] font-medium text-neutral-400 dark:text-zinc-500">
+                        <p className="mt-1 text-[10px] font-medium text-neutral-400 dark:text-zinc-500">
                           {pickupReadyOrder.paymentMethod === 'CASH' ? 'Paga al recoger' : 'Ya pagado en línea'}
                         </p>
                       </div>
@@ -5351,16 +5351,16 @@ function triggerHaptic(pattern: number | number[] = 10) {
 
                   {/* Ubicación */}
                   {(pickupReadyOrder.restaurant.address || (pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude)) && (
-                    <div className="rounded-2xl border border-neutral-200/80 bg-white p-4 text-left dark:border-white/10 dark:bg-zinc-900/40">
-                      <div className="flex items-start gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                          <MapPin className="h-[18px] w-[18px]" aria-hidden="true" />
+                    <div className="rounded-2xl border border-neutral-200/80 bg-white p-3.5 text-left dark:border-white/10 dark:bg-zinc-900/40">
+                      <div className="flex items-start gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                          <MapPin className="h-4 w-4" aria-hidden="true" />
                         </span>
                         <div className="min-w-0">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">Recógelo en</p>
-                          <p className="mt-0.5 text-sm font-extrabold text-neutral-900 dark:text-white">{pickupReadyOrder.restaurant.name}</p>
+                          <p className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">Recógelo en</p>
+                          <p className="mt-0.5 text-[13px] font-extrabold text-neutral-900 dark:text-white">{pickupReadyOrder.restaurant.name}</p>
                           {pickupReadyOrder.restaurant.address && (
-                            <p className="mt-0.5 text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">{pickupReadyOrder.restaurant.address}</p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">{pickupReadyOrder.restaurant.address}</p>
                           )}
                         </div>
                       </div>
@@ -5369,8 +5369,8 @@ function triggerHaptic(pattern: number | number[] = 10) {
 
                   {/* Resumen desplegable */}
                   {pickupReadyOrder.items.length > 0 && (
-                    <details className="group rounded-2xl border border-neutral-200/80 bg-white px-4 dark:border-white/10 dark:bg-zinc-900/40">
-                      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 py-3 text-sm font-bold text-neutral-700 outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-zinc-200 [&::-webkit-details-marker]:hidden">
+                    <details className="group rounded-2xl border border-neutral-200/80 bg-white px-3.5 dark:border-white/10 dark:bg-zinc-900/40">
+                      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 py-2.5 text-[13px] font-bold text-neutral-700 outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-zinc-200 [&::-webkit-details-marker]:hidden">
                         <span>Ver resumen del pedido</span>
                         <span className="flex items-center gap-1 text-xs font-semibold text-neutral-400 dark:text-zinc-500">
                           {pickupReadyOrder.items.reduce((sum, item) => sum + item.quantity, 0)} art.
@@ -5398,23 +5398,23 @@ function triggerHaptic(pattern: number | number[] = 10) {
               </div>
 
               {/* Footer fijo */}
-              <div className="shrink-0 border-t border-neutral-200/80 bg-white/95 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5 backdrop-blur dark:border-white/10 dark:bg-zinc-900/95 sm:px-7 sm:pb-5">
-                <div className="flex flex-col gap-2.5">
+              <div className="shrink-0 border-t border-neutral-200/80 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:border-white/10 dark:bg-zinc-900/95 sm:px-6 sm:pb-4">
+                <div className="flex flex-col gap-2">
                   {pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude && (
                     <a
                       href={`https://www.google.com/maps/dir/?api=1&destination=${pickupReadyOrder.restaurant.latitude},${pickupReadyOrder.restaurant.longitude}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--wl-action)] px-4 py-3 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] transition hover:bg-[var(--wl-action-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900"
+                      className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--wl-action)] px-4 py-2.5 text-[13px] font-bold text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] transition hover:bg-[var(--wl-action-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900"
                     >
-                      <MapPin className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Cómo llegar al restaurante
                     </a>
                   )}
                   <button
                     type="button"
                     onClick={() => setPickupReadyOrder(null)}
-                    className={`min-h-12 w-full rounded-2xl px-4 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900 ${
+                    className={`min-h-11 w-full rounded-2xl px-4 text-[13px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900 ${
                       pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude
                         ? 'border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5'
                         : 'bg-[var(--wl-action)] text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] hover:bg-[var(--wl-action-hover)]'

@@ -86,7 +86,7 @@ export default memo(function RatingModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-neutral-950/60 px-0 pb-0 pt-6 backdrop-blur-sm sm:items-center sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4 backdrop-blur-sm sm:p-5"
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
@@ -94,10 +94,9 @@ export default memo(function RatingModal({
       aria-describedby="rating-thanks"
     >
       <div
-        className="max-h-[calc(100dvh-1.5rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-t-[30px] border border-black/5 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_28px_90px_-20px_rgba(15,15,15,0.45)] dark:border-zinc-800 dark:bg-zinc-950 sm:max-h-[calc(100dvh-2.5rem)] sm:rounded-[28px] sm:p-6"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-[28px] border border-black/5 bg-white p-5 shadow-[0_28px_90px_-20px_rgba(15,15,15,0.45)] dark:border-zinc-800 dark:bg-zinc-950 sm:max-h-[calc(100dvh-3rem)] sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-neutral-200 dark:bg-zinc-700 sm:hidden" aria-hidden="true" />
         <div className="text-center">
           <div
             aria-hidden="true"

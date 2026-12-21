@@ -457,14 +457,21 @@ const KitchenOrderActions = React.memo(function KitchenOrderActions({ order, kit
         </span>
       </div>
       {overdueInfo.isOverdue ? (
-        <button type="button" onClick={(e) => { e.stopPropagation(); onExtendEta(order); }}
-          className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-500 px-3 py-2.5 text-white shadow-[0_8px_20px_rgba(225,29,72,0.2)] animate-pulse transition hover:bg-rose-600 active:scale-95"
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onExtendEta(order); }}
+          aria-label={`Pedido rezagado, atrasado ${overdueInfo.overdueMinutes} minutos. Reprogramar tiempo`}
+          className="mt-2.5 flex min-h-9 w-full items-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50 px-2.5 py-2 text-left text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 active:scale-[0.99] dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/50"
         >
-          <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-          <div className="flex flex-col items-center">
-            <span className="text-xs font-black uppercase tracking-wider text-center">Pedido rezagado</span>
-            <span className="text-[10px] font-bold opacity-90">Atrasado {overdueInfo.overdueMinutes} min · Toca para reprogramar</span>
-          </div>
+          <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span className="min-w-0 flex-1 truncate text-[11px] font-extrabold leading-none">
+            Rezagado <span className="font-semibold text-rose-600/80 dark:text-rose-300/80">· {overdueInfo.overdueMinutes} min</span>
+          </span>
+          <span className="shrink-0 rounded-lg bg-white px-2 py-1 text-[10px] font-extrabold leading-none text-rose-700 shadow-sm ring-1 ring-rose-200/80 dark:bg-rose-950/50 dark:text-rose-200 dark:ring-rose-800">
+            Reprogramar
+          </span>
         </button>
       ) : isStore && !order.preparationDeadlineAt ? null : (
         <button type="button" onClick={(e) => { e.stopPropagation(); onExtendEta(order); }}

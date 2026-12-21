@@ -389,8 +389,8 @@ html.dark .wl-order-detail-actions .wl-order-detail-action-group button[data-ton
 .wl-comanda-progress div.is-current i { width:11px; height:11px; border-radius:50%; background:#ef3340; }
 .wl-comanda-progress small { max-width:100%; padding:3px 4px; border-radius:999px; font-size:11px; font-weight:650; line-height:1.25; }
 .wl-comanda-progress .is-current small { background:#fcebea; color:#a80c10; font-weight:800; }
-.wl-comanda-stamp-area { display:flex; align-items:center; }
-.wl-comanda-stamp { display:inline-flex; align-items:center; gap:8px; width:100%; padding:11px 14px; border:1px solid #a7f3d0; border-radius:14px; background:linear-gradient(110deg,#ecfdf5,#f0fdf4); color:#047857; box-shadow:none; font-size:13px; font-weight:800; letter-spacing:.01em; line-height:1.2; }
+.wl-comanda-stamp-area { display:flex; align-items:center; justify-content:center; }
+.wl-comanda-stamp { display:inline-flex; align-items:center; justify-content:center; gap:7px; width:auto; max-width:100%; padding:9px 16px; border:1.5px solid #86efac; border-radius:999px; background:linear-gradient(110deg,#ecfdf5,#f0fdf4); color:#047857; box-shadow:0 4px 14px rgb(4 120 87 / .10); font-size:12.5px; font-weight:850; letter-spacing:.02em; line-height:1.2; }
 .wl-comanda-stamp svg { width:17px; height:17px; stroke-width:2.5; }
 .wl-comanda-products { padding:0; }
 .wl-comanda-content > .wl-comanda-progress,.wl-comanda-content > .wl-comanda-stamp-area,.wl-comanda-content > .wl-comanda-products,.wl-comanda-content > .wl-comanda-note { margin-top:14px; }

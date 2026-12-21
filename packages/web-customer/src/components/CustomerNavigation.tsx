@@ -34,20 +34,41 @@ export function CustomerNavigation({ active, onHome, onAuthenticated, onLogout }
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const infoReturnFocus = useRef<HTMLElement | null>(null);
+  const navigationShowTimer = useRef<number | null>(null);
+  const navigationHideTimer = useRef<number | null>(null);
 
   useEffect(() => {
     // Do not spend bandwidth prefetching on metered or very slow connections.
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (connection?.saveData || connection?.effectiveType === 'slow-2g' || connection?.effectiveType === '2g') return;
-    const timer = window.setTimeout(() => {
+    const run = () => {
       if (active === 'inicio') {
         if (readStoredSession('sadel.customer').token) router.prefetch('/cuenta');
       } else {
         router.prefetch('/');
       }
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    };
+    type IdleWindow = Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleWindow = window as IdleWindow;
+    let timer: number | null = null;
+    let idleId: number | null = null;
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      idleId = idleWindow.requestIdleCallback(run, { timeout: 600 });
+    } else {
+      timer = window.setTimeout(run, 150);
+    }
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      if (idleId !== null) idleWindow.cancelIdleCallback?.(idleId);
+    };
   }, [active, router]);
+  useEffect(() => () => {
+    if (navigationShowTimer.current !== null) window.clearTimeout(navigationShowTimer.current);
+    if (navigationHideTimer.current !== null) window.clearTimeout(navigationHideTimer.current);
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -120,12 +141,29 @@ export function CustomerNavigation({ active, onHome, onAuthenticated, onLogout }
     try { localStorage.setItem('wingslab.theme', preference); } catch {}
     window.dispatchEvent(new CustomEvent('wingslab:theme', { detail: preference }));
   }
+  function startNavigationFeedback() {
+    if (navigationShowTimer.current !== null) window.clearTimeout(navigationShowTimer.current);
+    if (navigationHideTimer.current !== null) window.clearTimeout(navigationHideTimer.current);
+    navigationShowTimer.current = window.setTimeout(() => {
+      navigationShowTimer.current = null;
+      setNavigating(true);
+      navigationHideTimer.current = window.setTimeout(() => {
+        navigationHideTimer.current = null;
+        setNavigating(false);
+      }, 12000);
+    }, 180);
+  }
+  function stopNavigationFeedback() {
+    if (navigationShowTimer.current !== null) { window.clearTimeout(navigationShowTimer.current); navigationShowTimer.current = null; }
+    if (navigationHideTimer.current !== null) { window.clearTimeout(navigationHideTimer.current); navigationHideTimer.current = null; }
+    setNavigating(false);
+  }
   function navigate(tab: Tab) {
     setOpen(false);
-    if (tab === 'inicio') { if (onHome) onHome(); else router.push('/'); }
+    if (tab === 'inicio') { if (onHome) onHome(); else { startNavigationFeedback(); router.push('/'); } }
     else if (!readStoredSession('sadel.customer').token) setPendingTab(tab);
     else if (active !== 'inicio') { window.location.hash = tab; }
-    else { setNavigating(true); router.push(`/cuenta#${tab}`); }
+    else { startNavigationFeedback(); router.push(`/cuenta#${tab}`); }
   }
   // Preload only the other route on deliberate interaction; hash changes within
   // /cuenta already switch sections without navigating or reloading data.
@@ -138,12 +176,12 @@ export function CustomerNavigation({ active, onHome, onAuthenticated, onLogout }
   }
   const days = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
   return <>
-    {navigating && <WingsLabLoading><button type="button" onClick={() => setNavigating(false)} className="absolute bottom-[max(2rem,env(safe-area-inset-bottom))] min-h-11 rounded-xl px-4 text-sm font-semibold text-white underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Volver</button></WingsLabLoading>}
+    {navigating && <WingsLabLoading><button type="button" onClick={stopNavigationFeedback} className="absolute bottom-[max(2rem,env(safe-area-inset-bottom))] min-h-11 rounded-xl px-4 text-sm font-semibold text-white underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Volver</button></WingsLabLoading>}
     <nav className="wl-bottom-nav wl-capsule-nav wl-customer-nav" aria-label="Navegación principal">
-      <button type="button" aria-current={active === 'inicio' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('inicio')} onFocus={() => prefetchRoute('inicio')} onClick={() => navigate('inicio')}><Home aria-hidden="true" />Inicio</button>
-      <button type="button" aria-current={active === 'pedidos' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('pedidos')} onFocus={() => prefetchRoute('pedidos')} onClick={() => navigate('pedidos')}><ReceiptText aria-hidden="true" />Pedidos</button>
-      <button type="button" aria-current={active === 'fidelidad' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('fidelidad')} onFocus={() => prefetchRoute('fidelidad')} onClick={() => navigate('fidelidad')}><Award aria-hidden="true" />Fidelidad</button>
-      <button type="button" aria-current={active === 'perfil' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('perfil')} onFocus={() => prefetchRoute('perfil')} onClick={() => navigate('perfil')}><User aria-hidden="true" />Perfil</button>
+      <button type="button" aria-current={active === 'inicio' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('inicio')} onPointerDown={() => prefetchRoute('inicio')} onFocus={() => prefetchRoute('inicio')} onClick={() => navigate('inicio')}><Home aria-hidden="true" />Inicio</button>
+      <button type="button" aria-current={active === 'pedidos' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('pedidos')} onPointerDown={() => prefetchRoute('pedidos')} onFocus={() => prefetchRoute('pedidos')} onClick={() => navigate('pedidos')}><ReceiptText aria-hidden="true" />Pedidos</button>
+      <button type="button" aria-current={active === 'fidelidad' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('fidelidad')} onPointerDown={() => prefetchRoute('fidelidad')} onFocus={() => prefetchRoute('fidelidad')} onClick={() => navigate('fidelidad')}><Award aria-hidden="true" />Fidelidad</button>
+      <button type="button" aria-current={active === 'perfil' ? 'page' : undefined} onPointerEnter={() => prefetchRoute('perfil')} onPointerDown={() => prefetchRoute('perfil')} onFocus={() => prefetchRoute('perfil')} onClick={() => navigate('perfil')}><User aria-hidden="true" />Perfil</button>
       <button ref={trigger} type="button" data-open={open} aria-expanded={open} aria-controls="wl-more-menu" aria-haspopup="true" onClick={() => setOpen(value => !value)}><MoreHorizontal aria-hidden="true" />Más</button>
       {open && <div ref={menu} id="wl-more-menu" className="wl-more-popover" aria-label="Más opciones">
         <button type="button" onClick={() => showPanel('info')}><Store aria-hidden="true" /><span>Información del restaurante</span></button>
@@ -157,7 +195,7 @@ export function CustomerNavigation({ active, onHome, onAuthenticated, onLogout }
       setPendingTab(null);
       onAuthenticated(token, user);
       if (user.status && user.status !== 'ACTIVE') return;
-      if (destination) { if (active !== 'inicio') window.location.hash = destination; else router.push(`/cuenta#${destination}`); }
+      if (destination) { if (active !== 'inicio') window.location.hash = destination; else { startNavigationFeedback(); router.push(`/cuenta#${destination}`); } }
     }} />
     <dialog ref={dialog} className="wl-info-dialog wl-premium-dialog" aria-labelledby="wl-info-title" onClose={() => { locationRequest.current += 1; setDistance(null); setLocationStatus('idle'); setPanel(null); infoReturnFocus.current?.focus(); }} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="wl-info-heading">
