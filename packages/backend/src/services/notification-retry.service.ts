@@ -21,8 +21,6 @@ const TTL_BY_EVENT: Record<string, number> = {
   'order:completed': 30 * MINUTE,
   'order:cancelled': 30 * MINUTE,
   'order:rejected': 30 * MINUTE,
-  'order:cancellation-approved': 30 * MINUTE,
-  'order:cancellation-rejected': 30 * MINUTE,
   'order:driver-assigned': 30 * MINUTE,
   'order:driver-unassigned': 30 * MINUTE,
   'order:pin-reset': 30 * MINUTE,

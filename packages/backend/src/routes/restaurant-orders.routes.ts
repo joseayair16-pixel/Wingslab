@@ -28,7 +28,6 @@ import {
   completePickupByRestaurant,
   dequeueRestaurantOrder,
   getActiveSinceMs,
-  respondToCancellationRequest,
   cancelOrderByRestaurant,
   notifyCustomerNoDriversAvailable,
   computeInTransitEta,
@@ -1745,102 +1744,6 @@ export async function registerRestaurantOrderRoutes(fastify: FastifyInstance): P
         return reply.send({
           success: true,
           data: restaurantOrderResponse(updatedOrder),
-        });
-      } catch (error) {
-        return sendAppError(reply, error);
-      }
-    });
-
-    // ── Respond to customer cancellation request ──
-    const respondCancellationSchema = z.object({
-      approve: z.boolean(),
-      note: z.string().max(500).optional(),
-    });
-
-    restaurantOrders.post('/restaurant-panel/pedidos/:id/responder-solicitud-cancelacion', async (request, reply) => {
-      const params = z.object({ id: z.string().min(1) }).safeParse(request.params);
-      if (!params.success) {
-        return reply.status(400).send({ success: false, error: { code: 'INVALID_PARAMS', message: 'ID de pedido inválido.' } });
-      }
-
-      const parsed = respondCancellationSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD', message: parsed.error.issues[0]?.message || 'Datos inválidos.' } });
-      }
-
-      const user = getAuthenticatedUser(request);
-      const requestContext = getOrCreateRequestContext(request);
-
-      try {
-        const { customerUserId, driverUserId } = await respondToCancellationRequest(
-          prisma, params.data.id, user.sub, parsed.data.approve, parsed.data.note
-        );
-
-        const event = parsed.data.approve ? 'order:cancellation-approved' : 'order:cancellation-rejected';
-
-        emitNotification(
-          fastify.io,
-          customerUserId,
-          'CUSTOMER',
-          event,
-          {
-            orderId: params.data.id,
-            note: parsed.data.note || null,
-          },
-          {
-            requestId: requestContext.requestId,
-            orderId: params.data.id,
-          }
-        );
-        void sendPushNotification(customerUserId, {
-          title: parsed.data.approve ? 'Cancelación aprobada ✅' : 'Cancelación no aprobada',
-          body: parsed.data.approve
-            ? (parsed.data.note ? `Tu pedido fue cancelado. ${parsed.data.note}` : 'Tu pedido fue cancelado. Si pagaste con tarjeta, el reembolso se procesará automáticamente.')
-            : 'El restaurante no aprobó la cancelación. Tu pedido sigue en marcha.',
-          icon: '/app-icon-192.png', badge: '/badge.png',
-          vibrate: [800, 200, 800], requireInteraction: true,
-          tag: `order-${params.data.id}`,
-          data: { orderId: params.data.id, event, url: `/?orderId=${params.data.id}` },
-        }).catch(pushErr => request.log.error(pushErr as any, `[Push] Error al notificar respuesta de cancelación al comensal ${customerUserId}`));
-
-        // If driver was unassigned, notify them
-        if (driverUserId && parsed.data.approve) {
-          emitNotification(
-            fastify.io,
-            driverUserId,
-            'DRIVER',
-            'order:unassigned',
-            { orderId: params.data.id },
-            { requestId: requestContext.requestId, orderId: params.data.id }
-          );
-
-          try {
-            await sendPushNotification(driverUserId, {
-              title: 'Pedido cancelado — Liberado de la entrega',
-              body: 'El cliente canceló el pedido. Ya no es necesario que realices la entrega.',
-              icon: '/app-icon-192.png',
-              badge: '/badge.png',
-              vibrate: [600, 200, 600, 200, 600],
-              requireInteraction: true,
-              tag: `order-cancelled-${params.data.id}`,
-              data: {
-                orderId: params.data.id,
-                event: 'order:cancelled',
-                url: '/',
-              },
-            });
-          } catch (pushErr) {
-            request.log.error(pushErr as any, '[Push] Error al notificar cancelación al repartidor');
-          }
-        }
-
-        return reply.send({
-          success: true,
-          data: {
-            message: parsed.data.approve
-              ? 'Cancelación aprobada. El cliente ha sido notificado.'
-              : 'Solicitud de cancelación rechazada.',
-          },
         });
       } catch (error) {
         return sendAppError(reply, error);

@@ -2,7 +2,7 @@ import cron from 'node-cron';
 import { FastifyInstance } from 'fastify';
 import { OrderStatus } from '@prisma/client';
 import { prisma } from '../config/database';
-import { updateOrderStatusByRestaurant, dequeueRestaurantOrder, getFirstInQueue, getActiveSinceMs, respondToCancellationRequest, getRestaurantQueue } from '../services/order-workflow.service';
+import { updateOrderStatusByRestaurant, dequeueRestaurantOrder, getFirstInQueue, getActiveSinceMs, getRestaurantQueue } from '../services/order-workflow.service';
 import { emitNotification } from '../services/socket.service';
 import { sendPushNotification } from '../services/notification.service';
 import { logger } from '../utils/logger';
@@ -176,73 +176,6 @@ export function startOrderTimeoutJob(fastify: FastifyInstance) {
       });
 
       const now = Date.now();
-
-      // ── Auto-approve stale cancellation requests (5 min timeout) ──
-      const cancellationRequests = await prisma.order.findMany({
-        where: {
-          cancellationRequestedAt: { not: null },
-          status: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PREPARING] },
-        },
-        select: {
-          id: true,
-          cancellationRequestedAt: true,
-          restaurant: { select: { userId: true } },
-        },
-      });
-
-      for (const cr of cancellationRequests) {
-        const elapsed = now - cr.cancellationRequestedAt!.getTime();
-        if (elapsed >= 5 * 60 * 1000) {
-          logger.info(`[OrderTimeoutJob] Auto-aprobando cancelación para pedido ${cr.id} (solicitada hace ${Math.round(elapsed / 1000)}s)`);
-          try {
-            const { customerUserId, driverUserId } = await respondToCancellationRequest(prisma, cr.id, cr.restaurant.userId, true, 'Auto-aprobado por falta de respuesta del restaurante.');
-
-            emitNotification(fastify.io, customerUserId, 'CUSTOMER', 'order:cancellation-approved', {
-              orderId: cr.id,
-              note: 'El restaurante no respondió a tiempo. La cancelación fue aprobada automáticamente.',
-            }, { requestId: crypto.randomBytes(8).toString('hex'), orderId: cr.id });
-            try {
-              await sendPushNotification(customerUserId, {
-                title: 'Cancelación aprobada ✅',
-                body: 'El restaurante no respondió a tiempo. Tu pedido fue cancelado automáticamente.',
-                icon: '/app-icon-192.png', badge: '/badge.png',
-                vibrate: [800, 200, 800], requireInteraction: true,
-                tag: `order-${cr.id}`,
-                data: { orderId: cr.id, event: 'order:cancellation-approved', url: `/?orderId=${cr.id}` },
-              });
-            } catch (pushErr) {
-              logger.error(`[OrderTimeoutJob] Error enviando push de cancelación aprobada al cliente ${customerUserId}:`, pushErr);
-            }
-
-            if (driverUserId) {
-              emitNotification(fastify.io, driverUserId, 'DRIVER', 'order:unassigned', { orderId: cr.id }, { requestId: crypto.randomBytes(8).toString('hex'), orderId: cr.id });
-
-              try {
-                await sendPushNotification(driverUserId, {
-                  title: 'Pedido cancelado — Liberado de la entrega',
-                  body: 'El cliente canceló el pedido por falta de respuesta del restaurante. Ya no es necesario que realices la entrega.',
-                  icon: '/app-icon-192.png',
-                  badge: '/badge.png',
-                  vibrate: [600, 200, 600, 200, 600],
-                  requireInteraction: true,
-                  tag: `order-cancelled-${cr.id}`,
-                  data: {
-                    orderId: cr.id,
-                    event: 'order:cancelled',
-                    url: '/',
-                  },
-                });
-              } catch (pushErr) {
-                logger.error(`[OrderTimeoutJob] Error enviando push de cancelación al repartidor ${driverUserId}:`, pushErr);
-              }
-            }
-
-            logger.info(`[OrderTimeoutJob] Cancelación auto-aprobada para pedido ${cr.id}`);
-          } catch (err) {
-            logger.error(`[OrderTimeoutJob] Error auto-aprobando cancelación para pedido ${cr.id}:`, err);
-          }
-        }
-      }
 
       // Group pending orders by restaurant
       const ordersByRestaurant = new Map<string, typeof pendingOrders>();

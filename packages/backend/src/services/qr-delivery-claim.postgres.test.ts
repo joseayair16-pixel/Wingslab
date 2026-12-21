@@ -17,7 +17,7 @@ import { releaseOwnDelivery } from './delivery-release.service';
 import { lockOwnDeliveryOrder } from './own-delivery-lock';
 import { getOrCreateDeliveryToken } from './delivery-token.service';
 import { prepareOwnDelivery, readUnclaimedOwnTicket, unclaimedOwnDeliveryAction, claimedOwnDeliveryActionById, readClaimedOwnDeliveryById, completeUnassignedOwnDeliveryByRestaurant } from './own-delivery.service';
-import { cancelOrderByRestaurant, respondToCancellationRequest, updateOrderStatusByRestaurant } from './order-workflow.service';
+import { cancelOrderByRestaurant, updateOrderStatusByRestaurant } from './order-workflow.service';
 
 jest.mock('../config/single-restaurant', () => ({ RESTAURANT_ID: 'qr-test-restaurant' }));
 jest.mock('../utils/events', () => ({ appEvents: { emit: jest.fn() } }));
@@ -138,7 +138,7 @@ suite('QR delivery claim against isolated PostgreSQL', () => {
     await db.order.update({ where: { id: ids.order }, data: {
       status: 'READY', driverId: null, deliveredByRestaurant: true, paymentMethod: 'CASH',
       paymentStatus: 'PENDING', deliveryPin: '1234', handoverPin: '5678', pickupPin: '9012',
-      cancellationRequestedAt: null, cancellationReason: null, cancelledBy: null,
+      cancellationReason: null, cancelledBy: null,
       driverArrivedAtCustomer: null, pickedUpAt: null, inTransitAt: null, deliveredAt: null,
     } });
     await db.deliveryToken.upsert({
@@ -539,7 +539,7 @@ suite('QR delivery claim against isolated PostgreSQL', () => {
     throw new Error('The competing transaction did not wait on a PostgreSQL lock');
   }
 
-  function pauseCancellationSnapshot(kind: 'approval' | 'restaurant') {
+  function pauseCancellationSnapshot() {
     let reached!: () => void, release!: () => void;
     const ready = new Promise<void>(resolve => { reached = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -557,8 +557,7 @@ suite('QR delivery claim against isolated PostgreSQL', () => {
     });
     const wrapped = new Proxy(db, {
       get(target, key) {
-        if (key === 'order' && kind === 'approval') return wrapOrder(target.order);
-        if (key === '$transaction' && kind === 'restaurant') return (fn: (tx: any) => Promise<any>) =>
+        if (key === '$transaction') return (fn: (tx: any) => Promise<any>) =>
           target.$transaction(async tx => fn(new Proxy(tx, {
             get(client, prop) {
               if (prop === 'order') return wrapOrder(client.order);
@@ -573,56 +572,42 @@ suite('QR delivery claim against isolated PostgreSQL', () => {
     return { wrapped, ready, release };
   }
 
-  it.each(['approval', 'restaurant'] as const)(
-    '%s cancellation rejects a stale driver snapshot with no side effects', async kind => {
-      await db.driver.update({ where: { id: ids.driver1 }, data: { availability: 'BUSY' } });
-      await db.order.update({ where: { id: ids.order }, data: {
-        status: 'PREPARING', driverId: ids.driver1, cancellationRequestedAt: new Date(),
-        updatedAt: new Date('2020-01-01T00:00:00Z'),
-      } });
-      const paused = pauseCancellationSnapshot(kind);
-      const cancellation = (kind === 'approval'
-        ? respondToCancellationRequest(paused.wrapped, ids.order, ids.restaurantUser, true)
-        : cancelOrderByRestaurant(paused.wrapped, ids.order, ids.restaurantUser, 'Synthetic reason'))
-        .then(value => ({ value }), error => ({ error }));
-      await paused.ready;
-      try {
-        await db.order.update({ where: { id: ids.order }, data: { driverId: ids.driver2 } });
-      } finally { paused.release(); }
-      expect(await cancellation).toMatchObject({ error: { code: kind === 'approval' ? 'ORDER_STATE_CHANGED' : 'ORDER_NOT_CANCELLABLE' } });
-      const order = await db.order.findUniqueOrThrow({ where: { id: ids.order } });
-      expect(order).toMatchObject({ status: 'PREPARING', driverId: ids.driver2, cancelledBy: null });
-      expect(order.cancellationRequestedAt).not.toBeNull();
-      expect((await db.driver.findUniqueOrThrow({ where: { id: ids.driver1 } })).availability).toBe('BUSY');
-      expect(await db.orderTracking.count({ where: { orderId: ids.order } })).toBe(0);
-    },
-  );
+  it('direct cancellation rejects a stale driver snapshot with no side effects', async () => {
+    await db.driver.update({ where: { id: ids.driver1 }, data: { availability: 'BUSY' } });
+    await db.order.update({ where: { id: ids.order }, data: {
+      status: 'PREPARING', driverId: ids.driver1,
+      updatedAt: new Date('2020-01-01T00:00:00Z'),
+    } });
+    const paused = pauseCancellationSnapshot();
+    const cancellation = cancelOrderByRestaurant(paused.wrapped, ids.order, ids.restaurantUser, 'Synthetic reason')
+      .then(value => ({ value }), error => ({ error }));
+    await paused.ready;
+    try {
+      await db.order.update({ where: { id: ids.order }, data: { driverId: ids.driver2 } });
+    } finally { paused.release(); }
+    expect(await cancellation).toMatchObject({ error: { code: 'ORDER_NOT_CANCELLABLE' } });
+    const order = await db.order.findUniqueOrThrow({ where: { id: ids.order } });
+    expect(order).toMatchObject({ status: 'PREPARING', driverId: ids.driver2, cancelledBy: null });
+    expect((await db.driver.findUniqueOrThrow({ where: { id: ids.driver1 } })).availability).toBe('BUSY');
+    expect(await db.orderTracking.count({ where: { orderId: ids.order } })).toBe(0);
+  });
 
-  it.each(['approval', 'restaurant'] as const)(
-    '%s concurrent cancellations commit only once', async kind => {
-      await db.order.update({ where: { id: ids.order }, data: {
-        status: 'PREPARING', cancellationRequestedAt: new Date(),
-        updatedAt: new Date('2020-01-01T00:00:00Z'),
-      } });
-      const paused = pauseCancellationSnapshot(kind);
-      const run = (client: any) => kind === 'approval'
-        ? respondToCancellationRequest(client, ids.order, ids.restaurantUser, true)
-        : cancelOrderByRestaurant(client, ids.order, ids.restaurantUser, 'Synthetic reason');
-      const stale = run(paused.wrapped).then(value => ({ value }), error => ({ error }));
-      await paused.ready;
-      if (kind === 'restaurant') {
-        const second = run(db).then(value => ({ value }), error => ({ error }));
-        try { await waitForAdvisoryWaiter(); } finally { paused.release(); }
-        expect(await stale).toHaveProperty('value');
-        expect(await second).toMatchObject({ error: { code: 'ORDER_NOT_CANCELLABLE' } });
-      } else {
-        try { await run(db); } finally { paused.release(); }
-        expect(await stale).toMatchObject({ error: { code: 'ORDER_STATE_CHANGED' } });
-      }
-      expect((await db.order.findUniqueOrThrow({ where: { id: ids.order } })).status).toBe('CANCELLED');
-      expect(await db.orderTracking.count({ where: { orderId: ids.order, status: 'CANCELLED' } })).toBe(1);
-    },
-  );
+  it('concurrent direct cancellations commit only once', async () => {
+    await db.order.update({ where: { id: ids.order }, data: {
+      status: 'PREPARING',
+      updatedAt: new Date('2020-01-01T00:00:00Z'),
+    } });
+    const paused = pauseCancellationSnapshot();
+    const run = (client: any) => cancelOrderByRestaurant(client, ids.order, ids.restaurantUser, 'Synthetic reason');
+    const stale = run(paused.wrapped).then(value => ({ value }), error => ({ error }));
+    await paused.ready;
+    const second = run(db).then(value => ({ value }), error => ({ error }));
+    try { await waitForAdvisoryWaiter(); } finally { paused.release(); }
+    expect(await stale).toHaveProperty('value');
+    expect(await second).toMatchObject({ error: { code: 'ORDER_NOT_CANCELLABLE' } });
+    expect((await db.order.findUniqueOrThrow({ where: { id: ids.order } })).status).toBe('CANCELLED');
+    expect(await db.orderTracking.count({ where: { orderId: ids.order, status: 'CANCELLED' } })).toBe(1);
+  });
 
   async function currentClaim() {
     const rows = await db.$queryRaw<Array<{ driverId: string; claimVersion: string }>>`

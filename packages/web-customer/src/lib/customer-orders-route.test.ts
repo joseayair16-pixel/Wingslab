@@ -3,13 +3,16 @@ import path from 'node:path';
 const source = (file: string) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 const projectFile = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', file), 'utf8');
 describe('customer orders route', () => {
-  test('verified payment returns home and offers the orders section', () => {
+  test('verified payment returns home and the result modal sends the user to the order tracking card', () => {
     const page = source('app/pago/tarjeta/page.tsx');
     const checkout = source('components/CardPaymentCheckout.tsx');
     const modal = source('components/CardPaymentResultModal.tsx');
     expect(page).toContain('CardPaymentCheckout');
     expect(checkout).toContain("router.replace('/')");
-    expect(modal).toContain('/cuenta#pedidos');
+    expect(modal).toContain('wl:focus-active-order');
+    expect(modal).toContain('Aceptar');
+    expect(modal).not.toContain('/cuenta#pedidos');
+    expect(modal).not.toContain('Ver mis pedidos');
     expect(checkout).not.toContain('href="/pedidos"');
   });
   test('legacy /pedidos links redirect instead of returning 404', () => {

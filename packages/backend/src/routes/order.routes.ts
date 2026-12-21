@@ -16,7 +16,7 @@ import { createMercadoPagoCardOrder, fetchMercadoPagoOrder, mapMercadoPagoDeclin
 import { attachCheckoutProviderOrder, claimCheckoutPaymentReconciliation, claimCheckoutPaymentSubmission, markCheckoutPaymentDeclined } from '../services/checkout-payment-intent';
 import { settleVerifiedCheckoutPayment } from '../services/checkout-settlement.service';
 import { sendPushNotification } from '../services/notification.service';
-import { enqueueRestaurantOrder, requestOrderCancellation, retractCancellationRequest } from '../services/order-workflow.service';
+import { enqueueRestaurantOrder } from '../services/order-workflow.service';
 import { decisionWindowMs } from '../services/order-ring.service';
 import { enqueueCancellationRefunds } from '../services/order-cancellation-refunds';
 import { getPromoLimitViolation } from '../services/order-promotion-policy';
@@ -733,90 +733,6 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
           isSecondInRoute,
         },
       });
-    });
-
-    // ── Customer Cancellation Request ──
-    const cancellationRequestSchema = z.object({
-      reason: z.string().max(500).optional(),
-    }).optional().default({});
-
-    customer.post('/pedidos/:id/solicitar-cancelacion', async (request, reply) => {
-      const params = z.object({ id: z.string().min(1) }).safeParse(request.params);
-      if (!params.success) {
-        return reply.status(400).send({ success: false, error: { code: 'INVALID_PARAMS', message: 'ID de pedido inválido.' } });
-      }
-
-      const parsed = cancellationRequestSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.status(400).send({ success: false, error: { code: 'INVALID_PAYLOAD', message: parsed.error.issues[0]?.message || 'Datos inválidos.' } });
-      }
-
-      const user = getAuthenticatedUser(request);
-      const requestContext = getOrCreateRequestContext(request);
-
-      try {
-        const { restaurantUserId } = await requestOrderCancellation(prisma, params.data.id, user.sub, parsed.data.reason);
-
-        emitNotification(
-          fastify.io,
-          restaurantUserId,
-          'RESTAURANT',
-          'order:cancellation-requested',
-          {
-            orderId: params.data.id,
-            reason: parsed.data.reason || null,
-          },
-          {
-            requestId: requestContext.requestId,
-            orderId: params.data.id,
-          }
-        );
-
-        return reply.send({ success: true, data: { message: 'Solicitud de cancelación enviada al restaurante.' } });
-      } catch (error) {
-        return sendAppError(reply, error);
-      }
-    });
-
-    customer.post('/pedidos/:id/cancelar-solicitud', async (request, reply) => {
-      const params = z.object({ id: z.string().min(1) }).safeParse(request.params);
-      if (!params.success) {
-        return reply.status(400).send({ success: false, error: { code: 'INVALID_PARAMS', message: 'ID de pedido inválido.' } });
-      }
-
-      const user = getAuthenticatedUser(request);
-      const requestContext = getOrCreateRequestContext(request);
-
-      try {
-        const order = await prisma.order.findFirst({
-          where: { id: params.data.id, customer: { userId: user.sub } },
-          include: { restaurant: { select: { userId: true } } },
-        });
-
-        if (!order || !order.cancellationRequestedAt) {
-          return reply.status(404).send({ success: false, error: { code: 'NO_CANCELLATION_REQUEST', message: 'No hay una solicitud activa.' } });
-        }
-
-        await retractCancellationRequest(prisma, params.data.id, user.sub);
-
-        emitNotification(
-          fastify.io,
-          order.restaurant.userId,
-          'RESTAURANT',
-          'order:cancellation-request-retracted',
-          {
-            orderId: params.data.id,
-          },
-          {
-            requestId: requestContext.requestId,
-            orderId: params.data.id,
-          }
-        );
-
-        return reply.send({ success: true, data: { message: 'Solicitud de cancelación retirada.' } });
-      } catch (error) {
-        return sendAppError(reply, error);
-      }
     });
 
     // ── Customer accepts scheduled delivery proposal ──

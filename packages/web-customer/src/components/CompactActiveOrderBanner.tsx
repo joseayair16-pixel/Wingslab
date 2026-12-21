@@ -237,6 +237,7 @@ export function buildFallbackTimelineSteps(
 export const CompactActiveOrderBanner = memo(function CompactActiveOrderBanner({
   order,
   fallbackOrder,
+  highlighted = false,
   onOpenHistory,
   onOpenChat,
   unreadCount = 0,
@@ -247,6 +248,7 @@ export const CompactActiveOrderBanner = memo(function CompactActiveOrderBanner({
 }: {
   order?: CompactOrderDetail | null;
   fallbackOrder?: CompactOrderDetail | null;
+  highlighted?: boolean;
   onOpenHistory: () => void;
   onOpenChat: () => void;
   unreadCount?: number;
@@ -296,7 +298,20 @@ export const CompactActiveOrderBanner = memo(function CompactActiveOrderBanner({
   const activeStep = compactSteps.find((s) => s.state === 'active') || compactSteps[compactSteps.length - 1];
 
   return (
-    <section className="rounded-[24px] border border-white bg-white dark:border-zinc-800 dark:bg-zinc-900 p-4 shadow-[0_8px_30px_rgba(30,30,40,0.10)] sm:p-6">
+    <section className={`rounded-[24px] border bg-white p-4 shadow-[0_8px_30px_rgba(30,30,40,0.10)] transition-all duration-300 dark:bg-zinc-900 sm:p-6 ${
+      highlighted
+        ? 'border-red-300/80 ring-4 ring-red-500/15 shadow-[0_18px_44px_-14px_rgba(187,10,14,0.4)] dark:border-red-500/40 dark:ring-red-500/20'
+        : 'border-white dark:border-zinc-800'
+    }`}>
+      {highlighted && (
+        <div role="status" className="mb-3 flex items-center gap-2 rounded-2xl border border-red-200/80 bg-red-50 px-3.5 py-2.5 text-xs font-extrabold text-red-700 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
+          </span>
+          Aquí puedes seguir el estado de tu pedido
+        </div>
+      )}
       {/* Fila principal: estado + tiempo + acciones */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0 flex-1">

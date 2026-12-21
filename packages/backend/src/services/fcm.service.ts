@@ -133,7 +133,7 @@ function inferSoundFromEvent(payload: NotificationPayload): string | undefined {
   const type = typeof payload.data?.type === 'string' ? payload.data.type : '';
   if (type === 'new_chat_message') return '/sounds/mensaje.wav';
   if (event === 'order:rezagado') return '/sounds/rezagado.wav';
-  if (event === 'order:cancellation-approved' || event === 'order:cancellation-rejected' || event === 'order:rejected') {
+  if (event === 'order:rejected') {
     return '/sounds/mensaje.wav';
   }
   if (

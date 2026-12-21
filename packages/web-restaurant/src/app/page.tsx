@@ -842,8 +842,6 @@ const liveEvents = [
   'order:no-drivers-available',
   'order:driver-arrived-restaurant',
   'order:queue-next',
-  'order:cancellation-requested',
-  'order:cancellation-request-retracted',
   'order:schedule-accepted',
   'order:schedule-rejected',
 ] as const;
@@ -1228,9 +1226,6 @@ function LegacyHome({ v2, v2Login }: {
   const [cancelReason, setCancelReason] = useState('');
   const [cancelOrderProcessing, setCancelOrderProcessing] = useState(false);
   const cancelOrderProcessingRef = useRef(false);
-  const [cancelRequestModalOrder, setCancelRequestModalOrder] = useState<OrderItem | null>(null);
-  const [, setCancelRequestNote] = useState('');
-  const [cancelRequestProcessing, setCancelRequestProcessing] = useState(false);
 
   useEffect(() => {
     if (selectedOrderForEtaExtension) {
@@ -3416,21 +3411,6 @@ function LegacyHome({ v2, v2Login }: {
         delete next[payload.orderId!];
         return next;
       });
-    }
-
-    if (eventName === 'order:cancellation-requested' && payload.orderId) {
-      const order = ordersRef.current.find((o) => o.id === payload.orderId);
-      if (order && ['PENDING', 'CONFIRMED', 'PREPARING'].includes(order.status)) {
-        setCancelRequestModalOrder(order);
-        setCancelRequestNote('');
-      }
-      void playIncomingOrderAlert();
-    }
-
-    if (eventName === 'order:cancellation-request-retracted' && payload.orderId) {
-      if (cancelRequestModalOrder?.id === payload.orderId) {
-        setCancelRequestModalOrder(null);
-      }
     }
 
     const liveMessage = buildRestaurantLiveMessage(eventName, payload);
@@ -10472,102 +10452,6 @@ function LegacyHome({ v2, v2Login }: {
             </div>
           ) : null}
 
-          {/* Modal de Solicitud de Cancelación del Cliente */}
-          {cancelRequestModalOrder ? (
-            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 px-4 py-5 backdrop-blur-sm animate-fade-in" role="dialog" aria-modal="true">
-              <div className="absolute inset-0" onClick={() => setCancelRequestModalOrder(null)} aria-hidden="true" />
-              <div className="relative w-full max-w-[460px] overflow-hidden rounded-[28px] bg-white p-6 shadow-[0_32px_110px_rgba(15,15,15,0.35)] border border-black/5 animate-scale-up">
-                <div className="text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600 mb-4 border border-amber-100">
-                    <svg className="h-7 w-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    </svg>
-                  </div>
-                  <h3 className="text-xl font-bold text-neutral-950 tracking-tight">Solicitud de cancelación</h3>
-                  <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
-                    El cliente <strong className="text-neutral-900 font-semibold">{getCustomerFullName(cancelRequestModalOrder.customer?.user) || 'Comensal'}</strong> solicita cancelar el pedido <strong className="text-neutral-900 font-semibold">#{cancelRequestModalOrder.orderReference}</strong>.
-                  </p>
-
-                  <div className="mt-4 rounded-2xl bg-neutral-50 p-4 border border-neutral-200/60 text-left space-y-2">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">Pedido</span>
-                      <span className="text-xs font-bold text-neutral-900">#{cancelRequestModalOrder.orderReference}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">Total</span>
-                      <span className="text-sm font-bold text-neutral-900">${cancelRequestModalOrder.totalAmount}</span>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 rounded-2xl bg-amber-50/70 p-4 border border-amber-100/60 text-left">
-                    <div className="flex gap-2.5">
-                      <Info className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                      <p className="text-xs font-semibold text-amber-800 leading-relaxed">
-                        {cancelRequestModalOrder.status === 'PREPARING'
-                          ? 'El pedido ya está en preparación. Si lo cancelas perderás los ingredientes y el tiempo invertido. Puedes rechazar la solicitud.'
-                          : 'Si el pedido aún no se prepara, puedes aprobar la cancelación para evitar pérdidas de ingredientes y tiempo. De lo contrario, recházala.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-6 flex flex-col gap-2.5">
-                    <button
-                      type="button"
-                      disabled={cancelRequestProcessing || cancelRequestModalOrder.status === 'PREPARING'}
-                      onClick={async () => {
-                        setCancelRequestProcessing(true);
-                        try {
-                          await requestJson({
-                            apiBase,
-                            path: `/restaurant-panel/pedidos/${cancelRequestModalOrder.id}/responder-solicitud-cancelacion`,
-                            token,
-                            options: { method: 'POST', body: JSON.stringify({ approve: true }) },
-                            fallbackMessage: 'Error al aprobar cancelación.',
-                          });
-                          setCancelRequestModalOrder(null);
-                          pushToast('success', 'Cancelación aprobada', 'El cliente será notificado.');
-                          loadOrdersOnly();
-                        } catch (err: any) {
-                          pushToast('error', 'Error', err?.message || 'No se pudo procesar.');
-                        } finally {
-                          setCancelRequestProcessing(false);
-                        }
-                      }}
-                      className={`w-full rounded-full py-3.5 text-sm font-bold shadow-md transition ${cancelRequestModalOrder.status === 'PREPARING' ? 'bg-neutral-200 text-neutral-400 cursor-not-allowed' : 'bg-emerald-500 hover:bg-emerald-600 active:scale-[0.98] text-white shadow-emerald-600/10 hover:shadow-emerald-600/25'}`}
-                    >
-                      {cancelRequestModalOrder.status === 'PREPARING' ? 'No disponible (pedido en preparación)' : 'Sí, aprobar cancelación'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={cancelRequestProcessing}
-                      onClick={async () => {
-                        setCancelRequestProcessing(true);
-                        try {
-                          await requestJson({
-                            apiBase,
-                            path: `/restaurant-panel/pedidos/${cancelRequestModalOrder.id}/responder-solicitud-cancelacion`,
-                            token,
-                            options: { method: 'POST', body: JSON.stringify({ approve: false }) },
-                            fallbackMessage: 'Error al rechazar cancelación.',
-                          });
-                          setCancelRequestModalOrder(null);
-                          pushToast('info', 'Cancelación rechazada', 'El pedido continúa su curso.');
-                          loadOrdersOnly();
-                        } catch (err: any) {
-                          pushToast('error', 'Error', err?.message || 'No se pudo procesar.');
-                        } finally {
-                          setCancelRequestProcessing(false);
-                        }
-                      }}
-                      className="w-full rounded-full border border-neutral-200 bg-white hover:bg-neutral-50 active:scale-[0.98] text-neutral-700 py-3.5 text-sm font-semibold transition"
-                    >
-                      No, rechazar cancelación
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : null}
 
 
         </div>
@@ -11183,14 +11067,6 @@ function buildRestaurantLiveMessage(
 
   if (eventName === 'order:queue-next') {
     return `Siguiente pedido activado. ${orderLabel} ahora está en turno.`;
-  }
-
-  if (eventName === 'order:cancellation-requested') {
-    return `🧾 Cliente solicita cancelar ${orderLabel}.`;
-  }
-
-  if (eventName === 'order:cancellation-request-retracted') {
-    return `El cliente retiró la solicitud de cancelación de ${orderLabel}.`;
   }
 
   if (eventName === 'order:schedule-accepted') {
@@ -12083,7 +11959,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   <span className="wl-order-summary-person"><strong><User aria-hidden="true" />{getCustomerFullName(order.customer?.user) || 'Cliente'}</strong><span><span className={`wl-order-fulfillment ${order.fulfillmentType === 'PICKUP' ? 'is-pickup' : ''}`}>{order.fulfillmentType === 'PICKUP' ? 'Pick up' : order.fulfillmentType === 'DELIVERY' ? 'Envío' : 'Tipo no disponible'}</span><span>{productCount} {productCount === 1 ? 'producto' : 'productos'}</span></span>{deliveryLabel && <span className="wl-order-summary-driver"><Bike aria-hidden="true" />{deliveryLabel}</span>}</span>
                                   <span className="wl-order-summary-billing"><strong><span className="sr-only">Total: </span>{formatCurrency(order.totalAmount)}</strong><span className="wl-order-payment">{paymentSummary}</span></span>
                                   {scheduledReviewMessage && <span className="wl-order-summary-alert">Programado: revisión manual necesaria</span>}
-                                  <span className="wl-order-summary-time">{order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />{order.fulfillmentType === 'PICKUP' ? 'Recogida programada' : 'Entrega programada'}: {formatDate(order.scheduledDeliveryAt)}</span> : preparationActive && hasDeadline ? <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span> : null}{isLate && order.scheduledDeliveryAt && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}{(order as any).cancellationRequestedAt && !(order as any).cancelledBy && preparationActive && <span className="wl-order-summary-alert">Cancelación solicitada</span>}</span>
+                                  <span className="wl-order-summary-time">{order.scheduledDeliveryAt ? <span><Clock aria-hidden="true" />{order.fulfillmentType === 'PICKUP' ? 'Recogida programada' : 'Entrega programada'}: {formatDate(order.scheduledDeliveryAt)}</span> : preparationActive && hasDeadline ? <span className={`wl-order-countdown ${countdownTone}`}><Clock aria-hidden="true" />Preparación: <CountdownText order={order} /></span> : null}{isLate && order.scheduledDeliveryAt && <span className="wl-order-summary-alert">Pedido rezagado</span>}{unreadMessagesMap[order.id] > 0 && <span className="wl-order-summary-alert">{unreadMessagesMap[order.id]} mensaje{unreadMessagesMap[order.id] === 1 ? '' : 's'} nuevo{unreadMessagesMap[order.id] === 1 ? '' : 's'}</span>}</span>
                                   <span className="wl-order-expand"><ArrowRight aria-hidden="true" /><span className="sr-only">Abrir detalle del pedido</span></span>
                                 </button>}
                                 {orderModalId === order.id && <div className="wl-comanda-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedOrderForTicket(null); }}>
@@ -12127,11 +12003,6 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   {order.id.startsWith('mock-order-') && (
                                     <span className="rounded bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800 animate-pulse">
                                       SIMULACIÓN
-                                    </span>
-                                  )}
-                                  {(order as any).cancellationRequestedAt && !(order as any).cancelledBy && ['CONFIRMED', 'PREPARING'].includes(order.status) && (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-300 px-2.5 py-0.5 text-xs font-bold text-sky-700 shadow-sm">
-                                      🧾 Cancelación solicitada
                                     </span>
                                   )}
                                   {(order as any).cancelledBy === 'RESTAURANT' && (
@@ -12586,7 +12457,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                                   )}
                                 </div>
                                 <div className="wl-order-detail-actions">
-                                  {!isHelper && ['CONFIRMED', 'PREPARING'].includes(order.status) && !(order as any).cancellationRequestedAt && !(order as any).cancelledBy && (
+                                  {!isHelper && ['CONFIRMED', 'PREPARING'].includes(order.status) && !(order as any).cancelledBy && (
                                     <button type="button" onClick={() => onCancelOrder(order)} className="wl-order-action-cancel min-h-11 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
                                       Cancelar pedido
                                     </button>

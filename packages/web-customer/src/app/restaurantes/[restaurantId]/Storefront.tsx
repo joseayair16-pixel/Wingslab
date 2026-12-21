@@ -130,7 +130,6 @@ type CustomerOrderListItem = {
     neighborhood: string;
     reference?: string | null;
   } | null;
-  cancellationRequestedAt?: string | null;
   cancelledBy?: string | null;
 };
 
@@ -209,7 +208,6 @@ type CustomerOrderDetail = {
     notes?: string | null;
     createdAt: string;
   }>;
-  cancellationRequestedAt?: string | null;
   cancellationReason?: string | null;
   cancelledBy?: string | null;
   noDriversAvailable?: boolean;
@@ -905,6 +903,27 @@ isPromoCarousel ? (
   );
 });
 
+function OrderSummaryItemImage({ image }: { image?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [image]);
+  if (!image || failed) {
+    return (
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-400 dark:bg-zinc-800 dark:text-zinc-500">
+        <ShoppingBag className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <img
+      src={image}
+      alt=""
+      loading="lazy"
+      className="h-12 w-12 shrink-0 rounded-xl bg-neutral-100 object-cover dark:bg-zinc-800"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export default function RestaurantPage({
   searchParams,
   initialRestaurant,
@@ -1444,6 +1463,9 @@ export default function RestaurantPage({
   const [transientNotice, setTransientNotice] = useState<TransientNotice | null>(null);
   // Latido del banner de pedido activo al crear un pedido (scroll + animación).
   const [orderCreatedPulse, setOrderCreatedPulse] = useState(false);
+  const [orderTrackingFocus, setOrderTrackingFocus] = useState(false);
+  const orderTrackingFocusTimerRef = useRef<number | null>(null);
+  const orderTrackingRetryTimersRef = useRef<number[]>([]);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const activeCategoryRef = useRef<string | null>(null);
   const categoryNavRef = useRef<HTMLDivElement | null>(null);
@@ -2322,6 +2344,43 @@ export default function RestaurantPage({
     };
   }, [apiBase, sessionUser?.role, token]);
 
+  // Tras un pago con tarjeta, el modal de resultado devuelve al inicio y pide
+  // enfocar la tarjeta de seguimiento del pedido activo.
+  useEffect(() => {
+    const focusActiveOrder = () => {
+      setMenuTab('home');
+      setProductSearchQuery('');
+      setCarouselIndex(0);
+      loadActiveOrdersRef.current();
+      orderTrackingRetryTimersRef.current.forEach(id => window.clearTimeout(id));
+      orderTrackingRetryTimersRef.current = [
+        window.setTimeout(() => loadActiveOrdersRef.current(), 1200),
+        window.setTimeout(() => loadActiveOrdersRef.current(), 3200),
+      ];
+      setOrderTrackingFocus(true);
+      if (orderTrackingFocusTimerRef.current) window.clearTimeout(orderTrackingFocusTimerRef.current);
+      orderTrackingFocusTimerRef.current = window.setTimeout(() => {
+        setOrderTrackingFocus(false);
+        orderTrackingFocusTimerRef.current = null;
+      }, 9000);
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+      });
+    };
+    window.addEventListener('wl:focus-active-order', focusActiveOrder);
+    try {
+      if (window.sessionStorage.getItem('wl:focus-active-order') === '1') {
+        window.sessionStorage.removeItem('wl:focus-active-order');
+        window.setTimeout(focusActiveOrder, 250);
+      }
+    } catch { /* sessionStorage no disponible */ }
+    return () => {
+      window.removeEventListener('wl:focus-active-order', focusActiveOrder);
+      if (orderTrackingFocusTimerRef.current) window.clearTimeout(orderTrackingFocusTimerRef.current);
+      orderTrackingRetryTimersRef.current.forEach(id => window.clearTimeout(id));
+    };
+  }, []);
+
   useForegroundPolling(() => {
     // Sincronización de respaldo siempre activa cuando hay pedidos en curso:
     // el socket puede reportar "conectado" y aun así perder eventos (iOS suspende
@@ -2394,8 +2453,6 @@ export default function RestaurantPage({
       'order:driver_arrived',
       'order:delivered',
       'order:completed',
-      'order:cancellation-approved',
-      'order:cancellation-rejected',
       'order:pin-reset',
       'order_chat:message_received',
       'order:driver-location',
@@ -2509,44 +2566,6 @@ export default function RestaurantPage({
           } catch (e) {}
         }
 
-        if (eventName === 'order:cancellation-approved') {
-          try {
-            if (window.localStorage.getItem('customerAlertSoundEnabled') !== 'false') {
-              void playAlert();
-            }
-          } catch (e) {}
-          const matchingOrder = activeOrderListItems.find((o) => o.id === payload.orderId)
-            || (recentCreatedOrderRef.current?.id === payload.orderId ? recentCreatedOrderRef.current : null);
-          setTransientNotice({
-            id: `socket-cancellation-approved:${payload.orderId}`,
-            title: 'Cancelación aprobada',
-            description: `El restaurante aceptó la cancelación del pedido #${matchingOrder?.orderReference || payload.orderId}.`,
-            tone: 'info',
-            requiresAcknowledgement: true,
-            orderReference: matchingOrder?.orderReference,
-            orderId: payload.orderId,
-          });
-        }
-
-        if (eventName === 'order:cancellation-rejected') {
-          try {
-            if (window.localStorage.getItem('customerAlertSoundEnabled') !== 'false') {
-              void playAlert();
-            }
-          } catch (e) {}
-          const matchingOrder = activeOrderListItems.find((o) => o.id === payload.orderId)
-            || (recentCreatedOrderRef.current?.id === payload.orderId ? recentCreatedOrderRef.current : null);
-          setTransientNotice({
-            id: `socket-cancellation-rejected:${payload.orderId}`,
-            title: 'Cancelación rechazada',
-            description: `El restaurante rechazó la cancelación del pedido #${matchingOrder?.orderReference || payload.orderId}. El pedido continúa su curso normal.`,
-            tone: 'info',
-            requiresAcknowledgement: true,
-            orderReference: matchingOrder?.orderReference,
-            orderId: payload.orderId,
-          });
-        }
-
         if (eventName === 'order:accepted' && payload.orderId) {
           // El restaurante confirmó el pedido mientras el comensal navega el
           // menú: avisar aquí mismo, porque esta vista no entra al centro de
@@ -2634,7 +2653,7 @@ export default function RestaurantPage({
         }
 
         if (
-          ['order:rejected', 'order:cancelled', 'order:cancellation-approved', 'order:cancellation-rejected'].includes(eventName)
+          ['order:rejected', 'order:cancelled'].includes(eventName)
         ) {
           try {
             if (window.localStorage.getItem('customerAlertSoundEnabled') !== 'false') {
@@ -4619,6 +4638,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 {activeOrder && (
                   <CompactActiveOrderBanner
                     order={activeOrder}
+                    highlighted={orderTrackingFocus}
                     onOpenHistory={() => {
                       setSelectedOrderId(activeOrder.id);
                       setIsDetailModalOpen(true);
@@ -7408,10 +7428,15 @@ function triggerHaptic(pattern: number | number[] = 10) {
                     <div className="space-y-4">
                       {activeOrderDetailsMap[selectedOrderId].items.map((item) => (
                         <div key={item.id} className="text-sm">
-                          <div className="flex gap-3">
-                            <span className="flex h-8 min-w-8 items-center justify-center rounded-xl bg-red-50 px-2 text-xs font-bold text-red-700">{item.quantity}×</span>
-                            <div>
-                              <p className="font-medium text-neutral-900">{item.product.name}</p>
+                          <div className="flex items-start gap-3">
+                            <div className="relative shrink-0">
+                              <OrderSummaryItemImage image={item.product.image} />
+                              <span className="absolute -bottom-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-black leading-none text-white ring-2 ring-white dark:bg-white dark:text-neutral-950 dark:ring-neutral-900">
+                                {item.quantity}×
+                              </span>
+                            </div>
+                            <div className="min-w-0 flex-1 pt-0.5">
+                              <p className="font-medium text-neutral-900 dark:text-neutral-100">{item.product.name}</p>
                               {item.sellBy === 'WEIGHT' && item.weightG && (
                                 <p className="text-xs text-neutral-500 mt-0.5">
                                   {item.weightG >= 1000 ? `${item.weightG / 1000}kg` : `${item.weightG}g`} · {formatCurrency(item.unitPrice || 0)}/kg
@@ -7524,78 +7549,26 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 )}
 
                 {['PENDING', 'CONFIRMED', 'PREPARING'].includes(activeOrderDetailsMap[selectedOrderId].status) && (
-                  <div className="border-t border-black/[0.05] pt-4">
-                    {activeOrderDetailsMap[selectedOrderId].cancellationRequestedAt && !activeOrderDetailsMap[selectedOrderId].cancelledBy ? (
-                      <div className="space-y-3">
-                        <div className="flex items-center gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200/60 rounded-xl">
-                          <span className="text-sm">⏳</span>
-                          <p className="text-xs font-semibold text-amber-700">Solicitud de cancelación enviada — esperando respuesta del restaurante.</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await requestJson({ apiBase, path: `/pedidos/${selectedOrderId}/cancelar-solicitud`, token, options: { method: 'POST' } });
-                              setActiveOrderDetailsMap(prev => ({
-                                ...prev,
-                                [selectedOrderId!]: { ...prev[selectedOrderId!], cancellationRequestedAt: null as any },
-                              }));
-                              setToastMsg('Solicitud de cancelación retirada.');
-                              setToastType('success');
-                              setTimeout(() => setToastMsg(''), 2000);
-                            } catch (e: any) {
-                              setToastMsg(e?.message || 'Error al retirar solicitud.');
-                              setToastType('error');
-                              setTimeout(() => setToastMsg(''), 2000);
-                            }
-                          }}
-                          className="w-full rounded-xl bg-neutral-100 hover:bg-neutral-200 py-3 text-sm font-semibold text-neutral-700 transition-colors active:scale-[0.97] active-scale"
-                        >
-                          Retirar solicitud de cancelación
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                          onClick={async () => {
-                          try {
-                            await requestJson({ apiBase, path: `/pedidos/${selectedOrderId}/solicitar-cancelacion`, token, options: { method: 'POST' } });
-                            setActiveOrderDetailsMap(prev => ({
-                              ...prev,
-                              [selectedOrderId!]: { ...prev[selectedOrderId!], cancellationRequestedAt: new Date().toISOString() },
-                            }));
-                            setToastMsg('Solicitud enviada. El restaurante debe aprobarla.');
-                            setToastType('success');
-                            setTimeout(() => setToastMsg(''), 3000);
-                          } catch (e: any) {
-                            if (e?.code === 'CANCELLATION_ALREADY_REJECTED') {
-                              setTransientNotice({
-                                id: `cancellation-rejected:${selectedOrderId}`,
-                                title: 'Solicitud rechazada',
-                                description: 'Entendemos que querías cancelar, pero el restaurante ya comenzó a preparar tu pedido y cancelarlo le genera pérdidas. No te preocupes, tu pedido sigue en marcha y llegará pronto. Si tienes alguna duda, puedes contactar al restaurante por el chat del pedido.',
-                                tone: 'danger',
-                                requiresAcknowledgement: true,
-                              });
-                            } else if (e?.status === 409) {
-                              setActiveOrderDetailsMap(prev => ({
-                                ...prev,
-                                [selectedOrderId!]: { ...prev[selectedOrderId!], cancellationRequestedAt: new Date().toISOString() },
-                              }));
-                              setToastMsg('Solicitud enviada. El restaurante debe aprobarla.');
-                              setToastType('success');
-                              setTimeout(() => setToastMsg(''), 3000);
-                            } else {
-                              setToastMsg(e?.message || 'Error al solicitar cancelación.');
-                              setToastType('error');
-                              setTimeout(() => setToastMsg(''), 2000);
-                            }
-                          }
-                        }}
-                        className="w-full rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 py-3 text-sm font-semibold text-rose-700 transition-colors active:scale-[0.97] active-scale"
-                      >
-                        Solicitar cancelación
-                      </button>
-                    )}
+                  <div className="border-t border-black/[0.05] pt-4 dark:border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsChatOpen(true);
+                        setIsDetailModalOpen(false);
+                        setChatInput((current) => current.trim() ? current : 'Hola, quiero cancelar mi pedido.');
+                        void loadChatMessages(selectedOrderId);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-black/5 bg-neutral-50 px-4 py-3 text-left transition hover:bg-neutral-100 active:scale-[0.99] dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-neutral-700 shadow-sm dark:bg-zinc-800 dark:text-zinc-200">
+                        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold text-neutral-900 dark:text-white">¿Necesitas cancelar tu pedido?</span>
+                        <span className="mt-0.5 block text-xs text-neutral-500 dark:text-zinc-400">Escríbenos por el chat y el restaurante lo revisa.</span>
+                      </span>
+                      <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-neutral-400" aria-hidden="true" />
+                    </button>
                   </div>
                 )}
               </div>

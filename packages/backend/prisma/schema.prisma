@@ -618,11 +618,8 @@ model Order {
   deliveryPreference     DeliveryPreference?
 
   // Cancellation flow
-  cancellationRequestedAt  DateTime?
-  cancellationReason       String?
-  cancelledBy              String?
-  cancellationRejectedAt   DateTime?
-  cancellationRequestCount Int       @default(0)
+  cancellationReason String?
+  cancelledBy        String?
 
   // Real-time tracking
   pickedUpAt  DateTime?
