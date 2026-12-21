@@ -3,7 +3,7 @@
 import ThermalPrinterSettings from '../ThermalPrinterSettings';
 import { PRINT_DOCUMENTS_KEY, parsePrintDocuments, type PrintDocuments } from '../../lib/thermal-printer';
 import styles from './SectionSurfaces.module.css';
-import { CalendarClock, Info, Settings2, Tag } from 'lucide-react';
+import { BadgePercent, Banknote, CalendarClock, Gift, Info, Settings2, Tag, Truck, X } from 'lucide-react';
 
 import React, { useEffect, useState } from 'react';
 import { restaurantAuthenticatedJson, restaurantAuthenticatedRequest, type RestaurantAuthenticatedTransport } from '../../lib/restaurant-authenticated-request';
@@ -47,6 +47,24 @@ const PROMO_CODE_TYPE_LABELS: Record<PromoCodeItem['type'], { label: string; hin
   FREE_DELIVERY: { label: 'Envío gratis', hint: 'Elimina el costo de envío del pedido.' },
   FREE_PRODUCT: { label: 'Producto gratis', hint: 'Regala 1 unidad de un producto eligiendo cuál en la primera compra.' },
 };
+
+const COUPON_TYPE_OPTIONS: Array<{ id: PromoCodeItem['type']; label: string; icon: typeof BadgePercent }> = [
+  { id: 'PERCENT', label: 'Porcentaje', icon: BadgePercent },
+  { id: 'AMOUNT', label: 'Monto fijo', icon: Banknote },
+  { id: 'FREE_DELIVERY', label: 'Envío gratis', icon: Truck },
+  { id: 'FREE_PRODUCT', label: 'Producto', icon: Gift },
+];
+
+const COUPON_INPUT_CLASS = 'w-full min-w-0 rounded-2xl border border-black/10 bg-white px-4 py-3 text-[15px] font-semibold text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition placeholder:font-medium placeholder:text-neutral-400 hover:border-black/20 focus:border-[#bb0a0e] focus:ring-4 focus:ring-[#bb0a0e]/10 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-500';
+const COUPON_LABEL_CLASS = 'text-[11px] font-extrabold uppercase tracking-[0.08em] text-neutral-500 dark:text-zinc-400';
+
+function shortCouponDate(value: string): string {
+  if (!value) return '';
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
+    : value;
+}
 
 const weekDayOptions = [
   { dayOfWeek: 0, label: 'Domingo' },
@@ -150,7 +168,7 @@ interface SettingsSectionProps {
   onEnablePush?: () => Promise<{ ok: boolean; reason?: string }>;
   pushToast: (tone: 'info' | 'success' | 'error', title: string, message: string) => void;
   businessTypeLabel: (type?: string | null) => string;
-  Field: React.ComponentType<{ label: string; value: string; onChange: (value: string) => void; placeholder: string; type?: string; maxLength?: number }>;
+  Field: React.ComponentType<{ label: string; value: string; onChange: (value: string) => void; placeholder: string; type?: string; maxLength?: number; error?: string; hint?: string }>;
   TextAreaField: React.ComponentType<{ label: string; value: string; onChange: (value: string) => void; placeholder: string }>;
   ToggleField: React.ComponentType<{ label: string; checked: boolean; onChange: (checked: boolean) => void; description?: string; disabled?: boolean; compact?: boolean; mobileCompact?: boolean }>;
 }
@@ -211,6 +229,12 @@ export const SettingsSection = React.memo(function SettingsSection({
   // banner superior (útil en Android PWA, donde el permiso live a nivel de SO).
   const [pushDiagPermission, setPushDiagPermission] = useState<NotificationPermission>('default');
   const [pushDiagSubscribed, setPushDiagSubscribed] = useState(false);
+  const [promoFreeEnabled, setPromoFreeEnabled] = useState(false);
+  const [promoDiscountEnabled, setPromoDiscountEnabled] = useState(false);
+  useEffect(() => {
+    setPromoFreeEnabled(Boolean(storeDraft.promoFreeDeliveryThreshold?.trim()));
+    setPromoDiscountEnabled(Boolean(storeDraft.promoMinOrderAmount?.trim() || storeDraft.promoMinOrderPercent?.trim()));
+  }, [storeDraft.promoFreeDeliveryThreshold, storeDraft.promoMinOrderAmount, storeDraft.promoMinOrderPercent]);
   // ¿El WebView ve el plugin de alarma continua? Sin él, la app se comporta
   // como web para los sonidos (Web Audio con bloqueo de autoplay).
   const [nativeAlarmAvailable, setNativeAlarmAvailable] = useState<boolean | null>(null);
@@ -358,15 +382,20 @@ export const SettingsSection = React.memo(function SettingsSection({
 
   const savePromoCode = async () => {
     if (!token) return;
-    if (!promoCodeForm.code.trim() || !promoCodeForm.value) {
-      pushToast('error', 'Campos obligatorios', 'Indica el código y el valor del cupón.');
+    if (!promoCodeForm.code.trim()) {
+      pushToast('error', 'Código requerido', 'Escribe el código del cupón.');
+      return;
+    }
+    const needsValue = promoCodeForm.type === 'PERCENT' || promoCodeForm.type === 'AMOUNT';
+    if (needsValue && !promoCodeForm.value) {
+      pushToast('error', 'Valor requerido', 'Indica el valor del cupón.');
       return;
     }
     if (promoCodeForm.type === 'FREE_PRODUCT' && !promoCodeForm.giftProductId) {
       pushToast('error', 'Producto requerido', 'Selecciona el producto que se regalará.');
       return;
     }
-    const valueNum = promoCodeForm.type === 'FREE_PRODUCT' ? 1 : Number(promoCodeForm.value);
+    const valueNum = needsValue ? Number(promoCodeForm.value) : 1;
     if (!Number.isFinite(valueNum) || valueNum <= 0) {
       pushToast('error', 'Valor inválido', 'El valor debe ser un número mayor a cero.');
       return;
@@ -605,6 +634,54 @@ export const SettingsSection = React.memo(function SettingsSection({
 
   // Preferencias y cupones se guardan por acción, sin botón general.
   const showSectionSave = activeSettingsTab !== 'preferencias' && activeSettingsTab !== 'cupones';
+
+  const promoFreeText = String(storeDraft.promoFreeDeliveryThreshold ?? '').trim();
+  const promoAmountText = String(storeDraft.promoMinOrderAmount ?? '').trim();
+  const promoPercentText = String(storeDraft.promoMinOrderPercent ?? '').trim();
+  const promoFreeValue = Number(promoFreeText);
+  const promoAmountValue = Number(promoAmountText);
+  const promoPercentValue = Number(promoPercentText);
+  const promoFreeValid = !promoFreeEnabled || (promoFreeText !== '' && Number.isFinite(promoFreeValue) && promoFreeValue > 0);
+  const promoDiscountValid = !promoDiscountEnabled || (
+    promoAmountText !== '' && promoPercentText !== '' &&
+    Number.isFinite(promoAmountValue) && promoAmountValue > 0 &&
+    Number.isFinite(promoPercentValue) && promoPercentValue > 0 && promoPercentValue <= 100
+  );
+  const promoFreeError = promoFreeEnabled && promoFreeText !== '' && (promoFreeValue <= 0 || !Number.isFinite(promoFreeValue))
+    ? 'Ingresa un monto mayor a $0.'
+    : undefined;
+  const promoAmountError = promoDiscountEnabled && promoAmountText !== '' && (promoAmountValue <= 0 || !Number.isFinite(promoAmountValue))
+    ? 'Ingresa un monto mayor a $0.'
+    : undefined;
+  const promoPercentError = promoDiscountEnabled && promoPercentText !== '' && (promoPercentValue <= 0 || promoPercentValue > 100 || !Number.isFinite(promoPercentValue))
+    ? 'Usa un porcentaje entre 1% y 100%.'
+    : undefined;
+  const promoDiscountIncomplete = promoDiscountEnabled && (promoAmountText === '' || promoPercentText === '');
+  const promoActiveCount = (promoFreeEnabled && promoFreeValid ? 1 : 0) + (promoDiscountEnabled && promoDiscountValid ? 1 : 0);
+  const promoMoney = (value: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(value);
+  const couponValueNumber = Number(promoCodeForm.value);
+  const couponGiftName = promoProducts.find(product => product.id === promoCodeForm.giftProductId)?.name;
+  const couponBenefitPreview = promoCodeForm.type === 'PERCENT'
+    ? (couponValueNumber > 0 ? `${couponValueNumber}% de descuento` : 'Descuento por porcentaje')
+    : promoCodeForm.type === 'AMOUNT'
+      ? (couponValueNumber > 0 ? `${promoMoney(couponValueNumber)} de descuento` : 'Descuento en pesos')
+      : promoCodeForm.type === 'FREE_DELIVERY'
+        ? 'Envío gratis'
+        : couponGiftName ? `${couponGiftName} gratis` : 'Producto de regalo';
+  const couponPreviewChips: string[] = [];
+  if (promoCodeForm.minOrderAmount && Number(promoCodeForm.minOrderAmount) > 0) couponPreviewChips.push(`Desde ${promoMoney(Number(promoCodeForm.minOrderAmount))}`);
+  if (promoCodeForm.firstPurchaseOnly) couponPreviewChips.push('Solo primera compra');
+  if (promoCodeForm.maxUses && Number(promoCodeForm.maxUses) > 0) couponPreviewChips.push(`${promoCodeForm.maxUses} usos`);
+  if (promoCodeForm.validUntil) couponPreviewChips.push(`Hasta ${shortCouponDate(promoCodeForm.validUntil)}`);
+
+  useEffect(() => {
+    if (!promoCodeModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !promoCodeSaving) setPromoCodeModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [promoCodeModalOpen, promoCodeSaving]);
 
   const toggleAutoOpen = async (checked: boolean) => {
     if (!token) return;
@@ -1578,60 +1655,147 @@ export const SettingsSection = React.memo(function SettingsSection({
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <div className="flex items-center gap-2.5">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_6px_16px_-4px_rgba(2,132,199,0.4)]">
-                          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" /></svg>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-[0_6px_16px_-4px_rgba(190,18,60,0.35)]">
+                          <BadgePercent className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
                         </div>
                         <div>
-                          <h4 className="text-[15px] font-black tracking-[-0.02em] text-neutral-950">Promociones del negocio</h4>
+                          <h4 className="text-[15px] font-black tracking-[-0.02em] text-neutral-950">Promociones automáticas</h4>
                           <p className="mt-0.5 text-xs font-medium text-neutral-500">
-                            Se aplican automáticamente, sin código.
+                            Se aplican solas al confirmar el pedido; tus clientes no necesitan código.
                           </p>
                         </div>
                       </div>
                       <p className="mt-3 max-w-xl text-[12px] leading-relaxed text-neutral-500">
-                        Deja vacío para desactivar. Orden: cantidad → cupón → descuento → envío gratis.
+                        Activa solo las que quieras. Se acumulan con cupones y promociones por cantidad.
                       </p>
                     </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold ${promoActiveCount > 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-neutral-200 bg-neutral-100 text-neutral-500'}`} role="status">
+                      <span className={`h-1.5 w-1.5 rounded-full ${promoActiveCount > 0 ? 'bg-emerald-500' : 'bg-neutral-400'}`} aria-hidden="true" />
+                      {promoActiveCount === 0 ? 'Sin promociones activas' : promoActiveCount === 1 ? '1 promoción activa' : `${promoActiveCount} promociones activas`}
+                    </span>
                   </div>
 
-                  <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    <div className="min-w-0">
-                      <Field
-                        label="Envío gratis desde ($)"
-                        value={storeDraft.promoFreeDeliveryThreshold}
-                        onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoFreeDeliveryThreshold: value }))}
-                        placeholder="550"
-                        type="number"
-                      />
+                  <div className="mt-5 grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
+                    <div className={`min-w-0 rounded-[20px] border p-4 transition-colors ${promoFreeEnabled ? 'border-emerald-200 bg-emerald-50/35' : 'border-black/5 bg-neutral-50/70'}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${promoFreeEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-neutral-400 shadow-sm'}`}>
+                            <Truck className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-extrabold text-neutral-950">Envío gratis</p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500">El cliente no paga envío cuando su compra alcanza este monto.</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={promoFreeEnabled}
+                          aria-label={promoFreeEnabled ? 'Desactivar envío gratis' : 'Activar envío gratis'}
+                          onClick={() => {
+                            if (promoFreeEnabled) {
+                              setPromoFreeEnabled(false);
+                              setStoreDraft((c: any) => ({ ...c, promoFreeDeliveryThreshold: '' }));
+                            } else {
+                              setPromoFreeEnabled(true);
+                            }
+                          }}
+                          className="wl-admin-switch-btn is-emerald"
+                        >
+                          <span className="wl-admin-switch-track" aria-hidden="true"><i /></span>
+                        </button>
+                      </div>
+                      {promoFreeEnabled && (
+                        <div className="mt-4 grid gap-2">
+                          <Field
+                            label="Monto mínimo de compra ($)"
+                            value={storeDraft.promoFreeDeliveryThreshold}
+                            onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoFreeDeliveryThreshold: value }))}
+                            placeholder="550"
+                            type="number"
+                            error={promoFreeError}
+                            hint={promoFreeText === '' && !promoFreeError ? 'Escribe el monto a partir del cual el envío será gratis.' : undefined}
+                          />
+                          {promoFreeValid && (
+                            <p className="rounded-xl border border-emerald-100 bg-white/80 px-3 py-2 text-[11px] font-semibold text-emerald-700">
+                              Vista previa: envío gratis en compras desde {promoMoney(promoFreeValue)}.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="min-w-0">
-                      <Field
-                        label="Monto mínimo para descuento ($)"
-                        value={storeDraft.promoMinOrderAmount}
-                        onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoMinOrderAmount: value }))}
-                        placeholder="500"
-                        type="number"
-                      />
-                    </div>
-
-                    <div className="min-w-0 md:col-span-2 lg:col-span-1">
-                      <Field
-                        label="Descuento sobre subtotal (%)"
-                        value={storeDraft.promoMinOrderPercent}
-                        onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoMinOrderPercent: value }))}
-                        placeholder="15"
-                        type="number"
-                      />
+                    <div className={`min-w-0 rounded-[20px] border p-4 transition-colors ${promoDiscountEnabled ? 'border-rose-200 bg-rose-50/35' : 'border-black/5 bg-neutral-50/70'}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${promoDiscountEnabled ? 'bg-rose-100 text-rose-700' : 'bg-white text-neutral-400 shadow-sm'}`}>
+                            <BadgePercent className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-extrabold text-neutral-950">Descuento por monto mínimo</p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500">Aplica un porcentaje de descuento cuando la compra supera el monto mínimo.</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={promoDiscountEnabled}
+                          aria-label={promoDiscountEnabled ? 'Desactivar descuento por monto mínimo' : 'Activar descuento por monto mínimo'}
+                          onClick={() => {
+                            if (promoDiscountEnabled) {
+                              setPromoDiscountEnabled(false);
+                              setStoreDraft((c: any) => ({ ...c, promoMinOrderAmount: '', promoMinOrderPercent: '' }));
+                            } else {
+                              setPromoDiscountEnabled(true);
+                            }
+                          }}
+                          className="wl-admin-switch-btn is-red"
+                        >
+                          <span className="wl-admin-switch-track" aria-hidden="true"><i /></span>
+                        </button>
+                      </div>
+                      {promoDiscountEnabled && (
+                        <div className="mt-4 grid gap-2">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field
+                              label="Compra mínima ($)"
+                              value={storeDraft.promoMinOrderAmount}
+                              onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoMinOrderAmount: value }))}
+                              placeholder="500"
+                              type="number"
+                              error={promoAmountError}
+                            />
+                            <Field
+                              label="Descuento (%)"
+                              value={storeDraft.promoMinOrderPercent}
+                              onChange={(value: string) => setStoreDraft((c: any) => ({ ...c, promoMinOrderPercent: value }))}
+                              placeholder="15"
+                              type="number"
+                              error={promoPercentError}
+                            />
+                          </div>
+                          {promoDiscountIncomplete && !promoAmountError && !promoPercentError && (
+                            <p className="text-[11px] font-medium text-neutral-500">Completa ambos campos para activar el descuento.</p>
+                          )}
+                          {promoDiscountValid && (
+                            <p className="rounded-xl border border-rose-100 bg-white/80 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                              Vista previa: {promoPercentValue}% de descuento en compras desde {promoMoney(promoAmountValue)}.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-col sm:items-end">
+                  <div className="mt-5 flex flex-col-reverse items-stretch gap-3 border-t border-black/5 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-[11px] leading-relaxed text-neutral-500">
+                      Los cambios se aplican a nuevos pedidos. Los cupones con código se configuran abajo.
+                    </p>
                     <button
                       type="button"
                       onClick={() => void saveStoreProfile('entrega')}
-                      disabled={savingStoreProfile}
-                      className="shrink-0 rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
+                      disabled={savingStoreProfile || !promoFreeValid || !promoDiscountValid}
+                      className="shrink-0 rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
                     >
                       {savingStoreProfile ? 'Guardando...' : 'Guardar promociones'}
                     </button>
@@ -1765,188 +1929,263 @@ export const SettingsSection = React.memo(function SettingsSection({
         </div>
       </div>
       {promoCodeModalOpen && (
-        <div className="fixed inset-0 z-[96] flex items-end justify-center bg-black/60 animate-fade-in sm:items-center sm:p-5"
-          onClick={() => setPromoCodeModalOpen(false)}>
-          <div className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-[0_32px_110px_rgba(15,15,15,0.35)] animate-scale-up sm:max-h-[calc(100vh-2.5rem)] sm:w-full sm:max-w-xl sm:rounded-[28px]"
-            onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[96] flex items-end justify-center bg-neutral-950/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-5"
+          role="presentation" onClick={() => { if (!promoCodeSaving) setPromoCodeModalOpen(false); }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="promo-code-modal-title"
+            className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white text-neutral-950 shadow-[0_32px_110px_rgba(15,15,15,0.35)] animate-scale-up dark:border dark:border-zinc-800 dark:bg-zinc-950 dark:text-white sm:max-h-[calc(100dvh-2.5rem)] sm:max-w-2xl sm:rounded-[28px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-11 rounded-full bg-neutral-200 dark:bg-zinc-700" />
+            </div>
             {/* Header */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-100 px-5 py-4 sm:px-7">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-500">
-                  <Tag className="h-5 w-5" strokeWidth={1.8} />
+            <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-4 pt-2 sm:px-7 sm:pt-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#fff0ef] text-[#bb0a0e] dark:bg-red-950/40 dark:text-red-300">
+                  <Tag className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-400">Cupones</p>
-                  <h3 className="truncate text-lg font-black tracking-[-0.02em] text-neutral-900">
-                    {editingPromoCode ? `Editar cupón ${editingPromoCode.code}` : 'Nuevo cupón'}
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#bb0a0e] dark:text-red-300">Cupones</p>
+                  <h3 id="promo-code-modal-title" className="truncate text-lg font-black tracking-[-0.02em] sm:text-xl">
+                    {editingPromoCode ? 'Editar cupón' : 'Nuevo cupón'}
                   </h3>
                 </div>
               </div>
-              <button onClick={() => setPromoCodeModalOpen(false)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-700 active:scale-90"
-                aria-label="Cerrar">
-                ✕
+              <button
+                type="button"
+                onClick={() => setPromoCodeModalOpen(false)}
+                disabled={promoCodeSaving}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-800 active:scale-90 disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                aria-label="Cerrar"
+              >
+                <X className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Cuerpo */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-6">
-              <div className="grid gap-6">
-                {/* Sección: Descuento */}
+            {/* Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 sm:px-7 sm:pb-6">
+              <div className="grid gap-5">
+                {/* Live preview */}
+                <div className="flex items-center gap-3 rounded-2xl border border-[#f3d8d5] bg-[#fff8f7] p-3.5 dark:border-red-900/40 dark:bg-red-950/20">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#bb0a0e] text-white shadow-[0_5px_14px_-4px_rgba(187,10,14,0.55)]">
+                    <Tag className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <p className="truncate font-mono text-sm font-black uppercase tracking-[0.08em] text-neutral-950 dark:text-white">
+                        {promoCodeForm.code.trim().toUpperCase() || 'TU CUPÓN'}
+                      </p>
+                      {promoCodeForm.firstPurchaseOnly && (
+                        <span className="rounded-full bg-[#bb0a0e] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white">Nuevos</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[13px] font-bold text-[#a30a0e] dark:text-red-300">{couponBenefitPreview}</p>
+                  </div>
+                  <span className="hidden shrink-0 rounded-full border border-[#f3d8d5] bg-white/80 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.1em] text-neutral-400 dark:border-red-900/40 dark:bg-zinc-900 sm:inline-flex">
+                    Vista previa
+                  </span>
+                </div>
+                {couponPreviewChips.length > 0 && (
+                  <div className="-mt-2 flex flex-wrap gap-1.5">
+                    {couponPreviewChips.map(chip => (
+                      <span key={chip} className="rounded-full bg-neutral-100 px-2.5 py-1 text-[10px] font-bold text-neutral-600 dark:bg-zinc-800 dark:text-zinc-300">{chip}</span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Tipo */}
                 <div>
-                  <div className="mb-3 flex items-center gap-2">
-                    <h4 className="text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">Descuento</h4>
-                  </div>
-                  <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Tipo de descuento</span>
-                      <select
-                        value={promoCodeForm.type}
-                        onChange={(e) => setPromoCodeForm((c) => ({ ...c, type: e.target.value as PromoCodeItem['type'] }))}
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
-                      >
-                        <option value="PERCENT">Porcentaje (%)</option>
-                        <option value="AMOUNT">Monto fijo ($)</option>
-                        <option value="FREE_DELIVERY">Envío gratis</option>
-                        <option value="FREE_PRODUCT">Producto gratis</option>
-                      </select>
-                    </label>
-                    {promoCodeForm.type !== 'FREE_PRODUCT' ? (
-                      <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                        <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Valor</span>
-                        <input
-                          type="number"
-                          value={promoCodeForm.value}
-                          onChange={(e) => setPromoCodeForm((c) => ({ ...c, value: e.target.value }))}
-                          placeholder={promoCodeForm.type === 'PERCENT' ? '15' : promoCodeForm.type === 'AMOUNT' ? '50' : '0'}
-                          className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
-                        />
-                      </label>
-                    ) : (
-                      <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                        <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Producto a regalar</span>
-                        <select
-                          value={promoCodeForm.giftProductId}
-                          onChange={(e) => setPromoCodeForm((c) => ({ ...c, giftProductId: e.target.value }))}
-                          className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                  <p className={COUPON_LABEL_CLASS}>Tipo de cupón</p>
+                  <div role="radiogroup" aria-label="Tipo de cupón" className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {COUPON_TYPE_OPTIONS.map(({ id, label, icon: Icon }) => {
+                      const selected = promoCodeForm.type === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => setPromoCodeForm((c) => ({ ...c, type: id }))}
+                          className={`flex min-h-[68px] flex-col items-start justify-between gap-2 rounded-2xl border p-3 text-left transition active:scale-[0.98] ${
+                            selected
+                              ? 'border-[#bb0a0e] bg-[#fff0ef] text-[#a30a0e] shadow-[0_0_0_3px_rgba(187,10,14,0.08)] dark:border-red-700 dark:bg-red-950/40 dark:text-red-200'
+                              : 'border-black/5 bg-white text-neutral-500 hover:border-black/15 hover:bg-neutral-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-600'
+                          }`}
                         >
-                          <option value="">Selecciona un producto</option>
-                          {promoProducts.map((product) => (
-                            <option key={product.id} value={product.id}>{product.name}</option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-                  <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-neutral-100 bg-neutral-50 px-4 py-3">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-neutral-400" strokeWidth={1.8} />
-                    <p className="text-xs leading-relaxed text-neutral-500">{PROMO_CODE_TYPE_LABELS[promoCodeForm.type].hint}</p>
+                          <Icon className={`h-[18px] w-[18px] ${selected ? 'text-[#bb0a0e] dark:text-red-300' : 'text-neutral-400 dark:text-zinc-400'}`} strokeWidth={1.9} aria-hidden="true" />
+                          <span className="text-[12px] font-extrabold leading-tight">{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* Sección: Código y descripción */}
-                <div className="border-t border-neutral-100 pt-6">
-                  <div className="mb-3">
-                    <h4 className="text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">Código</h4>
+                {/* Beneficio */}
+                {promoCodeForm.type === 'FREE_PRODUCT' ? (
+                  <label className="grid min-w-0 gap-1.5">
+                    <span className={COUPON_LABEL_CLASS}>Producto de regalo</span>
+                    <select
+                      value={promoCodeForm.giftProductId}
+                      onChange={(e) => setPromoCodeForm((c) => ({ ...c, giftProductId: e.target.value }))}
+                      className={COUPON_INPUT_CLASS}
+                    >
+                      <option value="">Selecciona un producto</option>
+                      {promoProducts.map((product) => (
+                        <option key={product.id} value={product.id}>{product.name}</option>
+                      ))}
+                    </select>
+                    <span className="text-[11px] font-medium text-neutral-400">Se regala 1 unidad del producto elegido.</span>
+                  </label>
+                ) : promoCodeForm.type === 'FREE_DELIVERY' ? (
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-black/5 bg-neutral-50/80 px-4 py-3 text-[12px] font-medium text-neutral-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+                    <Truck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" strokeWidth={1.9} aria-hidden="true" />
+                    El cliente no paga el costo de envío al usar este cupón.
                   </div>
-                  <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Código del cupón</span>
+                ) : (
+                  <label className="grid min-w-0 gap-1.5">
+                    <span className={COUPON_LABEL_CLASS}>{promoCodeForm.type === 'PERCENT' ? 'Porcentaje de descuento' : 'Monto de descuento'}</span>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute inset-y-0 left-0 flex w-11 items-center justify-center text-[15px] font-black text-neutral-400 dark:text-zinc-500" aria-hidden="true">
+                        {promoCodeForm.type === 'PERCENT' ? '%' : '$'}
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={promoCodeForm.type === 'PERCENT' ? 100 : undefined}
+                        step="any"
+                        value={promoCodeForm.value}
+                        onChange={(e) => setPromoCodeForm((c) => ({ ...c, value: e.target.value }))}
+                        placeholder={promoCodeForm.type === 'PERCENT' ? '15' : '50'}
+                        className={`${COUPON_INPUT_CLASS} pl-11`}
+                      />
+                    </div>
+                  </label>
+                )}
+
+                {/* Código y descripción */}
+                <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="grid min-w-0 gap-1.5">
+                    <span className={COUPON_LABEL_CLASS}>Código</span>
                     <input
                       value={promoCodeForm.code}
-                      onChange={(e) => setPromoCodeForm((c) => ({ ...c, code: e.target.value }))}
-                      placeholder="ej. VERANO25"
-                      className="rounded-xl border border-black/10 bg-white px-4 py-3 font-mono text-base font-bold uppercase tracking-wider text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                      onChange={(e) => setPromoCodeForm((c) => ({ ...c, code: e.target.value.toUpperCase() }))}
+                      placeholder="VERANO25"
+                      maxLength={30}
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      className={`${COUPON_INPUT_CLASS} font-mono uppercase tracking-[0.08em]`}
                     />
                   </label>
-                  <label className="mt-4 grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Descripción <span className="font-normal normal-case text-neutral-400">(opcional)</span></span>
+                  <label className="grid min-w-0 gap-1.5">
+                    <span className={COUPON_LABEL_CLASS}>Descripción <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
                     <input
                       value={promoCodeForm.description}
                       onChange={(e) => setPromoCodeForm((c) => ({ ...c, description: e.target.value }))}
-                      placeholder="ej. Promo de bienvenida"
-                      className="rounded-xl border border-black/10 bg-white px-4 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                      placeholder="Promo de bienvenida"
+                      maxLength={140}
+                      className={COUPON_INPUT_CLASS}
                     />
                   </label>
                 </div>
 
-                {/* Sección: Condiciones */}
-                <div className="border-t border-neutral-100 pt-6">
-                  <div className="mb-3">
-                    <h4 className="text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-400">Condiciones</h4>
-                  </div>
-                  <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Mínimo de compra ($)</span>
+                {/* Condiciones */}
+                <div className="rounded-2xl border border-black/5 bg-neutral-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
+                  <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
+                    <label className="grid min-w-0 gap-1.5">
+                      <span className={COUPON_LABEL_CLASS}>Compra mínima <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
                       <input
                         type="number"
+                        min="0"
+                        step="any"
                         value={promoCodeForm.minOrderAmount}
                         onChange={(e) => setPromoCodeForm((c) => ({ ...c, minOrderAmount: e.target.value }))}
-                        placeholder="0"
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                        placeholder="$0"
+                        className={COUPON_INPUT_CLASS}
                       />
                     </label>
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Usos máximos <span className="font-normal normal-case text-neutral-400">(opcional)</span></span>
+                    <label className="grid min-w-0 gap-1.5">
+                      <span className={COUPON_LABEL_CLASS}>Usos totales <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
                       <input
                         type="number"
+                        min="1"
                         value={promoCodeForm.maxUses}
                         onChange={(e) => setPromoCodeForm((c) => ({ ...c, maxUses: e.target.value }))}
                         placeholder="Ilimitado"
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                        className={COUPON_INPUT_CLASS}
                       />
                     </label>
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Usos máximos por cliente <span className="font-normal normal-case text-neutral-400">(opcional)</span></span>
-                      <input type="number" min="1" value={promoCodeForm.maxUsesPerCustomer}
+                    <label className="grid min-w-0 gap-1.5">
+                      <span className={COUPON_LABEL_CLASS}>Por cliente <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={promoCodeForm.maxUsesPerCustomer}
                         onChange={(e) => setPromoCodeForm((c) => ({ ...c, maxUsesPerCustomer: e.target.value }))}
                         placeholder="Sin límite"
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm" />
+                        className={COUPON_INPUT_CLASS}
+                      />
                     </label>
                   </div>
-                  <label className={`mt-4 flex items-start gap-3 rounded-2xl border p-4 transition ${promoCodeForm.firstPurchaseOnly ? 'border-[#bb0a0e] bg-[#fff0ef]' : 'border-black/10 bg-white'}`}>
-                    <input type="checkbox" checked={promoCodeForm.firstPurchaseOnly} onChange={(e) => setPromoCodeForm((c) => ({ ...c, firstPurchaseOnly: e.target.checked }))} className="mt-0.5 h-5 w-5 shrink-0 accent-[#bb0a0e]" />
-                    <span className="min-w-0">
-                      <b className="block text-sm text-neutral-900">🎁 Promoción exclusiva para nuevos clientes</b>
-                      <span className="mt-1 block text-xs leading-relaxed text-neutral-600">Solo se puede usar en la <b>primera compra</b> de cada cliente en WingsLab. Perfecto para dar la bienvenida con un descuento o un producto gratis. El servidor lo valida dentro del pedido, así que no se puede repetir.</span>
-                    </span>
-                  </label>
-                  <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Válido desde</span>
+
+                  <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label className="grid min-w-0 gap-1.5">
+                      <span className={COUPON_LABEL_CLASS}>Válido desde <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
                       <input
                         type="date"
                         value={promoCodeForm.validFrom}
                         onChange={(e) => setPromoCodeForm((c) => ({ ...c, validFrom: e.target.value }))}
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                        className={`${COUPON_INPUT_CLASS} dark:[color-scheme:dark]`}
                       />
                     </label>
-                    <label className="grid min-w-0 gap-1.5 text-sm text-neutral-600">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">Vence</span>
+                    <label className="grid min-w-0 gap-1.5">
+                      <span className={COUPON_LABEL_CLASS}>Vence <span className="normal-case font-semibold text-neutral-400">(opcional)</span></span>
                       <input
                         type="date"
                         value={promoCodeForm.validUntil}
                         onChange={(e) => setPromoCodeForm((c) => ({ ...c, validUntil: e.target.value }))}
-                        className="rounded-xl border border-black/10 bg-white px-3.5 py-3 text-base text-neutral-900 shadow-sm transition-all focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-sm"
+                        className={`${COUPON_INPUT_CLASS} dark:[color-scheme:dark]`}
                       />
                     </label>
                   </div>
+
+                  <label className={`mt-4 flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 transition ${promoCodeForm.firstPurchaseOnly ? 'border-[#bb0a0e]/40 bg-[#fff5f4] dark:border-red-800 dark:bg-red-950/30' : 'border-black/5 bg-white hover:border-black/15 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:border-zinc-600'}`}>
+                    <input
+                      type="checkbox"
+                      checked={promoCodeForm.firstPurchaseOnly}
+                      onChange={(e) => setPromoCodeForm((c) => ({ ...c, firstPurchaseOnly: e.target.checked }))}
+                      className="h-5 w-5 shrink-0 accent-[#bb0a0e]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <b className="block text-[13px] font-extrabold text-neutral-950 dark:text-white">Solo nuevos clientes</b>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">Válido únicamente en la primera compra.</span>
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.08em] ${promoCodeForm.firstPurchaseOnly ? 'bg-[#bb0a0e] text-white' : 'bg-neutral-200 text-neutral-500 dark:bg-zinc-700 dark:text-zinc-300'}`}>
+                      {promoCodeForm.firstPurchaseOnly ? 'Activo' : 'Inactivo'}
+                    </span>
+                  </label>
                 </div>
               </div>
             </div>
 
             {/* Footer */}
-            <div className="shrink-0 border-t border-black/5 bg-neutral-50/80 px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-4 sm:px-8 sm:pb-5">
-              <div className="grid grid-cols-1 gap-3 sm:flex sm:justify-end">
+            <div className="shrink-0 border-t border-black/5 bg-white/95 px-5 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3.5 backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-950/95 sm:px-7 sm:pb-5">
+              <div className="grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
                 <button
+                  type="button"
                   onClick={() => setPromoCodeModalOpen(false)}
-                  className="w-full rounded-full border border-black/10 bg-white px-6 py-3 text-sm font-semibold text-neutral-700 shadow-sm transition-all hover:bg-neutral-100 hover:shadow active:scale-[0.98] sm:w-auto"
+                  disabled={promoCodeSaving}
+                  className="rounded-2xl border border-black/10 bg-white px-5 py-3 text-sm font-bold text-neutral-700 transition hover:bg-neutral-50 active:scale-[0.98] disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
                   Cancelar
                 </button>
                 <button
+                  type="button"
                   onClick={() => void savePromoCode()}
                   disabled={promoCodeSaving}
-                  className="w-full rounded-full bg-neutral-950 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 active:scale-[0.98] disabled:opacity-50 sm:w-auto"
+                  className="rounded-2xl bg-[#bb0a0e] px-5 py-3 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(187,10,14,0.7)] transition hover:bg-[#94070b] active:scale-[0.98] disabled:opacity-50 dark:bg-red-700 dark:hover:bg-red-800"
                 >
                   {promoCodeSaving ? 'Guardando...' : editingPromoCode ? 'Guardar cambios' : 'Crear cupón'}
                 </button>

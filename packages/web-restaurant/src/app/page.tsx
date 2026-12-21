@@ -5913,7 +5913,7 @@ function LegacyHome({ v2, v2Login }: {
     { key: 'orders', label: 'Órdenes' },
     { key: 'store', label: 'Menú WingsLab' },
     { key: 'campaigns', label: 'Campañas' },
-    { key: 'menu-content', label: 'Contenido del menú' },
+    { key: 'menu-content', label: 'Promocionales' },
     { key: 'customers', label: 'Clientes' },
     { key: 'loyalty', label: 'Fidelidad' },
     { key: 'inperson', label: 'Ventas en local' },

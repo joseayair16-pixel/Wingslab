@@ -129,7 +129,7 @@ export function MenuContentSection({ apiBase, token, transport: override }: { ap
   const editing = !!draft && !!content?.items.some(i => i.id === draft.id);
 
   return <section className={`wl-campaigns wl-menu-content ${styles.section}`} aria-labelledby="menu-content-title">
-    <header className={styles.header}><span className={styles.headerIcon}><Layers aria-hidden="true" /></span><div><h1 id="menu-content-title">Contenido del menú</h1><p>Personaliza lo que ven tus clientes al visitar tu menú.</p></div></header>
+    <header className={styles.header}><span className={styles.headerIcon}><Layers aria-hidden="true" /></span><div><h1 id="menu-content-title">Promocionales</h1><p>Personaliza el modal de bienvenida y las imágenes promocionales que ven tus clientes en tu menú.</p></div></header>
 
     <div className="wl-menu-toolbar wl-campaign-card">
       <div className="wl-menu-tabs" aria-label="Tipo de contenido">

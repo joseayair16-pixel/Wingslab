@@ -28,6 +28,11 @@ export type LoyaltyOfferLineProps = OfferDetails & {
   applied: boolean;
   onApply: () => void;
   onRemove: () => void;
+  customization?: {
+    lines: string[];
+    canEdit?: boolean;
+    onEdit?: () => void;
+  };
 };
 
 function statusCopy(status: LoyaltyOfferStatus): string {
@@ -87,9 +92,11 @@ export function LoyaltyOfferModal({ open, reward, status, disabled = false, onAp
   );
 }
 
-export function LoyaltyOfferLine({ reward, status, applied, disabled = false, onApply, onRemove }: LoyaltyOfferLineProps) {
+export function LoyaltyOfferLine({ reward, status, applied, disabled = false, onApply, onRemove, customization }: LoyaltyOfferLineProps) {
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => { setImageFailed(false); }, [reward.image]);
+  const customizationLines = customization?.lines ?? [];
+  const hasCustomization = customizationLines.length > 0 || Boolean(customization?.canEdit && customization.onEdit);
   return (
     <div className={`${styles.line} ${applied ? styles.lineApplied : ''}`}>
       {reward.type === 'gift' && reward.image && !imageFailed
@@ -105,10 +112,29 @@ export function LoyaltyOfferLine({ reward, status, applied, disabled = false, on
         </div>
         <div className={styles.lineBottom}>
           <span>{applied ? 'Seleccionada para este pedido' : statusCopy(status)}</span>
-          <button type="button" className={styles.lineAction} disabled={disabled} onClick={applied ? onRemove : onApply}>
+          <button
+            type="button"
+            className={`${styles.lineAction} ${applied ? styles.lineActionRemove : styles.lineActionAdd}`}
+            disabled={disabled}
+            onClick={applied ? onRemove : onApply}
+          >
             {applied ? 'Quitar' : 'Agregar'}
           </button>
         </div>
+        {hasCustomization && (
+          <div className={styles.lineCustomization}>
+            {customizationLines.length > 0 && (
+              <div className={styles.lineCustomizationText}>
+                {customizationLines.map(line => <p key={line}>{line}</p>)}
+              </div>
+            )}
+            {customization?.canEdit && customization.onEdit && (
+              <button type="button" className={styles.lineEdit} disabled={disabled} onClick={customization.onEdit}>
+                Editar regalo
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

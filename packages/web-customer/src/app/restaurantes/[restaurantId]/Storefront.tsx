@@ -5379,12 +5379,16 @@ function triggerHaptic(pattern: number | number[] = 10) {
           applied={loyaltyApplied}
           onApply={applyLoyalty}
           onRemove={removeLoyalty}
-        />{loyaltyApplied && loyaltyQuote.gift && giftSelection && <div className="px-3 text-sm">
-          {giftSelection.options.map(option => <p key={`${option.groupId}-${option.id}`}>{option.groupName}: {option.name}{giftExtrasCents([option]) > 0 ? ` · +${formatCurrency(giftExtrasCents([option]) / 100)}` : ''}</p>)}
-          {giftSelection.instructions && <p>Nota: {giftSelection.instructions}</p>}
-          {loyaltyExtras > 0 && <p>Extras del regalo: {formatCurrency(loyaltyExtras)}</p>}
-          {Boolean(giftProduct?.optionGroups?.length) && <button type="button" onClick={applyLoyalty} className="font-semibold underline">Editar regalo</button>}
-        </div>}{loyaltySelectionNotice && <p role="status">{loyaltySelectionNotice}</p>}</> : loyaltyQuoteFailed || loyaltySelectionNotice ? <p role="status" className="text-xs text-neutral-500">{loyaltyQuoteFailed ? 'No se pudo consultar tu recompensa.' : loyaltySelectionNotice}</p> : null}
+          customization={loyaltyApplied && loyaltyQuote.gift && giftSelection ? {
+            lines: [
+              ...giftSelection.options.map(option => `${option.groupName}: ${option.name}${giftExtrasCents([option]) > 0 ? ` · +${formatCurrency(giftExtrasCents([option]) / 100)}` : ''}`),
+              ...(giftSelection.instructions ? [`Nota: ${giftSelection.instructions}`] : []),
+              ...(loyaltyExtras > 0 ? [`Extras del regalo: ${formatCurrency(loyaltyExtras)}`] : []),
+            ],
+            canEdit: Boolean(giftProduct?.optionGroups?.length),
+            onEdit: applyLoyalty,
+          } : undefined}
+        />{loyaltySelectionNotice && <p role="status">{loyaltySelectionNotice}</p>}</> : loyaltyQuoteFailed || loyaltySelectionNotice ? <p role="status" className="text-xs text-neutral-500">{loyaltyQuoteFailed ? 'No se pudo consultar tu recompensa.' : loyaltySelectionNotice}</p> : null}
         </>}
       />
       {loyaltyAvailable && loyaltyQuote?.eligibility && loyaltyQuote.cardId && <LoyaltyOfferModal
