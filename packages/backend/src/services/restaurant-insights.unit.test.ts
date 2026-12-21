@@ -11,10 +11,25 @@ test('reports aggregate completed sales, statuses, customer repeat rate, top ite
   expect(r.sales).toEqual({ net: 200, averageTicket: 100, completedOrders: 2 });
   expect(r.orders).toMatchObject({ total: 4, pending: 1, delivered: 2, cancelled: 1 });
   expect(r.customers).toEqual({ uniqueBuyers: 1, newBuyers: 0, repeatBuyers: 1 });
-  expect(r.operations).toEqual({ averagePreparationMinutes: 10, averageDeliveryMinutes: 2 });
+  expect(r.operations).toEqual({ averagePreparationMinutes: 10, averageDeliveryMinutes: 2, averageOrderDeliveryMinutes: 2 });
   expect(r.topProducts[0]).toMatchObject({ name: 'Alitas', units: 3 });
   expect(r.promotions[0]).toEqual({ code: 'ALAS', uses: 2, discount: 15 });
 });
+test('delivery time averages accepted-to-delivered orders and skips scheduled or undated ones', () => {
+  const order = (id: string, overrides: Record<string, unknown>) => ({
+    id, customerId: id, status: 'DELIVERED', totalAmount: 100, createdAt: new Date(+now - 3600000),
+    preparationStartedAt: new Date(+now - 1800000), deliveredAt: now, ...overrides,
+  });
+  const r = buildRestaurantInsights([
+    order('a', {}), // 30 min
+    order('b', { preparationStartedAt: new Date(+now - 3000000), deliveredAt: new Date(+now - 1800000) }), // 20 min
+    order('c', { scheduledDeliveryAt: new Date(+now) }), // programado: no cuenta
+    order('d', { status: 'COMPLETED', deliveredAt: null, completedAt: now }), // recogida: no cuenta
+    order('e', { preparationStartedAt: null }), // sin hora de aceptación
+  ], 7, now);
+  expect(r.operations.averageOrderDeliveryMinutes).toBe(25);
+});
+
 test('lifetime order counts identify repeat buyers with one recent order in the selected period', () => {
   const r = buildRestaurantInsights([{ id: 'recent', customerId: 'returning', status: 'DELIVERED', totalAmount: 40, createdAt: now }], 30, now, { returning: 4 });
   expect(r.customers).toEqual({ uniqueBuyers: 1, newBuyers: 0, repeatBuyers: 1 });

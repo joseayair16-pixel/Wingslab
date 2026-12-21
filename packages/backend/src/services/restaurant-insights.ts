@@ -1,6 +1,8 @@
 export type InsightOrder = {
   id: string; customerId: string; status: string; totalAmount: number; createdAt: Date | string;
+  fulfillmentType?: string | null; scheduledDeliveryAt?: Date | string | null;
   preparationStartedAt?: Date | string | null; inTransitAt?: Date | string | null; deliveredAt?: Date | string | null;
+  completedAt?: Date | string | null; pickedUpAt?: Date | string | null;
   promoCode?: string | null; promoDiscountAmount?: number | null;
   items?: Array<{ quantity: number; subtotal?: number; product?: { id: string; name: string } | null }>;
 };
@@ -44,6 +46,10 @@ export function buildRestaurantInsights(orders: InsightOrder[], days: number, no
   }
   const totalPrep = paid.map(o => mins(o.createdAt, o.preparationStartedAt)).filter((x): x is number => x !== null);
   const totalDelivery = paid.map(o => mins(o.inTransitAt, o.deliveredAt)).filter((x): x is number => x !== null);
+  const totalOrderDelivery = paid
+    .filter(o => o.status === 'DELIVERED' && !o.scheduledDeliveryAt)
+    .map(o => mins(o.preparationStartedAt, o.deliveredAt))
+    .filter((x): x is number => x !== null);
   return {
     period: { days, from: new Date(start).toISOString(), to: now.toISOString() },
     salesTrend,
@@ -54,7 +60,8 @@ export function buildRestaurantInsights(orders: InsightOrder[], days: number, no
       newBuyers: [...customerOrders.keys()].filter(id => (lifetimeOrderCounts[id] ?? customerOrders.get(id) ?? 0) === 1).length,
       repeatBuyers: [...customerOrders.keys()].filter(id => (lifetimeOrderCounts[id] ?? customerOrders.get(id) ?? 0) > 1).length },
     operations: { averagePreparationMinutes: totalPrep.length ? Math.round(totalPrep.reduce((a, b) => a + b, 0) / totalPrep.length) : null,
-      averageDeliveryMinutes: totalDelivery.length ? Math.round(totalDelivery.reduce((a, b) => a + b, 0) / totalDelivery.length) : null },
+      averageDeliveryMinutes: totalDelivery.length ? Math.round(totalDelivery.reduce((a, b) => a + b, 0) / totalDelivery.length) : null,
+      averageOrderDeliveryMinutes: totalOrderDelivery.length ? Math.round(totalOrderDelivery.reduce((a, b) => a + b, 0) / totalOrderDelivery.length) : null },
     topProducts: [...products.values()].sort((a, b) => b.units - a.units).slice(0, 8),
     promotions: [...coupons.values()].sort((a, b) => b.uses - a.uses),
   };

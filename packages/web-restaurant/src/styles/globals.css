@@ -2697,8 +2697,8 @@ html.dark .wl-admin-mobile-sidebar button.wl-admin-logout-button:hover .wl-admin
 .wl-dashboard .wl-dash-stat-card.is-ticket .wl-dash-stat-icon { background:#eef4ff; color:#255895; }
 .wl-dashboard .wl-dash-stat-card.is-buyers { border-top-color:#d7d2cd; }
 .wl-dashboard .wl-dash-stat-card.is-buyers .wl-dash-stat-icon { background:var(--wl-admin-muted); color:var(--wl-admin-secondary); }
-.wl-dashboard .wl-dash-stat-card.is-prep { border-top-color:#e8d09b; }
-.wl-dashboard .wl-dash-stat-card.is-prep .wl-dash-stat-icon { background:#fff4df; color:#a16207; }
+.wl-dashboard .wl-dash-stat-card.is-delivery { border-top-color:#e8d09b; }
+.wl-dashboard .wl-dash-stat-card.is-delivery .wl-dash-stat-icon { background:#fff4df; color:#a16207; }
 .wl-dashboard .wl-dash-today-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 .wl-dashboard .wl-dash-today-note { margin:12px 2px 0; color:var(--wl-admin-secondary); font-size:11px; line-height:1.45; }
 
@@ -2754,8 +2754,8 @@ html.dark .wl-dashboard .wl-dash-stat-card.is-completed .wl-dash-stat-icon { bac
 html.dark .wl-dashboard .wl-dash-stat-card.is-ticket { border-top-color:#3f5370; }
 html.dark .wl-dashboard .wl-dash-stat-card.is-ticket .wl-dash-stat-icon { background:#1e2b3f; color:#9ec3f2; }
 html.dark .wl-dashboard .wl-dash-stat-card.is-buyers { border-top-color:#57504d; }
-html.dark .wl-dashboard .wl-dash-stat-card.is-prep { border-top-color:#715d32; }
-html.dark .wl-dashboard .wl-dash-stat-card.is-prep .wl-dash-stat-icon { background:#3c3220; color:#f0c674; }
+html.dark .wl-dashboard .wl-dash-stat-card.is-delivery { border-top-color:#715d32; }
+html.dark .wl-dashboard .wl-dash-stat-card.is-delivery .wl-dash-stat-icon { background:#3c3220; color:#f0c674; }
 html.dark .wl-dashboard .wl-dash-insight-icon { background:rgba(255,146,149,.12); color:#ff9295; }
 html.dark .wl-dashboard .wl-dashboard-order:hover { border-color:#6a4a47; box-shadow:0 4px 14px rgb(0 0 0 / .2); }
 html.dark .wl-dashboard .wl-dash-actions button:hover:not(:disabled) { border-color:#6a4a47; background:#2a2224; color:#ffb5b5; }

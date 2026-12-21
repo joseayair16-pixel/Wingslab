@@ -1,5 +1,5 @@
 'use client';
-import { CalendarDays, Clock3, Pause, Play, Power, PackageCheck, ReceiptText, Ticket, TrendingUp, Users, Wallet } from 'lucide-react';
+import { Bike, CalendarDays, Pause, Play, Power, PackageCheck, ReceiptText, Ticket, TrendingUp, Users, Wallet } from 'lucide-react';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isActiveOrderStatus } from '@sadel/shared';
@@ -263,10 +263,10 @@ export const DashboardSection = React.memo(function DashboardSection({
               <strong>{report.customers.uniqueBuyers}</strong>
               <small>Clientes únicos</small>
             </article>
-            <article className="wl-dash-stat-card is-prep">
-              <div className="wl-dash-stat-head"><span>Inicio de preparación</span><span className="wl-dash-stat-icon" aria-hidden="true"><Clock3 /></span></div>
-              <strong>{report.operations.averagePreparationMinutes === null ? '—' : `${report.operations.averagePreparationMinutes} min`}</strong>
-              <small>Desde el pedido</small>
+            <article className="wl-dash-stat-card is-delivery">
+              <div className="wl-dash-stat-head"><span>Tiempo de entrega</span><span className="wl-dash-stat-icon" aria-hidden="true"><Bike /></span></div>
+              <strong>{report.operations.averageOrderDeliveryMinutes == null ? 'Sin datos' : `${report.operations.averageOrderDeliveryMinutes} min`}</strong>
+              <small>{report.operations.averageOrderDeliveryMinutes == null ? 'Sin entregas esta semana' : 'Desde aceptado hasta entregado'}</small>
             </article>
           </div>
         </>}
@@ -281,7 +281,7 @@ export const DashboardSection = React.memo(function DashboardSection({
           <dl>
             <div><dt>Clientes nuevos</dt><dd>{report.customers.newBuyers}</dd></div>
             <div><dt>Clientes recurrentes</dt><dd>{report.customers.repeatBuyers}</dd></div>
-            <div><dt>Tiempo de entrega</dt><dd>{report.operations.averageDeliveryMinutes === null ? '—' : `${report.operations.averageDeliveryMinutes} min`}</dd></div>
+            <div><dt>Tiempo de reparto</dt><dd>{report.operations.averageDeliveryMinutes === null ? '—' : `${report.operations.averageDeliveryMinutes} min`}</dd></div>
           </dl>
         </section>
       </div>}

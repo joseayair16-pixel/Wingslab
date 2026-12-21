@@ -363,8 +363,8 @@ export async function registerRestaurantPanelRoutes(fastify: FastifyInstance): P
       } catch { return reply.status(400).send({ success: false, error: { code: 'INVALID_PERIOD', message: 'Fecha no válida.' } }); }
       const rows = await prisma.order.findMany({
         where: { restaurantId: RESTAURANT_ID, createdAt: { gte: from, lt: to } },
-        select: { id: true, customerId: true, status: true, totalAmount: true, createdAt: true, preparationStartedAt: true,
-          inTransitAt: true, deliveredAt: true, promoCode: true, promoDiscountAmount: true,
+        select: { id: true, customerId: true, status: true, totalAmount: true, createdAt: true, fulfillmentType: true, scheduledDeliveryAt: true,
+          preparationStartedAt: true, inTransitAt: true, deliveredAt: true, completedAt: true, pickedUpAt: true, promoCode: true, promoDiscountAmount: true,
           items: { select: { quantity: true, subtotal: true, product: { select: { id: true, name: true } } } } },
         orderBy: { createdAt: 'desc' },
       });
