@@ -1559,6 +1559,43 @@ export default function RestaurantPage({
   }, [checkoutScope]);
 
   const [pickupReadyOrder, setPickupReadyOrder] = useState<CustomerOrderDetail | null>(null);
+  const pickupReadyDialogRef = useRef<HTMLDivElement>(null);
+  const pickupReadyOpen = pickupReadyOrder !== null;
+  useEffect(() => {
+    if (!pickupReadyOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPickupReadyOrder(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = pickupReadyDialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])',
+      )).filter(el => el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    pickupReadyDialogRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, [pickupReadyOpen]);
   const [scheduleProposalOrder, setScheduleProposalOrder] = useState<CustomerOrderDetail | null>(null);
   const [previewProduct, setPreviewProduct] = useState<(PublicRestaurantDetail['categories'][number]['products'][number] & { images: string[] }) | null>(null);
   const previewDialogRef = useRef<HTMLDialogElement>(null);
@@ -5205,57 +5242,74 @@ function triggerHaptic(pattern: number | number[] = 10) {
         {/* Modal de pedido listo para recoger (pickup) */}
         {pickupReadyOrder && (
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950/65 px-4 py-6 backdrop-blur-sm animate-overlay-fade"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="pickup-ready-title"
+            className="fixed inset-0 z-[80] flex items-end justify-center bg-neutral-950/65 backdrop-blur-sm animate-overlay-fade sm:items-center sm:p-6"
             onClick={() => setPickupReadyOrder(null)}
           >
             <div
-              className="relative w-full max-w-[420px] overflow-hidden rounded-[28px] border border-neutral-200/70 bg-white shadow-[0_28px_80px_-20px_rgba(0,0,0,0.45)] animate-modal-pop dark:border-white/10 dark:bg-zinc-900"
+              ref={pickupReadyDialogRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pickup-ready-title"
+              aria-describedby="pickup-ready-description"
+              className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[420px] flex-col overflow-hidden rounded-t-[28px] border border-neutral-200/70 bg-white shadow-[0_28px_80px_-20px_rgba(0,0,0,0.45)] animate-modal-pop focus:outline-none dark:border-white/10 dark:bg-zinc-900 sm:max-h-[calc(100dvh-3rem)] sm:rounded-[28px]"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setPickupReadyOrder(null)}
                 aria-label="Cerrar aviso"
-                className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100/80 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15"
+                className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100/90 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
 
-              <div className="max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-7">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 pt-7 sm:px-7 sm:pb-6">
                 <div className="text-center">
-                  <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-[22px] bg-red-50 text-red-700 ring-1 ring-red-100 dark:bg-red-950/40 dark:text-red-400 dark:ring-red-900/50">
-                    <ShoppingBag className="h-7 w-7" strokeWidth={1.8} aria-hidden="true" />
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/50">
+                    <Check className="h-6 w-6" strokeWidth={2.4} aria-hidden="true" />
                   </div>
 
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-800/60">
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    Listo para recoger
-                  </span>
-
-                  <h3 id="pickup-ready-title" className="mt-4 text-[26px] font-black leading-tight tracking-tight text-neutral-950 dark:text-neutral-50">
-                    ¡Tu pedido está listo!
+                  <h3 id="pickup-ready-title" className="mt-3 text-[26px] font-black leading-tight tracking-tight text-neutral-950 dark:text-neutral-50">
+                    Tu pedido está listo
                   </h3>
-                  <p className="mx-auto mt-2 max-w-[19rem] text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
-                    Pasa por tu pedido a <span className="font-semibold text-neutral-800 dark:text-zinc-200">{pickupReadyOrder.restaurant.name}</span>.
+                  <p id="pickup-ready-description" className="mx-auto mt-1.5 max-w-[19rem] text-sm leading-relaxed text-neutral-500 dark:text-zinc-400">
+                    Recógelo en <span className="font-semibold text-neutral-800 dark:text-zinc-200">{pickupReadyOrder.restaurant.name}</span> mostrando tu PIN.
                   </p>
                   {pickupReadyOrder.dailyCounter && (
-                    <p className="mt-4 inline-flex items-center rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-bold tracking-wide text-neutral-600 dark:bg-white/10 dark:text-zinc-300">
+                    <p className="mt-3 inline-flex items-center rounded-full bg-neutral-100 px-3 py-1 text-[11px] font-bold tracking-wide text-neutral-600 dark:bg-white/10 dark:text-zinc-300">
                       Pedido #{String(pickupReadyOrder.dailyCounter).padStart(3, '0')}
                     </p>
                   )}
                 </div>
 
-                <div className="mt-6 space-y-3">
-                  <div className="rounded-[20px] border border-neutral-200/80 bg-neutral-50 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+                <div className="mt-5 space-y-3">
+                  {/* PIN de recolección: elemento principal */}
+                  {pickupReadyOrder.pickupPin && (
+                    <div className="rounded-2xl border border-red-200/80 bg-[#fff8f7] px-4 py-4 text-center dark:border-red-500/25 dark:bg-red-950/20">
+                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-red-600 dark:text-red-400">PIN de recolección</p>
+                      <div aria-hidden="true" className="mt-2.5 flex justify-center gap-2">
+                        {pickupReadyOrder.pickupPin.split('').map((digit, index) => (
+                          <span key={`${digit}-${index}`} className="flex h-14 min-w-12 items-center justify-center rounded-2xl bg-neutral-950 font-mono text-2xl font-black tabular-nums text-white shadow-sm dark:bg-zinc-800 sm:text-[28px]">
+                            {digit}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="sr-only">PIN de recolección: {pickupReadyOrder.pickupPin.split('').join(' ')}</span>
+                      <p className="mt-2.5 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
+                        Muéstralo al recoger tu pedido.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Pago */}
+                  <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-4 dark:border-white/10 dark:bg-white/[0.04]">
                     <div className="flex items-center justify-between gap-4">
-                      <div className="min-w-0">
+                      <div className="min-w-0 text-left">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">
-                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Total a pagar en sucursal' : 'Total del pedido'}
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Total a pagar en caja' : 'Total del pedido'}
                         </p>
-                        <p className="mt-2 text-[28px] font-black leading-none tracking-tight text-neutral-900 dark:text-white">
+                        <p className="mt-1.5 text-[26px] font-black leading-none tracking-tight text-neutral-900 dark:text-white">
                           {formatCurrency(pickupReadyOrder.totalAmount)}
                         </p>
                       </div>
@@ -5269,51 +5323,86 @@ function triggerHaptic(pattern: number | number[] = 10) {
                           {pickupReadyOrder.paymentMethod === 'CASH' ? 'Efectivo' : 'Tarjeta'}
                         </span>
                         <p className="mt-1.5 text-[10px] font-medium text-neutral-400 dark:text-zinc-500">
-                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Paga al recoger' : 'Ya pagado'}
+                          {pickupReadyOrder.paymentMethod === 'CASH' ? 'Paga al recoger' : 'Ya pagado en línea'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  {/* PIN de recolección */}
-                  {pickupReadyOrder.pickupPin && (
-                    <div className="rounded-2xl border border-red-200/70 bg-white px-4 py-4 text-center shadow-[0_6px_18px_-12px_rgba(0,0,0,0.35)] dark:border-red-500/25 dark:bg-zinc-900">
-                      <p className="text-[10px] font-black uppercase tracking-[0.18em] text-red-600 dark:text-red-400">PIN de recolección</p>
-                      <div aria-hidden="true" className="mt-2.5 flex flex-wrap justify-center gap-1.5">
-                        {pickupReadyOrder.pickupPin.split('').map((digit, index) => (
-                          <span key={`${digit}-${index}`} className="flex h-11 min-w-9 items-center justify-center rounded-xl bg-neutral-950 font-mono text-xl font-black tabular-nums text-white shadow-sm dark:bg-zinc-800">
-                            {digit}
-                          </span>
-                        ))}
+                  {/* Ubicación */}
+                  {(pickupReadyOrder.restaurant.address || (pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude)) && (
+                    <div className="rounded-2xl border border-neutral-200/80 bg-white p-4 text-left dark:border-white/10 dark:bg-zinc-900/40">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                          <MapPin className="h-[18px] w-[18px]" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-zinc-400">Recógelo en</p>
+                          <p className="mt-0.5 text-sm font-extrabold text-neutral-900 dark:text-white">{pickupReadyOrder.restaurant.name}</p>
+                          {pickupReadyOrder.restaurant.address && (
+                            <p className="mt-0.5 text-xs leading-relaxed text-neutral-500 dark:text-zinc-400">{pickupReadyOrder.restaurant.address}</p>
+                          )}
+                        </div>
                       </div>
-                      <span className="sr-only">PIN de recolección: {pickupReadyOrder.pickupPin.split('').join(' ')}</span>
-                      <p className="mt-2.5 text-[11px] leading-relaxed text-neutral-500 dark:text-zinc-400">
-                        Muéstralo al recoger tu pedido.
-                      </p>
                     </div>
                   )}
 
-                  {/* Cómo llegar */}
+                  {/* Resumen desplegable */}
+                  {pickupReadyOrder.items.length > 0 && (
+                    <details className="group rounded-2xl border border-neutral-200/80 bg-white px-4 dark:border-white/10 dark:bg-zinc-900/40">
+                      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 py-3 text-sm font-bold text-neutral-700 outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-zinc-200 [&::-webkit-details-marker]:hidden">
+                        <span>Ver resumen del pedido</span>
+                        <span className="flex items-center gap-1 text-xs font-semibold text-neutral-400 dark:text-zinc-500">
+                          {pickupReadyOrder.items.reduce((sum, item) => sum + item.quantity, 0)} art.
+                          <ChevronRight className="h-4 w-4 transition group-open:rotate-90" aria-hidden="true" />
+                        </span>
+                      </summary>
+                      <ul className="space-y-2 border-t border-neutral-100 pb-4 pt-3 text-left dark:border-white/10">
+                        {pickupReadyOrder.items.map((item) => (
+                          <li key={item.id} className="flex items-start gap-2 text-xs text-neutral-600 dark:text-zinc-300">
+                            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-neutral-100 px-1 text-[10px] font-extrabold text-neutral-700 dark:bg-white/10 dark:text-zinc-200">
+                              {item.quantity}
+                            </span>
+                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                              {item.product.name}
+                              {item.specialInstructions && (
+                                <span className="mt-0.5 block text-[11px] text-neutral-400 dark:text-zinc-500">Nota: {item.specialInstructions}</span>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer fijo */}
+              <div className="shrink-0 border-t border-neutral-200/80 bg-white/95 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5 backdrop-blur dark:border-white/10 dark:bg-zinc-900/95 sm:px-7 sm:pb-5">
+                <div className="flex flex-col gap-2.5">
                   {pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude && (
                     <a
                       href={`https://www.google.com/maps/dir/?api=1&destination=${pickupReadyOrder.restaurant.latitude},${pickupReadyOrder.restaurant.longitude}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm font-bold text-neutral-800 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-red-900 dark:hover:bg-red-950/30 dark:focus-visible:ring-offset-zinc-900"
+                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--wl-action)] px-4 py-3 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] transition hover:bg-[var(--wl-action-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900"
                     >
                       <MapPin className="h-5 w-5 shrink-0" aria-hidden="true" />
                       Cómo llegar al restaurante
                     </a>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setPickupReadyOrder(null)}
+                    className={`min-h-12 w-full rounded-2xl px-4 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900 ${
+                      pickupReadyOrder.restaurant.latitude && pickupReadyOrder.restaurant.longitude
+                        ? 'border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/5'
+                        : 'bg-[var(--wl-action)] text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] hover:bg-[var(--wl-action-hover)]'
+                    }`}
+                  >
+                    Cerrar
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPickupReadyOrder(null)}
-                  className="mt-4 min-h-12 w-full rounded-2xl bg-[var(--wl-action)] px-4 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(185,28,28,0.5)] transition hover:bg-[var(--wl-action-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2 active:scale-[0.98] dark:focus-visible:ring-offset-zinc-900"
-                >
-                  Entendido
-                </button>
               </div>
             </div>
           </div>

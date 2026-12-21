@@ -2654,6 +2654,36 @@ function LegacyHome({ v2, v2Login }: {
     (handoverPromptOrderId ? orders.find((order) => order.id === handoverPromptOrderId) : null) || null;
   const pickupConfirmOrder =
     (pickupConfirmOrderId ? orders.find((order) => order.id === pickupConfirmOrderId) : null) || null;
+  const pickupConfirmSaving = pickupConfirmOrder ? activeActionKey === `${pickupConfirmOrder.id}:marcarRecogido` : false;
+  const pickupConfirmIsCash = pickupConfirmOrder?.paymentMethod === 'CASH';
+  const pickupConfirmOrderLabel = pickupConfirmOrder
+    ? pickupConfirmOrder.dailyCounter
+      ? `Pedido #${String(pickupConfirmOrder.dailyCounter).padStart(3, '0')}`
+      : pickupConfirmOrder.orderReference || 'Pedido'
+    : '';
+  const pickupConfirmCustomerName = pickupConfirmOrder
+    ? [pickupConfirmOrder.customer?.user?.name, pickupConfirmOrder.customer?.user?.lastName].filter(Boolean).join(' ').trim()
+    : '';
+  const closePickupConfirm = useCallback(() => {
+    setPickupConfirmOrderId(null);
+    setPickupConfirmPinInput('');
+    setPickupConfirmError(null);
+    setPickupConfirmAttemptsLeft(3);
+  }, [setPickupConfirmOrderId, setPickupConfirmPinInput, setPickupConfirmError, setPickupConfirmAttemptsLeft]);
+
+  useEffect(() => {
+    if (!pickupConfirmOrder) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !pickupConfirmSaving) closePickupConfirm();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [pickupConfirmOrder, pickupConfirmSaving, closePickupConfirm]);
 
   useEffect(() => {
     if (handoverPromptOrder?.handoverPinAttempts != null) {
@@ -6759,168 +6789,243 @@ function LegacyHome({ v2, v2Login }: {
 
       {pickupConfirmOrder ? (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 py-5"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pickup-confirm-title"
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-neutral-950/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-5"
+          onClick={() => { if (!pickupConfirmSaving) closePickupConfirm(); }}
         >
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl">
-            <button
-              type="button"
-              onClick={() => {
-                setPickupConfirmOrderId(null);
-                setPickupConfirmPinInput('');
-                setPickupConfirmError(null);
-                setPickupConfirmAttemptsLeft(3);
-              }}
-              className="absolute top-4 right-4 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700 transition-colors"
-              aria-label="Cerrar"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
-            </button>
-            <div className="px-5 pt-6 sm:px-6">
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-emerald-600">Recolección</p>
-              <h3 id="pickup-confirm-title" className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-neutral-950">
-                Confirmar recolección
-              </h3>
-              <p className="mt-2 text-sm leading-6 text-neutral-600">
-                {pickupConfirmOrder.paymentMethod === 'CASH'
-                  ? 'Confirma que has recibido el pago en efectivo del cliente.'
-                  : pickupConfirmOrder.hasPickupPin
-                    ? 'Ingresa el PIN de recolección que el cliente debe proporcionarte para liberar el pedido.'
-                    : 'Este pedido anterior aún no tiene PIN. Genera uno para que el cliente pueda consultarlo.'}
-              </p>
-
-              {pickupConfirmOrder.hasPickupPin ? (
-                <div className="mt-6">
-                  <div className="flex items-center justify-between mb-2">
-                    <label htmlFor="pickup-pin" className="text-sm font-medium text-neutral-700">PIN de recolección</label>
-                    <span className={`text-[10px] font-bold uppercase tracking-wider ${
-                      pickupConfirmAttemptsLeft <= 1 ? 'text-rose-500' : 'text-neutral-400'
-                    }`}>
-                      Intentos: {pickupConfirmAttemptsLeft}/3
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    id="pickup-pin"
-                    maxLength={4}
-                    value={pickupConfirmPinInput}
-                    onChange={(e) => {
-                      setPickupConfirmPinInput(e.target.value.replace(/\D/g, ''));
-                      if (pickupConfirmError) setPickupConfirmError(null);
-                    }}
-                    className={`mt-2 block w-full rounded-xl border px-4 py-3 text-2xl tracking-[0.5em] text-center font-bold shadow-sm focus:ring-emerald-500 ${
-                      pickupConfirmError
-                        ? 'border-rose-300 focus:border-rose-500 bg-rose-50'
-                        : 'border-neutral-300 focus:border-emerald-500'
-                    }`}
-                    placeholder="0000"
-                  />
-                  {pickupConfirmError && (
-                    <p className="mt-2 text-xs font-semibold text-rose-600 text-center">{pickupConfirmError}</p>
-                  )}
-                </div>
-              ) : pickupConfirmOrder.paymentMethod === 'CASH' ? (
-                <div className="mt-6 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
-                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 mb-1">
-                    Total a cobrar
-                  </p>
-                  <p className="text-3xl font-black text-neutral-900">
-                    {formatCurrency(pickupConfirmOrder.totalAmount || 0)}
-                  </p>
-                  <p className="text-xs text-emerald-500 mt-1">El cliente paga en efectivo al recoger.</p>
-                </div>
-              ) : (
-                <div className="mt-6 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
-                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 mb-1">Se necesita un PIN</p>
-                  <p className="text-sm text-emerald-700">Genera el PIN y pídeselo al cliente antes de entregar el pedido.</p>
-                </div>
-              )}
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pickup-confirm-title"
+            className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-black/5 bg-white text-neutral-950 shadow-[0_32px_110px_rgba(15,15,15,0.35)] animate-scale-up dark:border-zinc-800 dark:bg-zinc-950 dark:text-white sm:max-h-[calc(100dvh-3rem)] sm:rounded-[28px]"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (activeActionKey || (pickupConfirmOrder.hasPickupPin && pickupConfirmPinInput.length < 4)) return;
+              const orderId = pickupConfirmOrder.id;
+              setActiveActionKey(`${orderId}:marcarRecogido`);
+              setPickupConfirmError(null);
+              try {
+                await requestJson<SuccessResponse<any>>({
+                  apiBase,
+                  path: `/restaurant-panel/pedidos/${orderId}/marcar-recogido`,
+                  token,
+                  options: {
+                    method: 'PATCH',
+                    body: JSON.stringify(
+                      pickupConfirmOrder.hasPickupPin
+                        ? { pin: pickupConfirmPinInput }
+                        : {}
+                    ),
+                  },
+                  fallbackMessage: 'Error al confirmar la recolección.',
+                  retry: { attempts: 0 },
+                });
+                await loadOrdersOnly();
+                closePickupConfirm();
+                pushToast('success', 'Recolección confirmada', 'El pedido fue marcado como recogido exitosamente.');
+              } catch (err) {
+                const msg = getRequestErrorMessage(err, '');
+                if (msg.includes('PIN_RESET') || msg.includes('PIN agotado') || msg.includes('PIN actualizado')) {
+                  setPickupConfirmError('🔁 PIN actualizado. Pídelo al cliente.');
+                  setPickupConfirmPinInput('');
+                  setPickupConfirmAttemptsLeft(3);
+                  pushToast('info', '🔄 Nuevo PIN', 'El PIN fue renovado. Pídelo al cliente.');
+                } else if (msg.includes('PIN incorrecto')) {
+                  const match = msg.match(/Intento (\d+)\/3/);
+                  const attempt = match ? parseInt(match[1]) : 0;
+                  setPickupConfirmAttemptsLeft(3 - attempt);
+                  setPickupConfirmError(`❌ PIN incorrecto. Intento ${attempt}/3.`);
+                  setPickupConfirmPinInput('');
+                  pushToast('error', 'PIN incorrecto', `Intento ${attempt}/3.`);
+                } else {
+                  setPickupConfirmError(msg || 'Error al confirmar la recolección.');
+                  pushToast('error', 'Error', msg || 'Error al confirmar la recolección.');
+                }
+                try { await loadOrdersOnly(); } catch {}
+              } finally {
+                setActiveActionKey(null);
+              }
+            }}
+          >
+            <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
+              <span className="h-1.5 w-11 rounded-full bg-neutral-200 dark:bg-zinc-700" />
             </div>
 
-            <div className="px-5 py-5 sm:px-6">
-              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            {/* Header */}
+            <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-2 sm:px-7 sm:pt-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/50">
+                  <ShoppingBag className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">Recolección</p>
+                  <h3 id="pickup-confirm-title" className="truncate text-lg font-black tracking-[-0.02em] sm:text-xl">
+                    Confirmar recolección
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePickupConfirm}
+                disabled={pickupConfirmSaving}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-800 active:scale-90 disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                aria-label="Cerrar"
+              >
+                <X className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 sm:px-7 sm:pb-6">
+              <div className="grid gap-4">
+                {/* Contexto del pedido */}
+                <div className="rounded-2xl border border-black/5 bg-neutral-50/80 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">Pedido</p>
+                      <p className="mt-0.5 truncate text-sm font-extrabold text-neutral-950 dark:text-white">{pickupConfirmOrderLabel}</p>
+                      {pickupConfirmCustomerName && (
+                        <p className="mt-0.5 truncate text-xs font-medium text-neutral-500 dark:text-zinc-400">{pickupConfirmCustomerName}</p>
+                      )}
+                    </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                      pickupConfirmIsCash
+                        ? 'border-amber-200/80 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
+                        : 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                    }`}>
+                      {pickupConfirmIsCash ? <Banknote className="h-3.5 w-3.5" aria-hidden="true" /> : <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {pickupConfirmIsCash ? 'Efectivo' : pickupConfirmOrder.paymentStatus === 'COMPLETED' ? 'Pagado' : 'Tarjeta'}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-3 border-t border-black/5 pt-3 dark:border-white/10">
+                    <span className="text-[11px] font-semibold text-neutral-500 dark:text-zinc-400">
+                      {pickupConfirmIsCash ? 'Total a cobrar' : 'Total del pedido'}
+                    </span>
+                    <span className="text-2xl font-black leading-none tracking-[-0.03em] tabular-nums text-neutral-950 dark:text-white">
+                      {formatCurrency(pickupConfirmOrder.totalAmount || 0)}
+                    </span>
+                  </div>
+                </div>
+
+                {pickupConfirmOrder.hasPickupPin ? (
+                  <div>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <label htmlFor="pickup-pin" className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-neutral-500 dark:text-zinc-400">
+                        PIN de recolección
+                      </label>
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.06em] ${
+                        pickupConfirmAttemptsLeft <= 1
+                          ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                          : pickupConfirmAttemptsLeft === 2
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            : 'bg-neutral-100 text-neutral-500 dark:bg-zinc-800 dark:text-zinc-300'
+                      }`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${
+                          pickupConfirmAttemptsLeft <= 1 ? 'bg-rose-500' : pickupConfirmAttemptsLeft === 2 ? 'bg-amber-500' : 'bg-emerald-500'
+                        }`} aria-hidden="true" />
+                        {pickupConfirmAttemptsLeft} intento{pickupConfirmAttemptsLeft === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      id="pickup-pin"
+                      maxLength={4}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="one-time-code"
+                      enterKeyHint="done"
+                      autoFocus
+                      value={pickupConfirmPinInput}
+                      onChange={(e) => {
+                        setPickupConfirmPinInput(e.target.value.replace(/\D/g, ''));
+                        if (pickupConfirmError) setPickupConfirmError(null);
+                      }}
+                      aria-invalid={Boolean(pickupConfirmError)}
+                      aria-describedby={pickupConfirmError ? 'pickup-pin-error' : 'pickup-pin-help'}
+                      className={`block h-16 w-full rounded-2xl border-2 bg-white px-4 text-center font-mono text-[28px] font-black tracking-[0.55em] tabular-nums text-neutral-950 shadow-inner outline-none transition placeholder:text-neutral-200 focus:ring-4 dark:bg-zinc-900 dark:text-white dark:placeholder:text-zinc-700 ${
+                        pickupConfirmError
+                          ? 'border-rose-400 bg-rose-50/50 focus:border-rose-500 focus:ring-rose-500/15 dark:bg-rose-950/20'
+                          : 'border-neutral-200 focus:border-emerald-500 focus:ring-emerald-500/15 dark:border-zinc-700'
+                      }`}
+                      placeholder="0000"
+                    />
+                    <p id="pickup-pin-help" className="mt-2 text-center text-[11px] font-medium text-neutral-400 dark:text-zinc-500">
+                      Pídelo al cliente antes de entregar el pedido.
+                    </p>
+                    {pickupConfirmError && (
+                      <div
+                        id="pickup-pin-error"
+                        role="alert"
+                        className="mt-3 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                      >
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        <span>{pickupConfirmError}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : pickupConfirmIsCash ? (
+                  <div className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-3.5 dark:border-amber-500/25 dark:bg-amber-950/20">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-amber-700 shadow-sm dark:bg-amber-500/10 dark:text-amber-300">
+                      <Banknote className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">Cobro en efectivo</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800/80 dark:text-amber-300/80">
+                        Recibe el pago completo antes de liberar el pedido.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-3.5 dark:border-amber-500/25 dark:bg-amber-950/20">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-amber-700 shadow-sm dark:bg-amber-500/10 dark:text-amber-300">
+                      <AlertTriangle className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">Este pedido aún no tiene PIN</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800/80 dark:text-amber-300/80">
+                        Genera uno nuevo para que el cliente pueda consultarlo y mostrártelo al recoger.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="shrink-0 border-t border-black/5 bg-white/95 px-5 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3.5 backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-950/95 sm:px-7 sm:pb-5">
+              <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPickupConfirmOrderId(null);
-                    setPickupConfirmPinInput('');
-                    setPickupConfirmError(null);
-                    setPickupConfirmAttemptsLeft(3);
-                  }}
-                  className="rounded-full px-5 py-3 text-sm font-semibold text-neutral-600 transition hover:bg-neutral-100"
+                  onClick={closePickupConfirm}
+                  disabled={pickupConfirmSaving}
+                  className="min-h-12 w-full rounded-2xl border border-black/10 bg-white px-5 py-3 text-sm font-bold text-neutral-700 transition hover:bg-neutral-50 active:scale-[0.98] disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 sm:w-auto"
                 >
                   Cancelar
                 </button>
                 <button
-                  type="button"
+                  type="submit"
                   disabled={
                     Boolean(activeActionKey) ||
                     Boolean(pickupConfirmOrder.hasPickupPin && pickupConfirmPinInput.length < 4)
                   }
-                  onClick={async () => {
-                    const orderId = pickupConfirmOrder.id;
-                    setActiveActionKey(`${orderId}:marcarRecogido`);
-                    setPickupConfirmError(null);
-                    try {
-                      await requestJson<SuccessResponse<any>>({
-                        apiBase,
-                        path: `/restaurant-panel/pedidos/${orderId}/marcar-recogido`,
-                        token,
-                        options: {
-                          method: 'PATCH',
-                          body: JSON.stringify(
-                            pickupConfirmOrder.hasPickupPin
-                              ? { pin: pickupConfirmPinInput }
-                              : {}
-                          ),
-                        },
-                        fallbackMessage: 'Error al confirmar la recolección.',
-                        retry: { attempts: 0 },
-                      });
-                      await loadOrdersOnly();
-                      setPickupConfirmOrderId(null);
-                      setPickupConfirmPinInput('');
-                      setPickupConfirmError(null);
-                      setPickupConfirmAttemptsLeft(3);
-                      pushToast('success', 'Recolección confirmada', 'El pedido fue marcado como recogido exitosamente.');
-                    } catch (err) {
-                      const msg = getRequestErrorMessage(err, '');
-                      if (msg.includes('PIN_RESET') || msg.includes('PIN agotado') || msg.includes('PIN actualizado')) {
-                        setPickupConfirmError('🔁 PIN actualizado. Pídelo al cliente.');
-                        setPickupConfirmPinInput('');
-                        setPickupConfirmAttemptsLeft(3);
-                        pushToast('info', '🔄 Nuevo PIN', 'El PIN fue renovado. Pídelo al cliente.');
-                      } else if (msg.includes('PIN incorrecto')) {
-                        const match = msg.match(/Intento (\d+)\/3/);
-                        const attempt = match ? parseInt(match[1]) : 0;
-                        setPickupConfirmAttemptsLeft(3 - attempt);
-                        setPickupConfirmError(`❌ PIN incorrecto. Intento ${attempt}/3.`);
-                        setPickupConfirmPinInput('');
-                        pushToast('error', 'PIN incorrecto', `Intento ${attempt}/3.`);
-                      } else {
-                        setPickupConfirmError(msg || 'Error al confirmar la recolección.');
-                        pushToast('error', 'Error', msg || 'Error al confirmar la recolección.');
-                      }
-                      try { await loadOrdersOnly(); } catch {}
-                    } finally {
-                      setActiveActionKey(null);
-                    }
-                  }}
-                  className="rounded-full bg-[#bb0a0e] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a2080c] disabled:cursor-not-allowed disabled:bg-red-300"
+                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#bb0a0e] px-5 py-3 text-sm font-bold text-white shadow-[0_8px_20px_-8px_rgba(187,10,14,0.7)] transition hover:bg-[#94070b] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400 disabled:shadow-none dark:bg-red-700 dark:hover:bg-red-800 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500 sm:w-auto sm:min-w-[168px]"
                 >
-                  {activeActionKey === `${pickupConfirmOrder.id}:marcarRecogido`
-                    ? 'Procesando...'
-                    : pickupConfirmOrder.paymentMethod !== 'CASH' && !pickupConfirmOrder.hasPickupPin
-                      ? 'Generar PIN'
-                      : 'Confirmar recolección'}
+                  {pickupConfirmSaving ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Procesando...
+                    </>
+                  ) : !pickupConfirmOrder.hasPickupPin && !pickupConfirmIsCash ? (
+                    'Generar PIN'
+                  ) : !pickupConfirmOrder.hasPickupPin && pickupConfirmIsCash ? (
+                    'Confirmar pago y entrega'
+                  ) : (
+                    'Confirmar recolección'
+                  )}
                 </button>
               </div>
             </div>
-          </div>
+          </form>
         </div>
       ) : null}
 
