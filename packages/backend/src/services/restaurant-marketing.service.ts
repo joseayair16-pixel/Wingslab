@@ -150,7 +150,7 @@ export async function sendCampaign(id: string): Promise<Campaign> {
       const result = await sendPushNotification(recipient.userId, {
         title: claimed.title, body: claimed.body, tag: `campaign-${claimed.id}`,
         data: { url: claimed.targetUrl, campaignId: claimed.id, ...(claimed.promoCode ? { promoCode: claimed.promoCode } : {}) },
-      }, { webSubscriptionId: recipient.subscriptionId, skipRetryQueue: true });
+      }, { webSubscriptionId: recipient.subscriptionId, skipRetryQueue: true, urgency: 'high' });
       if (result.totalSent > 0) sent += 1;
       else failed += 1;
     } catch {

@@ -77,7 +77,7 @@ test('sends to active subscriptions based on general notification acceptance', a
     title: campaign.title,
     body: campaign.body,
     data: { url: '/', campaignId: campaign.id },
-  }), { webSubscriptionId: 'subscription-1', skipRetryQueue: true });
+  }), { webSubscriptionId: 'subscription-1', skipRetryQueue: true, urgency: 'high' });
   expect(result).toMatchObject({ status: 'SENT', metrics: { sent: 1, failed: 0, measurement: 'web_push' } });
 });
 
