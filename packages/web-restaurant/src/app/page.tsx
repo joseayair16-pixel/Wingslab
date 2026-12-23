@@ -7041,12 +7041,21 @@ function LegacyHome({ v2, v2Login }: {
 
       {acceptancePromptOrder ? (() => {
         const isScheduled = acceptancePromptIsCustomerScheduled;
-        const scheduledLabel = acceptancePromptOrder.scheduledDeliveryAt
-          ? new Date(acceptancePromptOrder.scheduledDeliveryAt).toLocaleString('es-MX', {
+        const scheduledDate = acceptancePromptOrder.scheduledDeliveryAt
+          ? new Date(acceptancePromptOrder.scheduledDeliveryAt)
+          : null;
+        const scheduledDayLabel = scheduledDate
+          ? scheduledDate.toLocaleDateString('es-MX', {
               timeZone: 'America/Mexico_City',
               weekday: 'long',
               day: 'numeric',
               month: 'long',
+              year: 'numeric',
+            })
+          : '';
+        const scheduledTimeLabel = scheduledDate
+          ? scheduledDate.toLocaleTimeString('es-MX', {
+              timeZone: 'America/Mexico_City',
               hour: '2-digit',
               minute: '2-digit',
             })
@@ -7080,12 +7089,12 @@ function LegacyHome({ v2, v2Login }: {
                       {isScheduled ? 'Aceptar pedido programado' : 'Aceptar pedido'}
                     </p>
                     <h3 id="accept-order-title" className="mt-1 text-lg font-extrabold leading-tight tracking-[-0.03em] sm:text-2xl">
-                      {isScheduled ? 'Confirma la hora elegida por el cliente' : 'Define el tiempo estimado de preparación'}
+                      {isScheduled ? 'Confirma el día y la hora programados' : 'Define el tiempo estimado de preparación'}
                     </h3>
                     <p className="mt-1.5 text-xs leading-5 text-neutral-600 dark:text-neutral-300 sm:text-sm sm:leading-6">
                       {acceptancePromptOrder.orderReference}
                       {isScheduled
-                        ? ' · Se respetará la fecha y hora programadas. Si después ocupas más tiempo, podrás agregarlo desde el pedido.'
+                        ? ' · Revisa el día y la hora elegidos por el cliente antes de aceptar.'
                         : ' · El cliente verá una llegada aproximada calculada con este tiempo de preparación más el traslado estimado.'}
                     </p>
                   </div>
@@ -7094,17 +7103,24 @@ function LegacyHome({ v2, v2Login }: {
 
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
                 {isScheduled ? (
-                  <div className="rounded-2xl border border-sky-200/70 bg-sky-50/70 px-4 py-4 dark:border-sky-900/50 dark:bg-sky-950/20">
-                    <div className="flex items-start gap-3">
-                      <CalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-700 dark:text-sky-300">Entrega programada</p>
-                        <p className="mt-1 text-base font-extrabold leading-snug text-neutral-950 dark:text-white sm:text-lg">{scheduledLabel}</p>
-                        <p className="mt-2 text-xs leading-5 text-neutral-600 dark:text-neutral-300">
-                          Al aceptar, el pedido conserva esa hora. No necesitas definir un tiempo de preparación.
-                        </p>
+                  <div className="rounded-2xl border border-sky-200/80 bg-sky-50/70 p-3.5 dark:border-sky-900/50 dark:bg-sky-950/20 sm:p-4">
+                    <div className="flex items-center gap-2">
+                      <CalendarDays className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+                      <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-sky-700 dark:text-sky-300">Programado por el cliente</p>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-[1.55fr_1fr]">
+                      <div className="rounded-xl border border-sky-200/70 bg-white px-3.5 py-3 dark:border-sky-900/50 dark:bg-zinc-900/70">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500 dark:text-neutral-400">Día de entrega</p>
+                        <p className="mt-1 text-sm font-extrabold leading-snug text-neutral-950 first-letter:uppercase dark:text-white sm:text-base">{scheduledDayLabel}</p>
+                      </div>
+                      <div className="rounded-xl border border-sky-200/70 bg-white px-3.5 py-3 dark:border-sky-900/50 dark:bg-zinc-900/70">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500 dark:text-neutral-400">Hora de entrega</p>
+                        <p className="mt-1 whitespace-nowrap text-2xl font-black leading-none tabular-nums text-sky-700 dark:text-sky-300">{scheduledTimeLabel}</p>
                       </div>
                     </div>
+                    <p className="mt-3 text-xs leading-5 text-neutral-600 dark:text-neutral-300">
+                      Al aceptar se conserva esta fecha y hora. No hace falta definir tiempo de preparación; si después ocupas más tiempo, podrás agregarlo desde el pedido.
+                    </p>
                   </div>
                 ) : (
                   <>
