@@ -618,7 +618,10 @@ export async function updateOrderStatusByRestaurant({
               };
             })()
           : {}),
-        ...(isAccepting && !scheduledDeliveryAt && preparationTimeMinutes && eta
+        // La aceptación de un pedido programado por el cliente conserva su
+        // scheduledDeliveryAt/eta ya calculados arriba; no debe sobrescribirlos
+        // con una ETA basada en "ahora".
+        ...(isAccepting && !scheduledDeliveryAt && !isCustomerScheduledAcceptance && preparationTimeMinutes && eta
           ? {
               preparationTimeMinutes,
               preparationStartedAt: now,

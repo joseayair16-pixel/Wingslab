@@ -2672,6 +2672,9 @@ function LegacyHome({ v2, v2Login }: {
   const waitingIncomingOrders = queuedPendingOrders.filter(order => order.id !== activeIncomingOrder?.id);
   const acceptancePromptOrder =
     (acceptancePromptOrderId ? orders.find((order) => order.id === acceptancePromptOrderId) : null) || null;
+  const acceptancePromptIsCustomerScheduled = Boolean(
+    acceptancePromptOrder?.scheduledDeliveryAt && !acceptancePromptOrder.scheduledDeliveryCustomerAcceptedAt,
+  );
   const handoverPromptOrder =
     (handoverPromptOrderId ? orders.find((order) => order.id === handoverPromptOrderId) : null) || null;
   const pickupConfirmOrder =
@@ -7036,85 +7039,149 @@ function LegacyHome({ v2, v2Login }: {
         </div>
       ) : null}
 
-      {acceptancePromptOrder ? (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 py-5"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="accept-order-title"
-        >
-          <div className="w-full max-w-[620px] rounded-[24px] bg-white shadow-[0_28px_90px_rgba(15,15,15,0.34)]">
-            <div className="border-b border-black/10 px-5 py-4 sm:px-6">
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-[#bb0a0e]">Aceptar pedido</p>
-              <h3 id="accept-order-title" className="mt-2 text-2xl font-semibold tracking-[-0.04em] text-neutral-950">
-                Define el tiempo estimado de preparación
-              </h3>
-              <p className="mt-2 text-sm leading-6 text-neutral-600">
-                {acceptancePromptOrder.orderReference} · El cliente verá una llegada aproximada calculada con este tiempo
-                de preparación más el traslado estimado.
-              </p>
-            </div>
-
-            <div className="px-5 py-5 sm:px-6">
-              <div className="grid gap-3">
-                {preparationTimePresets.map((preset) => (
-                  <button
-                    key={preset.value}
-                    type="button"
-                    onClick={() => setSelectedPreparationTime(preset.value)}
-                    className={`grid gap-1 border px-4 py-4 text-left transition ${selectedPreparationTime === preset.value
-                      ? 'border-[#bb0a0e] bg-red-50'
-                      : 'border-black/10 bg-white hover:border-red-200 hover:bg-red-50/50'
-                      }`}
+      {acceptancePromptOrder ? (() => {
+        const isScheduled = acceptancePromptIsCustomerScheduled;
+        const scheduledLabel = acceptancePromptOrder.scheduledDeliveryAt
+          ? new Date(acceptancePromptOrder.scheduledDeliveryAt).toLocaleString('es-MX', {
+              timeZone: 'America/Mexico_City',
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '';
+        const busyAccepting = activeActionKey === `${acceptancePromptOrder.id}:accept`;
+        return (
+          <div
+            className="fixed inset-0 z-[80] flex items-end justify-center overflow-y-auto bg-black/60 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-4 backdrop-blur-sm sm:items-center sm:px-4 sm:py-5"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="accept-order-title"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !activeActionKey) setAcceptancePromptOrderId(null);
+            }}
+          >
+            <div className="flex max-h-[calc(100dvh-1.75rem)] w-full max-w-[560px] flex-col overflow-hidden rounded-[24px] bg-white text-neutral-950 shadow-[0_28px_90px_rgba(15,15,15,0.34)] dark:bg-zinc-950 dark:text-white sm:max-h-[calc(100dvh-2.5rem)]">
+              <div className="shrink-0 border-b border-black/10 px-4 py-4 dark:border-zinc-800 sm:px-6">
+                <div className="flex items-start gap-3">
+                  <span
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-2xl ${
+                      isScheduled
+                        ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                        : 'bg-red-50 text-[#bb0a0e] dark:bg-red-950/30 dark:text-red-300'
+                    }`}
+                    aria-hidden="true"
                   >
-                    <span className="text-base font-semibold text-neutral-950">{preset.label}</span>
-                    <span className="text-sm text-neutral-600">{preset.description}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-5 border-t border-black/10 pt-4">
-                <p className="text-sm text-neutral-600">
-                  Entrega estimada para el cliente:{' '}
-                  <span className="font-semibold text-neutral-950">
-                    {formatDate(
-                      calculateEstimatedArrivalPreview(
-                        selectedPreparationTime,
-                        profile?.maxDeliveryTime ?? 0
-                      ).toISOString()
-                    )}
+                    {isScheduled ? <CalendarDays className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
                   </span>
-                </p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#bb0a0e] dark:text-red-300 sm:text-xs">
+                      {isScheduled ? 'Aceptar pedido programado' : 'Aceptar pedido'}
+                    </p>
+                    <h3 id="accept-order-title" className="mt-1 text-lg font-extrabold leading-tight tracking-[-0.03em] sm:text-2xl">
+                      {isScheduled ? 'Confirma la hora elegida por el cliente' : 'Define el tiempo estimado de preparación'}
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-5 text-neutral-600 dark:text-neutral-300 sm:text-sm sm:leading-6">
+                      {acceptancePromptOrder.orderReference}
+                      {isScheduled
+                        ? ' · Se respetará la fecha y hora programadas. Si después ocupas más tiempo, podrás agregarlo desde el pedido.'
+                        : ' · El cliente verá una llegada aproximada calculada con este tiempo de preparación más el traslado estimado.'}
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setAcceptancePromptOrderId(null)}
-                  disabled={Boolean(activeActionKey)}
-                  className="rounded-full border border-black/10 bg-white px-5 py-3 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  Volver
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void runOrderAction(acceptancePromptOrder.id, 'accept', {
-                      preparationTimeMinutes: selectedPreparationTime,
-                    });
-                  }}
-                  disabled={Boolean(activeActionKey)}
-                  className="rounded-full bg-[#bb0a0e] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#a2080c] disabled:cursor-not-allowed disabled:bg-red-300"
-                >
-                  {activeActionKey === `${acceptancePromptOrder.id}:accept`
-                    ? 'Confirmando aceptacion...'
-                    : 'Confirmar y aceptar'}
-                </button>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+                {isScheduled ? (
+                  <div className="rounded-2xl border border-sky-200/70 bg-sky-50/70 px-4 py-4 dark:border-sky-900/50 dark:bg-sky-950/20">
+                    <div className="flex items-start gap-3">
+                      <CalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-700 dark:text-sky-300">Entrega programada</p>
+                        <p className="mt-1 text-base font-extrabold leading-snug text-neutral-950 dark:text-white sm:text-lg">{scheduledLabel}</p>
+                        <p className="mt-2 text-xs leading-5 text-neutral-600 dark:text-neutral-300">
+                          Al aceptar, el pedido conserva esa hora. No necesitas definir un tiempo de preparación.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div role="group" aria-label="Tiempo de preparación estimado" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {preparationTimePresets.map((preset) => {
+                        const selected = selectedPreparationTime === preset.value;
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() => setSelectedPreparationTime(preset.value)}
+                            aria-pressed={selected}
+                            className={`flex min-h-[68px] flex-col items-start justify-center gap-0.5 rounded-2xl border px-3.5 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 ${
+                              selected
+                                ? 'border-[#bb0a0e] bg-red-50 ring-1 ring-[#bb0a0e] dark:bg-red-950/30'
+                                : 'border-black/10 bg-white hover:border-red-200 hover:bg-red-50/50 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800'
+                            }`}
+                          >
+                            <span className="text-base font-extrabold text-neutral-950 dark:text-white">{preset.label}</span>
+                            <span className="line-clamp-2 text-[11px] leading-4 text-neutral-600 dark:text-neutral-400">{preset.description}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-black/10 bg-neutral-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900/60">
+                      <Clock className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+                      <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-300 sm:text-sm">
+                        Entrega estimada para el cliente:{' '}
+                        <span className="font-extrabold text-neutral-950 dark:text-white">
+                          {formatDate(
+                            calculateEstimatedArrivalPreview(
+                              selectedPreparationTime,
+                              profile?.maxDeliveryTime ?? 0
+                            ).toISOString()
+                          )}
+                        </span>
+                      </p>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="shrink-0 border-t border-black/10 bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6 sm:py-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:flex sm:justify-end sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAcceptancePromptOrderId(null)}
+                    disabled={Boolean(activeActionKey)}
+                    className="min-h-12 rounded-2xl border border-black/10 bg-white px-4 py-3 text-sm font-bold text-neutral-700 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-neutral-200 dark:hover:bg-zinc-800 sm:w-auto sm:rounded-full sm:px-5"
+                  >
+                    Volver
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isScheduled) {
+                        void runOrderAction(acceptancePromptOrder.id, 'accept', { customerScheduled: true });
+                        return;
+                      }
+                      void runOrderAction(acceptancePromptOrder.id, 'accept', {
+                        preparationTimeMinutes: selectedPreparationTime,
+                      });
+                    }}
+                    disabled={Boolean(activeActionKey)}
+                    className="min-h-12 rounded-2xl bg-[#bb0a0e] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#94070b] disabled:cursor-not-allowed disabled:bg-red-300 dark:bg-red-700 dark:hover:bg-red-800 sm:w-auto sm:rounded-full sm:px-5"
+                  >
+                    {busyAccepting
+                      ? isScheduled ? 'Aceptando...' : 'Confirmando aceptación...'
+                      : isScheduled ? 'Aceptar pedido programado' : 'Confirmar y aceptar'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      ) : null}
+        );
+      })() : null}
       {showSaveSuccessModal ? (
         <div className="wl-confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="save-success-title" aria-describedby="save-success-description" onClick={event => { if (event.target === event.currentTarget) setShowSaveSuccessModal(false); }} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setShowSaveSuccessModal(false); } }}>
           <div className="wl-confirm-card" onClick={event => event.stopPropagation()}>
