@@ -164,8 +164,9 @@ Es correcto porque los nuevos `applicationId` aún no están publicados.
 
 - La página de entrada es `/reparto/`, con manifest propio en
   `/reparto/manifest.webmanifest` y `scope`/`start_url` `/reparto/`. El
-  comensal conserva su manifest raíz y las dos apps pueden instalarse desde el
-  mismo dominio.
+  comensal conserva su manifest raíz; en producción la PWA de reparto se sirve
+  desde el origen del API (`WINGSLAB_DRIVER_APP_URL`) para que el alcance `/`
+  de la PWA del comensal no capture los enlaces de reparto.
 - `/reparto/` reabre el reparto activo más reciente desde la lista local que ya
   mantiene `/reparto/ver/[token]`. No crea identidad de repartidor ni comparte
   el token a un nuevo backend.

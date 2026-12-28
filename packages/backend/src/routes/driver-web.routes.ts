@@ -67,8 +67,9 @@ export function resolveDriverWebProxyTarget(rawUrl: string): { pathname: string;
   const queryIndex = raw.indexOf('?');
   const pathname = queryIndex === -1 ? raw : raw.slice(0, queryIndex);
   const query = queryIndex === -1 ? '' : raw.slice(queryIndex);
-  if (pathname === '/reparto') return { pathname: '/reparto/', query };
-  if (pathname === '/reparto/' || pathname.startsWith('/reparto/')) return { pathname, query };
+  if (pathname === '/reparto' || pathname === '/reparto/' || pathname.startsWith('/reparto/')) {
+    return { pathname, query };
+  }
   if (pathname.startsWith('/_next/') || pathname.startsWith('/sounds/')) return { pathname, query };
   if (EXACT_ASSETS.includes(pathname)) return { pathname, query };
   return null;

@@ -1,23 +1,41 @@
-const CACHE_NAME = 'wingslab-customer-v31';
+const CACHE_NAME = 'wingslab-customer-v32';
+
+// El worker puede registrarse con alcance `/` (comensal) o `/reparto/`
+// (PWA de reparto en su origen dedicado). El arranque offline debe ser el de
+// la app que corresponde a cada alcance.
+const IS_DRIVER_SCOPE = (function () {
+  try {
+    var pathname = new URL(self.registration.scope).pathname.replace(/\/+$/, '');
+    return pathname === '/reparto';
+  } catch (e) {
+    return false;
+  }
+})();
+const HOME_PATH = IS_DRIVER_SCOPE ? '/reparto/' : '/';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
-// Incluye el arranque de la app del repartidor, que comparte origen y worker con
-// la del comensal pero tiene su propio alcance (`/reparto/`).
-const PRECACHE_URLS = [
-  '/',
-  '/manifest.webmanifest',
-  '/reparto/',
-  '/reparto/manifest.webmanifest',
-  '/wingslab-pwa-192.png',
-  '/wingslab-pwa-512.png',
-  '/wingslab-oficial-192.png',
-  '/wingslab-oficial-512.png',
-  '/wingslab-oficial-maskable-512.png',
-  '/wingslab-oficial-16.png',
-  '/wingslab-oficial-32.png',
-  '/badge.png',
-];
+const PRECACHE_URLS = IS_DRIVER_SCOPE
+  ? [
+    '/reparto/',
+    '/reparto/manifest.webmanifest',
+    '/app-icon-192.png',
+    '/app-icon-512.png',
+    '/wingslab-oficial-192.png',
+    '/badge.png',
+  ]
+  : [
+    '/',
+    '/manifest.webmanifest',
+    '/wingslab-pwa-192.png',
+    '/wingslab-pwa-512.png',
+    '/wingslab-oficial-192.png',
+    '/wingslab-oficial-512.png',
+    '/wingslab-oficial-maskable-512.png',
+    '/wingslab-oficial-16.png',
+    '/wingslab-oficial-32.png',
+    '/badge.png',
+  ];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
@@ -125,11 +143,12 @@ self.addEventListener('notificationclick', function (event) {
   const relativePath = data.url
     ? data.url
     : data.orderId
-      ? `/?orderId=${data.orderId}`
-      : '/';
-  let urlToOpen = self.location.origin + '/';
+      ? `${HOME_PATH}?orderId=${encodeURIComponent(data.orderId)}`
+      : HOME_PATH;
+  let urlToOpen = self.location.origin + HOME_PATH;
   try {
     const target = new URL(relativePath, self.location.origin);
+    if (IS_DRIVER_SCOPE && target.pathname === '/reparto') target.pathname = '/reparto/';
     if (target.origin === self.location.origin && target.protocol === new URL(self.location.origin).protocol) urlToOpen = target.href;
   } catch {}
 
@@ -518,6 +537,11 @@ self.addEventListener('fetch', function (event) {
   // Leave them to the browser rather than caching or serving a mismatched copy.
   if (requestUrl.pathname.startsWith('/_next/static/') && requestUrl.searchParams.has('v')) return;
   if (isLocalDev && requestUrl.pathname.startsWith('/_next/')) return;
+
+  // En el origen del comensal, /reparto ya no se sirve aquí: el navegador debe
+  // seguir el redirect al origen dedicado sin que el SW lo siga internamente
+  // (de lo contrario seguiría renderizando dentro de la PWA del comensal).
+  if (!IS_DRIVER_SCOPE && (requestUrl.pathname === '/reparto' || requestUrl.pathname.startsWith('/reparto/'))) return;
 
   // Navigation (HTML pages): network-first and bypass the browser HTTP cache
   // so a deployed app shell/version update is picked up immediately.

@@ -2,7 +2,8 @@ import { resolveDriverWebProxyTarget, rewriteDriverWebLocation } from './driver-
 
 describe('driver web proxy helpers', () => {
   it('only forwards the driver app, its Next assets and public static files', () => {
-    expect(resolveDriverWebProxyTarget('/reparto')).toEqual({ pathname: '/reparto/', query: '' });
+    expect(resolveDriverWebProxyTarget('/reparto')).toEqual({ pathname: '/reparto', query: '' });
+    expect(resolveDriverWebProxyTarget('/reparto/')).toEqual({ pathname: '/reparto/', query: '' });
     expect(resolveDriverWebProxyTarget('/reparto/ver/token?_rsc=abc')).toEqual({
       pathname: '/reparto/ver/token', query: '?_rsc=abc',
     });

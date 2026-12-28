@@ -49,6 +49,16 @@ function frontendConfig(role) {
     : assertOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, 'backend');
   const customer = origin(process.env.NEXT_PUBLIC_CUSTOMER_URL, 'customer');
   const site = origin(process.env.NEXT_PUBLIC_SITE_URL, role);
+  // Origen de la PWA de reparto. En producción se sirve desde el host del API
+  // para aislarla de la PWA del comensal (scope `/`); puede sobrescribirse con
+  // NEXT_PUBLIC_DRIVER_URL cuando exista un hosting dedicado.
+  const driver = remote
+    ? (process.env.NEXT_PUBLIC_DRIVER_URL
+      ? assertDeploymentOrigin(process.env.NEXT_PUBLIC_DRIVER_URL, 'driver')
+      : api)
+    : (process.env.NEXT_PUBLIC_DRIVER_URL
+      ? assertOrigin(process.env.NEXT_PUBLIC_DRIVER_URL, 'driver')
+      : assertOrigin(browserOrigins.driver, 'driver'));
   return {
     // Build autocontenido: el runtime copia solo lo que Next tracedó en vez
     // del node_modules completo (1,1 GB en el contexto de build).
@@ -56,6 +66,7 @@ function frontendConfig(role) {
     env: {
       NEXT_PUBLIC_API_URL: api, NEXT_PUBLIC_SOCKET_URL: socket,
        NEXT_PUBLIC_CUSTOMER_URL: customer, NEXT_PUBLIC_SITE_URL: site,
+       NEXT_PUBLIC_DRIVER_URL: driver,
        NEXT_PUBLIC_WINGSLAB_ROLE: role,
        NEXT_PUBLIC_WINGSLAB_ENVIRONMENT: remote
          ? (process.env.WINGSLAB_ENVIRONMENT === 'staging' ? 'staging' : 'production')

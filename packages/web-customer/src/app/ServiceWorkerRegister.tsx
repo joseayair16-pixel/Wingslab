@@ -36,8 +36,15 @@ export default function ServiceWorkerRegister() {
     };
     navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
+    // En el origen dedicado de reparto el mismo worker debe quedar acotado a
+    // `/reparto/`; así su alcance coincide con el manifest de RepartoWL y no
+    // interfiere con el resto del host.
+    const driverOrigin = process.env.NEXT_PUBLIC_DRIVER_URL;
+    const isDedicatedDriverOrigin = Boolean(driverOrigin && window.location.origin === driverOrigin);
+    const registerOptions: RegistrationOptions = { updateViaCache: 'none' };
+    if (isDedicatedDriverOrigin) registerOptions.scope = '/reparto/';
     navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
+      .register('/sw.js', registerOptions)
       .then((reg) => {
         registration = reg;
         reg.addEventListener('updatefound', handleUpdateFound);

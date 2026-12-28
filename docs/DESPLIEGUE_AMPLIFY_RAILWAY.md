@@ -73,7 +73,7 @@ no las guardes en archivos del repositorio ni reutilices los secretos locales.
 | `PORT` | Railway lo inyecta; no fijarlo manualmente |
 | `WINGSLAB_CUSTOMER_WEB_URL` | Origen HTTPS canónico de Comensal |
 | `WINGSLAB_RESTAURANT_PANEL_URL` | Origen HTTPS del panel |
-| `WINGSLAB_DRIVER_APP_URL` | El mismo origen HTTPS de Comensal |
+| `WINGSLAB_DRIVER_APP_URL` | Origen HTTPS de la PWA de reparto; en producción usa el host del API para aislarla de la PWA del comensal |
 | `WINGSLAB_CORS_ORIGINS` | Los dos orígenes exactos, separados por coma, sin `*` |
 | `WINGSLAB_EXTERNAL_SERVICES_ENABLED` | Omitir o `false` en el primer arranque; `true` solo tras aprobación explícita en staging |
 | `WINGSLAB_EXTERNAL_SERVICES_CONFIRM` | `staging` solo junto con el opt-in anterior |

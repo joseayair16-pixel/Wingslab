@@ -6703,15 +6703,14 @@ function LegacyHome({ v2, v2Login }: {
 
         return (
           <div
-            className="fixed inset-0 z-[90] flex items-end justify-center bg-black/65 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-md sm:items-center sm:px-4 sm:pb-4"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-md"
             role="dialog"
             aria-modal="true"
             aria-labelledby="delivery-qr-title"
             aria-describedby="delivery-qr-description"
           >
-            <div className="relative flex max-h-[calc(100dvh-max(1rem,env(safe-area-inset-top)))] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-black/5 bg-white shadow-[0_-14px_60px_rgba(0,0,0,0.35)] dark:border-white/10 dark:bg-zinc-900 sm:rounded-[28px] sm:shadow-2xl">
-              <div aria-hidden="true" className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-neutral-300 dark:bg-zinc-700 sm:hidden" />
-              <div className="flex shrink-0 items-start gap-3 px-5 pb-3 pt-3 sm:px-6 sm:pt-5">
+            <div className="relative flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-[28px] border border-black/5 bg-white shadow-2xl dark:border-white/10 dark:bg-zinc-900">
+              <div className="flex shrink-0 items-start gap-3 px-5 pb-3 pt-5 sm:px-6">
                 <span aria-hidden="true" className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-red-500 to-red-700 text-white shadow-[0_8px_20px_-8px_rgba(220,38,38,0.9)]">
                   <Bike className="h-6 w-6" />
                 </span>
@@ -6748,7 +6747,7 @@ function LegacyHome({ v2, v2Login }: {
                   Comparte este código solo con tu equipo.
                 </p>
               </div>
-              <div className="shrink-0 border-t border-neutral-200/70 bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 dark:border-white/10 dark:bg-zinc-900 sm:px-6 sm:pb-5">
+              <div className="shrink-0 border-t border-neutral-200/70 bg-white px-5 pb-4 pt-3 dark:border-white/10 dark:bg-zinc-900 sm:px-6 sm:pb-5">
                 <a href={deliveryUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
                   className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-red-600 to-red-700 px-4 text-sm font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_10px_24px_-10px_rgba(220,38,38,0.8)] transition hover:from-red-500 hover:to-red-600 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
                   Abrir reparto en este dispositivo
