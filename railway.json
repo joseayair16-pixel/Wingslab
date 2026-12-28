@@ -5,7 +5,7 @@
     "buildCommand": "npm run railway:build"
   },
   "deploy": {
-    "startCommand": "npm run railway:start",
+    "startCommand": "node packages/backend/dist/index.js",
     "healthcheckPath": "/health",
     "healthcheckTimeout": 300,
     "restartPolicyType": "ON_FAILURE",
