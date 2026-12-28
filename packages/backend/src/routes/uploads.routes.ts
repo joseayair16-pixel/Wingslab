@@ -1,7 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import sharp from 'sharp';
 
 import { sendAppError } from '../errors/http';
 import { getRedis } from '../config/redis';
@@ -57,6 +56,8 @@ async function isSupportedImageDataUrl(source: string): Promise<boolean> {
           bytes.subarray(8, 12).toString('ascii') === 'WEBP';
   if (!signatureMatches) return false;
   try {
+    // Carga perezosa: sharp (~19 MB RSS) solo se carga al procesar imágenes.
+    const sharp = (await import('sharp')).default;
     const image = sharp(bytes, { failOn: 'error', limitInputPixels: 40_000_000 });
     const metadata = await image.metadata();
     await image.stats();

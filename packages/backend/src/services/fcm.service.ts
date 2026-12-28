@@ -1,13 +1,13 @@
 import fs from 'fs';
 import { externalServicesEnabled } from '../config/isolation';
-import { cert, initializeApp, type ServiceAccount } from 'firebase-admin/app';
-import { getMessaging, type BaseMessage, type Message } from 'firebase-admin/messaging';
+import type { ServiceAccount } from 'firebase-admin/app';
+import type { BaseMessage, Messaging, Message } from 'firebase-admin/messaging';
 import { prisma } from '../config/database';
 import { logger } from '../utils/logger';
 import type { NotificationPayload } from './notification.service';
 
 let fcmConfigured = false;
-let messagingInstance: ReturnType<typeof getMessaging> | null = null;
+let messagingInstance: Messaging | null = null;
 /**
  * project_id de la service account con la que se firmó (NO es secreto y sirve
  * para verificar en producción que coincide con el proyecto de los
@@ -33,6 +33,10 @@ function initFcm(): void {
   // Before any fs access or Firebase initialization, including credential paths.
   if (!externalServicesEnabled()) return;
   try {
+    // Carga perezosa: Firebase Admin es pesado (~20 MB RSS) y en producción
+    // los proveedores externos están apagados (solo Web Push está activo).
+    const { cert, initializeApp } = require('firebase-admin/app') as typeof import('firebase-admin/app');
+    const { getMessaging } = require('firebase-admin/messaging') as typeof import('firebase-admin/messaging');
     const serviceAccountPath =
       process.env.FIREBASE_SERVICE_ACCOUNT_PATH || process.env.GOOGLE_APPLICATION_CREDENTIALS;
 

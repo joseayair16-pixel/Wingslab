@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import sharp from 'sharp';
 import { prisma } from '../config/database';
 import { getOrLoadCached, invalidateCache, setCache } from './cache.service';
 import { menuContentSchema, type MenuContent } from './menu-content-policy';
@@ -52,6 +51,7 @@ export async function saveMenuImage(source: string) {
   if (input.length > 3 * 1024 * 1024) throw failure(400, 'La imagen debe pesar como máximo 3 MiB.');
   let image: Buffer;
   try {
+    const sharp = (await import('sharp')).default;
     image = await sharp(input, { limitInputPixels: 20_000_000 }).rotate()
       .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
   } catch { throw failure(400, 'No se pudo leer esta imagen. Usa PNG, JPG o WebP.'); }

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import sharp from 'sharp';
 import { AppError } from '../../errors/app-error';
 import type { StorageProvider, UploadParameters, UploadResult } from '../storage.service';
 
@@ -15,11 +14,13 @@ export const memoryStorageProvider: StorageProvider = {
     }
     let buffer: Buffer;
     try {
+      const sharp = (await import('sharp')).default;
       const image = sharp(Buffer.from(params.source.split(',')[1], 'base64'), { limitInputPixels: 40_000_000 }).rotate();
       buffer = await image.webp({ quality: 80 }).toBuffer();
     } catch {
       throw new AppError(400, 'INVALID_MEDIA_SOURCE', 'No se pudo procesar la imagen de prueba.');
     }
+    const sharp = (await import('sharp')).default;
     const metadata = await sharp(buffer).metadata();
     return {
       url: `data:image/webp;base64,${buffer.toString('base64')}`,

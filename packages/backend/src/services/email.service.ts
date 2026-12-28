@@ -1,4 +1,4 @@
-import nodemailer, { Transporter } from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import { logger } from '../utils/logger';
 import { externalServicesEnabled } from '../config/isolation';
 
@@ -20,7 +20,11 @@ function getTransporter(): Transporter | null {
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASSWORD) return null;
 
   if (!transporter) {
-    transporter = nodemailer.createTransport({
+    // Carga perezosa: nodemailer (~12 MB RSS) solo se necesita si SMTP está
+    // realmente habilitado y configurado.
+    const nodemailer = require('nodemailer') as typeof import('nodemailer');
+    const createTransport = nodemailer.createTransport ?? nodemailer.default.createTransport;
+    transporter = createTransport({
       host: SMTP_HOST,
       port: SMTP_PORT,
       secure: SMTP_PORT === 465,

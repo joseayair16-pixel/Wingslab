@@ -2,7 +2,6 @@ import { RestaurantStatus } from '@prisma/client';
 import { PAYMENT_METHODS } from '@sadel/shared';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 
 import { prisma } from '../config/database';
@@ -68,16 +67,17 @@ function getThumbnail(key: string, bytes: Buffer): Promise<Thumbnail> {
   }
   const pending = thumbnailsInFlight.get(key);
   if (pending) return pending;
-  const work = sharp(bytes, { failOn: 'error', limitInputPixels: 40_000_000 })
-    .rotate()
-    .resize(480, 480, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 80 })
-    .toBuffer()
-    .then(body => {
-      const thumbnail = { body, contentType: 'image/webp' as const };
-      cacheThumbnail(key, thumbnail);
-      return thumbnail;
-    });
+  const work = (async () => {
+    const sharp = (await import('sharp')).default;
+    const body = await sharp(bytes, { failOn: 'error', limitInputPixels: 40_000_000 })
+      .rotate()
+      .resize(480, 480, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toBuffer();
+    const thumbnail = { body, contentType: 'image/webp' as const };
+    cacheThumbnail(key, thumbnail);
+    return thumbnail;
+  })();
   thumbnailsInFlight.set(key, work);
   void work.finally(() => {
     if (thumbnailsInFlight.get(key) === work) thumbnailsInFlight.delete(key);
