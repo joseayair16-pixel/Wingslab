@@ -70,6 +70,7 @@ import {
 
 import { useForegroundPolling } from '../hooks/useForegroundPolling';
 import { printHtmlString, NativePrintError } from '../utils/printHelper';
+import { createPrintQueue } from '../lib/print-queue';
 import { generateTicketHtml } from '../utils/ticketGenerator';
 import { buildThermalTicket } from '../utils/thermalTicket';
 import { THERMAL_PRINTER_KEY, PRINT_DOCUMENTS_KEY, parsePrintDocuments, selectedPrintDocuments } from '../lib/thermal-printer';
@@ -1403,6 +1404,15 @@ function LegacyHome({ v2, v2Login }: {
   const toggleDarkMode = () => { const value = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; try { localStorage.setItem('wingslab.restaurant.theme', value); } catch {} window.dispatchEvent(new CustomEvent('wingslab:restaurant-theme', { detail: value })); };
   const [isPrintingTicket, setIsPrintingTicket] = useState(false);
   const printingTicketsRef = useRef(0);
+  const printQueueRef = useRef(createPrintQueue());
+  const printJobSequenceRef = useRef(0);
+  const lastFailedPrintOrderRef = useRef<any>(null);
+  const [printStatus, setPrintStatus] = useState<{
+    id: number;
+    tone: 'printing' | 'success' | 'error';
+    title: string;
+    message: string;
+  } | null>(null);
   const [isDeleteProductModalOpen, setIsDeleteProductModalOpen] = useState(false);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [deletingProductName, setDeletingProductName] = useState('');
@@ -2509,6 +2519,8 @@ function LegacyHome({ v2, v2Login }: {
     setSocketStatus('idle');
     setSocketAttempts(0);
     setLastFailedAction(null);
+    lastFailedPrintOrderRef.current = null;
+    setPrintStatus(null);
     setSelectedOrderForTicket(null);
     setSelectedOrderForEtaExtension(null);
     setIncomingOrderQueue([]);
@@ -5436,51 +5448,91 @@ function LegacyHome({ v2, v2Login }: {
 
   const handlePrintTicket = useCallback(async (order: any) => {
     if (!order) return;
+    const jobId = ++printJobSequenceRef.current;
+    const orderLabel = order.dailyCounter
+      ? `#${String(order.dailyCounter).padStart(2, '0')}`
+      : order.orderReference || 'pedido';
     printingTicketsRef.current += 1;
     setIsPrintingTicket(true);
-    let directBluetooth = false;
-    try {
-      const paperWidth = (() => {
-        try {
-          return window.localStorage.getItem('sadel.restaurant.paperWidth') === '58' ? '58mm' as const : '80mm' as const;
-        } catch {
-          return '80mm' as const;
+    setPrintStatus({
+      id: jobId,
+      tone: 'printing',
+      title: 'Preparando impresión…',
+      message: `Comanda ${orderLabel}`,
+    });
+
+    return printQueueRef.current.enqueue(async () => {
+      let directBluetooth = false;
+      try {
+        const paperWidth = (() => {
+          try {
+            return window.localStorage.getItem('sadel.restaurant.paperWidth') === '58' ? '58mm' as const : '80mm' as const;
+          } catch {
+            return '80mm' as const;
+          }
+        })();
+        const store = {
+          name: profile?.name || restaurantName,
+          address: profile?.address || null,
+          phone: profile?.contactPhone || null,
+        };
+        const printableOrder = { ...order, notes: parseStoreNotes(order.notes) };
+        let mode = parsePrintDocuments(null);
+        try { mode = parsePrintDocuments(window.localStorage.getItem(PRINT_DOCUMENTS_KEY)); } catch { /* Default to kitchen. */ }
+        const documents = selectedPrintDocuments(mode);
+        const html = documents.map(document => generateTicketHtml(printableOrder, store.name, order.dailyCounter, { paperWidth, store, document }))
+          .join('<div style="break-after:page;page-break-after:always"></div>');
+        let printerAddress = '';
+        try { printerAddress = window.localStorage.getItem(THERMAL_PRINTER_KEY) || ''; } catch { /* Use system printing. */ }
+        if (printerAddress && isNativePlatform()) {
+          directBluetooth = true;
+          setPrintStatus({
+            id: jobId,
+            tone: 'printing',
+            title: 'Imprimiendo comanda…',
+            message: `Enviando ${orderLabel} a la impresora Bluetooth`,
+          });
+          // No cambiar de vía ni reintentar tras un fallo: pudo imprimirse parcialmente.
+          const text = documents.map(document => buildThermalTicket(printableOrder, store, order.dailyCounter, { paperWidth, document })).join('');
+          await printThermalText(printerAddress, text);
+        } else {
+          setPrintStatus({
+            id: jobId,
+            tone: 'printing',
+            title: isNativePlatform() ? 'Abriendo impresión del sistema…' : 'Abriendo diálogo de impresión…',
+            message: `Comanda ${orderLabel}`,
+          });
+          await printHtmlString(html, `Comanda_${order.orderReference || 'Pedido'}`);
         }
-      })();
-      const store = {
-        name: profile?.name || restaurantName,
-        address: profile?.address || null,
-        phone: profile?.contactPhone || null,
-      };
-      const printableOrder = { ...order, notes: parseStoreNotes(order.notes) };
-      let mode = parsePrintDocuments(null);
-      try { mode = parsePrintDocuments(window.localStorage.getItem(PRINT_DOCUMENTS_KEY)); } catch { /* Default to kitchen. */ }
-      const documents = selectedPrintDocuments(mode);
-      const html = documents.map(document => generateTicketHtml(printableOrder, store.name, order.dailyCounter, { paperWidth, store, document }))
-        .join('<div style="break-after:page;page-break-after:always"></div>');
-      let printerAddress = '';
-      try { printerAddress = window.localStorage.getItem(THERMAL_PRINTER_KEY) || ''; } catch { /* Use system printing. */ }
-      if (printerAddress && isNativePlatform()) {
-        directBluetooth = true;
-        // No cambiar de vía ni reintentar tras un fallo: pudo imprimirse parcialmente.
-        const text = documents.map(document => buildThermalTicket(printableOrder, store, order.dailyCounter, { paperWidth, document })).join('');
-        await printThermalText(printerAddress, text);
-      } else {
-        await printHtmlString(html, `Comanda_${order.orderReference || 'Pedido'}`);
+        lastFailedPrintOrderRef.current = null;
+        setPrintStatus({
+          id: jobId,
+          tone: 'success',
+          title: directBluetooth ? 'Comanda enviada a impresora' : 'Impresión enviada',
+          message: directBluetooth ? `Pedido ${orderLabel} enviado a la impresora Bluetooth.` : `Pedido ${orderLabel} enviado al sistema de impresión.`,
+        });
+        window.setTimeout(() => {
+          setPrintStatus(current => current?.id === jobId ? null : current);
+        }, 3500);
+      } catch (error) {
+        console.error('Error al imprimir ticket:', error);
+        lastFailedPrintOrderRef.current = order;
+        const message = directBluetooth
+          ? 'El pedido sigue aceptado. Revisa la impresora y si la comanda salió completa o parcial antes de reintentar.'
+          : error instanceof NativePrintError
+            ? 'No se pudo abrir la impresión de Android. Configura una impresora o impresora Bluetooth en Ajustes.'
+            : 'No se pudo abrir la impresión. Verifica la impresora o el servicio de impresión del dispositivo.';
+        setPrintStatus({
+          id: jobId,
+          tone: 'error',
+          title: 'No se pudo imprimir la comanda',
+          message: `Pedido ${orderLabel}. ${message}`,
+        });
+      } finally {
+        printingTicketsRef.current -= 1;
+        if (printingTicketsRef.current === 0) setIsPrintingTicket(false);
       }
-    } catch (error) {
-      console.error('Error al imprimir ticket:', error);
-      if (directBluetooth) {
-        alert('No se pudo confirmar el envío a la impresora Bluetooth. El pedido sigue aceptado. Revisa si la comanda salió completa o parcial antes de reimprimir.');
-      } else if (error instanceof NativePrintError) {
-        alert('No se pudo abrir la impresión del sistema. Verifica que el teléfono tenga una impresora configurada (Ajustes → Impresión) e inténtalo de nuevo.');
-      } else {
-        alert('Hubo un problema al intentar imprimir la comanda. Verifica que la impresora esté conectada o que el navegador tenga permisos para imprimir.');
-      }
-    } finally {
-      printingTicketsRef.current -= 1;
-      if (printingTicketsRef.current === 0) setIsPrintingTicket(false);
-    }
+    });
   }, [profile?.name, profile?.address, profile?.contactPhone, restaurantName]);
 
   const menuLayout: 'cards' | 'list' = profile?.menuLayout === 'list' ? 'list' : 'cards';
@@ -6019,6 +6071,69 @@ function LegacyHome({ v2, v2Login }: {
         visible={Boolean(token) && (!isNativePlatform() || wingslabExternalServicesEnabled())}
         onEnable={() => subscribeToPush(token || '')}
       />
+
+      {printStatus && (
+        <div
+          role={printStatus.tone === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+          className={`fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] z-[95] flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-2xl border px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-xl ${
+            printStatus.tone === 'error'
+              ? 'border-rose-200/80 bg-rose-50/95 text-rose-950 dark:border-rose-900/60 dark:bg-rose-950/95 dark:text-rose-50'
+              : printStatus.tone === 'success'
+                ? 'border-emerald-200/80 bg-emerald-50/95 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/95 dark:text-emerald-50'
+                : 'border-sky-200/80 bg-white/95 text-neutral-950 dark:border-sky-900/60 dark:bg-neutral-900/95 dark:text-white'
+          }`}
+        >
+          <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl ${
+            printStatus.tone === 'error'
+              ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200'
+              : printStatus.tone === 'success'
+                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200'
+                : 'bg-sky-100 text-sky-700 dark:bg-sky-900/50 dark:text-sky-200'
+          }`} aria-hidden="true">
+            {printStatus.tone === 'error'
+              ? <AlertTriangle className="h-4 w-4" />
+              : printStatus.tone === 'success'
+                ? <Check className="h-4 w-4" strokeWidth={2.8} />
+                : <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-extrabold leading-5">{printStatus.title}</p>
+            <p className="mt-0.5 text-xs leading-4 opacity-80">{printStatus.message}</p>
+            {printStatus.tone === 'error' && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const failedOrder = lastFailedPrintOrderRef.current;
+                    if (failedOrder) void handlePrintTicket(failedOrder);
+                  }}
+                  className="min-h-9 rounded-xl bg-neutral-950 px-3 text-xs font-bold text-white transition hover:bg-neutral-800 active:scale-95 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  Reintentar impresión
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintStatus(null)}
+                  className="min-h-9 rounded-xl border border-black/10 bg-white/70 px-3 text-xs font-bold text-neutral-700 transition hover:bg-white active:scale-95 dark:border-white/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                >
+                  Descartar
+                </button>
+              </div>
+            )}
+          </div>
+          {printStatus.tone === 'error' && (
+            <button
+              type="button"
+              onClick={() => setPrintStatus(null)}
+              aria-label="Cerrar aviso de impresión"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-current/70 transition hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Pull to refresh indicator */}
       <div
