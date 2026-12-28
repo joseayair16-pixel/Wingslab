@@ -3683,6 +3683,32 @@ function LegacyHome({ v2, v2Login }: {
     };
   }, [activeIncomingOrderId, isOrderAlertSoundEnabled, playIncomingOrderAlert]);
 
+  // Si llegó un pedido mientras el audio seguía bloqueado por la política de
+  // autoplay, el primer toque debe desbloquear y sonar de inmediato (sin
+  // esperar al siguiente tick del bucle de 3 s).
+  useEffect(() => {
+    if (!activeIncomingOrderId || !isOrderAlertSoundEnabled || orderAlertAudioState === 'ready') {
+      return;
+    }
+    let cancelled = false;
+    const unlockAndRing = () => {
+      void warmOrderAlertAudio().then((unlocked) => {
+        if (!cancelled && unlocked) {
+          void playIncomingOrderAlert(false, () => !cancelled);
+        }
+      });
+    };
+    window.addEventListener('pointerdown', unlockAndRing, { passive: true, once: true });
+    window.addEventListener('touchstart', unlockAndRing, { passive: true, once: true });
+    window.addEventListener('keydown', unlockAndRing, { passive: true, once: true });
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pointerdown', unlockAndRing);
+      window.removeEventListener('touchstart', unlockAndRing);
+      window.removeEventListener('keydown', unlockAndRing);
+    };
+  }, [activeIncomingOrderId, isOrderAlertSoundEnabled, orderAlertAudioState, warmOrderAlertAudio, playIncomingOrderAlert]);
+
   // Detener la alarma nativa cuando el usuario navega a un pedido que ya no
   // requiere atención (estado distinto de PENDING/CONFIRMED). Cubre el caso de
   // pedidos resueltos desde otro dispositivo.

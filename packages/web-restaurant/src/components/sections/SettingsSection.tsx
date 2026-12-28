@@ -229,6 +229,8 @@ export const SettingsSection = React.memo(function SettingsSection({
   // banner superior (útil en Android PWA, donde el permiso live a nivel de SO).
   const [pushDiagPermission, setPushDiagPermission] = useState<NotificationPermission>('default');
   const [pushDiagSubscribed, setPushDiagSubscribed] = useState(false);
+  const [pushDiagBusy, setPushDiagBusy] = useState(false);
+  const [pushDiagMessage, setPushDiagMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [promoFreeEnabled, setPromoFreeEnabled] = useState(false);
   const [promoDiscountEnabled, setPromoDiscountEnabled] = useState(false);
   useEffect(() => {
@@ -1577,7 +1579,7 @@ export const SettingsSection = React.memo(function SettingsSection({
                     )}
                     {pushDiagSubscribed && pushDiagPermission === 'granted' ? (
                       <p className="mt-2.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/60 rounded-lg px-2.5 py-1.5">
-                        ✓ Todo en orden. Este dispositivo recibirá pedidos con notificación push.
+                        ✓ Suscripción registrada. Si no suena con la pantalla bloqueada, revisa los permisos de notificaciones y batería de Chrome y de esta app instalada.
                       </p>
                     ) : (
                       <p className="mt-2.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200/60 rounded-lg px-2.5 py-1.5">
@@ -1586,56 +1588,77 @@ export const SettingsSection = React.memo(function SettingsSection({
                           : 'Este dispositivo aún no recibe notificaciones. Toca "Activar notificaciones" para registrarlo.'}
                       </p>
                     )}
+                    <p className="mt-2 text-[11px] leading-4 text-neutral-500">
+                      Para pantalla bloqueada: permite notificaciones y actividad en segundo plano a Chrome y a la app instalada, y desactiva Ahorro de batería / No molestar. El sonido personalizado de alarma de la PWA suena solo con la app abierta; bloqueada suena la notificación del sistema.
+                    </p>
                   </div>
                   <div className="flex flex-col gap-2">
                     {(!pushDiagSubscribed || pushDiagPermission !== 'granted') && onEnablePush && (
                       <button
+                        disabled={pushDiagBusy}
                         onClick={async () => {
-                          const res = await onEnablePush();
-                          if (res.ok) {
-                            setPushDiagSubscribed(true);
-                            setPushDiagPermission('granted');
-                            pushToast('success', 'Notificaciones activadas', 'Este dispositivo ya recibirá los pedidos con notificación push.');
-                          } else {
-                            const reason = res.reason === 'VAPID_NOT_CONFIGURED'
-                              ? 'El servidor de producción no tiene Web Push configurado.'
-                              : res.reason === 'V2_DISABLED'
-                                ? 'El registro push todavía no está habilitado para esta sesión.'
-                                : res.reason === 'INSECURE'
-                                  ? 'Abre el panel mediante HTTPS para activar notificaciones.'
-                                  : 'Revisa el permiso y la configuración de notificaciones de este dispositivo.';
-                            pushToast('error', 'No se pudieron activar', reason);
+                          setPushDiagBusy(true);
+                          setPushDiagMessage(null);
+                          try {
+                            const res = await onEnablePush();
+                            if (res.ok) {
+                              setPushDiagSubscribed(true);
+                              setPushDiagPermission('granted');
+                              setPushDiagMessage({ ok: true, text: 'Notificaciones activadas. Este dispositivo ya recibe los pedidos con notificación push.' });
+                            } else {
+                              const reason = res.reason === 'VAPID_NOT_CONFIGURED'
+                                ? 'El servidor de producción no tiene Web Push configurado.'
+                                : res.reason === 'V2_DISABLED'
+                                  ? 'El registro push todavía no está habilitado para esta sesión.'
+                                  : res.reason === 'INSECURE'
+                                    ? 'Abre el panel mediante HTTPS para activar notificaciones.'
+                                    : 'Revisa el permiso y la configuración de notificaciones de este dispositivo.';
+                              setPushDiagMessage({ ok: false, text: `No se pudieron activar las notificaciones: ${reason}` });
+                            }
+                          } finally {
+                            setPushDiagBusy(false);
                           }
                         }}
-                        className="flex items-center gap-2 rounded-xl bg-sky-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 transition-colors"
+                        className="flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 transition-colors disabled:opacity-50"
                       >
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-                        Activar notificaciones
+                        {pushDiagBusy ? 'Activando…' : 'Activar notificaciones'}
                       </button>
                     )}
                     <button
-                      disabled={!pushDiagSubscribed || pushDiagPermission !== 'granted'}
+                      disabled={pushDiagBusy || !pushDiagSubscribed || pushDiagPermission !== 'granted'}
                       onClick={async () => {
+                        setPushDiagBusy(true);
+                        setPushDiagMessage(null);
                         try {
                           const res = await restaurantAuthenticatedRequest(transport, apiBase, token, '/notifications/test-push', {
                             method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ delaySeconds: 10 }),
                           });
                           const data = await res.json();
-                          const details = data.details?.reason ? ` (${data.details.reason})` : '';
-                          pushToast(
-                            data.success ? 'success' : 'error',
-                            data.success ? 'Notificación enviada' : 'Error',
-                            `${data.message || 'No se pudo enviar la notificación.'}${details}`,
-                          );
+                          if (data.success) {
+                            setPushDiagMessage({ ok: true, text: data.message || `Notificación enviada (${data.details?.totalSent ?? 0}/${data.details?.totalAttempted ?? 0}). Bloquea el teléfono ahora para comprobar que suena.` });
+                          } else {
+                            const details = data.details?.reason ? ` (${data.details.reason})` : '';
+                            setPushDiagMessage({ ok: false, text: `${data.message || 'No se pudo enviar la notificación.'}${details}` });
+                          }
                         } catch {
-                          pushToast('error', 'Error de red', 'No se pudo contactar al servidor.');
+                          setPushDiagMessage({ ok: false, text: 'No se pudo contactar al servidor.' });
+                        } finally {
+                          setPushDiagBusy(false);
                         }
                       }}
-                      className="flex items-center gap-2 rounded-xl bg-black px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex items-center justify-center gap-2 rounded-xl bg-black px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-                      Probar notificación push
+                      {pushDiagBusy ? 'Enviando…' : 'Probar notificación push'}
                     </button>
+                    {pushDiagMessage && (
+                      <p role="status" className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium ${pushDiagMessage.ok ? 'border-emerald-200/60 bg-emerald-50 text-emerald-700' : 'border-rose-200/60 bg-rose-50 text-rose-700'}`}>
+                        {pushDiagMessage.text}
+                      </p>
+                    )}
                     <button
                       onClick={() => { void playIncomingOrderAlert(true); }}
                       className="flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3.5 py-2.5 text-sm font-semibold text-neutral-900 hover:bg-neutral-100 transition-colors"

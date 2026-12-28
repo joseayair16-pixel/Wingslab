@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-restaurant-v17';
+const CACHE_NAME = 'wingslab-restaurant-v18';
 const PRECACHE_URLS = [
   '/',
   '/sounds/notifica-v2.mp3',
@@ -45,30 +45,48 @@ self.addEventListener('activate', function (event) {
 });
 
 self.addEventListener('push', function (event) {
-  let data;
+  let data = {};
   try {
     data = event.data ? event.data.json() : {};
   } catch (e) {
     data = {};
   }
 
-  const title = data.title || 'Nuevo pedido · WingsLab';
+  const title = typeof data.title === 'string' && data.title.trim() ? data.title : 'Nuevo pedido · WingsLab';
+  const payloadData = data.data && typeof data.data === 'object' ? Object.assign({}, data.data) : {};
+  const blockedByUser = data.silent === true;
+  // Tag único de respaldo: con un tag fijo Android puede reemplazar en silencio
+  // una notificación anterior. Cada aviso debe volver a alertar.
+  const tag = typeof data.tag === 'string' && data.tag ? data.tag : `wingslab-order-${Date.now()}`;
   const options = {
-    body: data.body || 'Tienes un nuevo pedido pendiente.',
+    body: typeof data.body === 'string' && data.body ? data.body : 'Tienes un nuevo pedido pendiente.',
     icon: notificationImage(data.icon),
     badge: notificationImage(data.badge),
-    vibrate: data.vibrate || [500, 250, 500, 250, 500],
-    sound: data.sound || undefined,
-    requireInteraction: data.requireInteraction !== undefined ? data.requireInteraction : true,
-    data: data.data || {},
-    tag: data.tag || 'wingslab-restaurant-order',
+    vibrate: Array.isArray(data.vibrate) && data.vibrate.length ? data.vibrate : [800, 300, 800, 300, 800],
+    requireInteraction: data.requireInteraction !== undefined ? Boolean(data.requireInteraction) : true,
+    silent: blockedByUser,
+    renotify: !blockedByUser,
+    timestamp: Date.now(),
+    data: payloadData,
+    tag,
   };
 
   event.waitUntil(
-    self.registration.showNotification(title, options).catch(function () {
-      if (options.icon) delete options.icon;
-      if (options.badge) delete options.badge;
-      return self.registration.showNotification(title, options).catch(function () {});
+    self.registration.showNotification(title, options).catch(function (error) {
+      // Reintento minimalista si el sistema rechaza iconos/badge/opciones extra.
+      const minimal = {
+        body: options.body,
+        vibrate: options.vibrate,
+        requireInteraction: options.requireInteraction,
+        silent: options.silent,
+        renotify: options.renotify,
+        timestamp: options.timestamp,
+        data: options.data,
+        tag: options.tag,
+      };
+      return self.registration.showNotification(title, minimal).catch(function (fallbackError) {
+        console.error('[SW] No se pudo mostrar la notificación push', error, fallbackError);
+      });
     })
   );
 });
@@ -77,7 +95,7 @@ function notificationImage(value) {
   if (!value) return '/wingslab-oficial-192.png';
   try {
     const url = new URL(value, self.location.origin);
-    if (url.origin === self.location.origin && ['/app-icon-192.png', '/app-icon-512.png', '/badge.png', '/SaDeL.png', '/wingslab-pwa-192.png'].includes(url.pathname)) {
+    if (url.origin === self.location.origin && ['/app-icon-192.png', '/app-icon-512.png', '/badge.png', '/SaDeL.png', '/wingslab-pwa-192.png', '/wingslab-oficial-192.png'].includes(url.pathname)) {
       return '/wingslab-oficial-192.png';
     }
   } catch (e) {}
@@ -87,10 +105,19 @@ function notificationImage(value) {
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
 
-  const orderId = event.notification.data?.orderId || event.notification.data?.id || null;
+  const data = event.notification.data || {};
+  const orderId = data.orderId || data.id || null;
+  const action = data.action || 'open';
+  let targetPath = typeof data.url === 'string' && data.url ? data.url : (orderId ? `/?orderId=${encodeURIComponent(orderId)}` : '/');
+  // Solo navegación interna del mismo origen.
+  try {
+    const parsed = new URL(targetPath, self.location.origin);
+    if (parsed.origin !== self.location.origin) targetPath = '/';
+  } catch {
+    targetPath = '/';
+  }
 
   event.waitUntil((async () => {
-    const action = event.notification.data?.action || 'open';
     if (orderId) {
       try {
         const db = await new Promise((resolve, reject) => {
@@ -105,20 +132,20 @@ self.addEventListener('notificationclick', function(event) {
       } catch {}
     }
 
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const targetClient = clients.find(c => c.url.startsWith(self.location.origin));
+    const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const targetClient = windowClients.find(c => c.url.startsWith(self.location.origin));
 
     if (targetClient) {
       await targetClient.focus();
       for (let i = 0; i < 5; i++) {
-        await new Promise(r => setTimeout(r, 600));
         try {
           targetClient.postMessage({ type: 'NOTIFICATION_CLICK', orderId, action });
           break;
         } catch {}
+        await new Promise(r => setTimeout(r, 600));
       }
     } else {
-      await self.clients.openWindow(orderId ? `/?orderId=${orderId}` : '/');
+      await self.clients.openWindow(targetPath);
     }
   })());
 });

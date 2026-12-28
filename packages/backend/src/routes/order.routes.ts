@@ -515,9 +515,11 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
             body: `${restaurantOrderLabel(order.dailyCounter)} programado para ${new Date(order.scheduledDeliveryAt!).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}.`,
             icon: '/app-icon-192.png',
             badge: '/badge.png',
+            vibrate: [800, 300, 800, 300, 800],
+            requireInteraction: true,
             tag: `scheduled-order-${order.id}`,
             data: { orderId: order.id, event: 'order:scheduled', url: '/' },
-          }).catch(err => request.log.error({ err, orderId: order.id }, 'Error sending scheduled order push'));
+          }, { urgency: 'high' }).catch(err => request.log.error({ err, orderId: order.id }, 'Error sending scheduled order push'));
         }
 
         // Send Push Notification to Restaurant
@@ -547,7 +549,7 @@ export async function registerOrderRoutes(fastify: FastifyInstance): Promise<voi
             url: `/?orderId=${order.id}`,
           },
           tag: `new-order-${order.id}`,
-        }).catch((err) => {
+        }, { urgency: 'high' }).catch((err) => {
           request.log.error('Error sending push for new order', err);
         });
 

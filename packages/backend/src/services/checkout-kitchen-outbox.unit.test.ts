@@ -46,7 +46,7 @@ test('publica pedidos pagados y marca la fila entregada solo después de encolar
   expect(enqueueRestaurantOrder).toHaveBeenCalledWith('restaurant', orderId, createdAt, { throwOnError: true });
   expect(sendPushNotification).toHaveBeenCalledWith('restaurant-user', expect.objectContaining({
     data: expect.objectContaining({ orderId, event: 'order:created' }),
-  }));
+  }), { urgency: 'high' });
   const writes = (db.kitchenOrderOutbox.updateMany as jest.Mock).mock.calls;
   expect(writes.length).toBeGreaterThanOrEqual(2);
   expect(writes[writes.length - 1][0]).toEqual(expect.objectContaining({
@@ -114,7 +114,7 @@ test('pedido pagado programado avisa como programado sin entrar a la cola', asyn
   expect(sendPushNotification).toHaveBeenCalledWith('restaurant-user', expect.objectContaining({
     body: expect.stringMatching(/^Pedido #2 programado para /),
     tag: `scheduled-order-${orderId}`, data: expect.objectContaining({ event: 'order:scheduled' }),
-  }));
+  }), { urgency: 'high' });
   expect(emitNotification).toHaveBeenCalledWith(io, 'restaurant-user', 'RESTAURANT', 'order:scheduled',
     expect.objectContaining({ orderId, dailyCounter: 2 }), expect.any(Object));
 });
@@ -129,5 +129,5 @@ test('pedido programado sin consecutivo no expone la referencia interna', async 
   await expect(dispatchCheckoutKitchenOutbox(db, undefined, jest.fn(), new Date('2026-11-24T12:00:01.000Z'))).resolves.toBe(1);
   expect(sendPushNotification).toHaveBeenCalledWith('restaurant-user', expect.objectContaining({
     body: expect.stringMatching(/^Pedido \(número no disponible\) programado para /),
-  }));
+  }), { urgency: 'high' });
 });

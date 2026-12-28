@@ -87,7 +87,7 @@ export async function dispatchCheckoutKitchenOutbox(
         sound: '/sounds/notifica.wav',
         tag: `new-order-${orderId}`,
         data: { orderId, orderReference: order.orderReference, event: 'order:created', url: `/?orderId=${orderId}` },
-      }).catch(error => onError(error, orderId));
+      }, { urgency: 'high' }).catch(error => onError(error, orderId));
       const finished = await db.kitchenOrderOutbox.updateMany({
         where: ownership,
         data: { status: 'DELIVERED', deliveredAt: new Date(), leaseUntil: null, lastError: null },

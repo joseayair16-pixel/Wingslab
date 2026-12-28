@@ -448,19 +448,42 @@ export async function registerNotificationRoutes(fastify: FastifyInstance): Prom
     if (reply.sent) return;
 
     const payload = request.user as { sub: string; role?: string };
-    request.log.info(`[PushTest] Enviando notificación de prueba a usuario ${payload.sub}`);
-
-    const result = await sendPushNotification(payload.sub, {
+    const delayResult = z.object({
+      delaySeconds: z.coerce.number().int().min(0).max(30).optional(),
+    }).safeParse(request.body ?? {});
+    const delaySeconds = delayResult.success ? (delayResult.data.delaySeconds ?? 0) : 0;
+    const targetUserId = payload.sub;
+    const testNotification = {
       title: '🔔 Notificación de prueba',
       body: '¡Las notificaciones push funcionan correctamente!',
-      tag: 'test-push',
-      vibrate: [200, 100, 200],
-    });
+      icon: '/app-icon-192.png',
+      badge: '/badge.png',
+      tag: `test-push-${Date.now()}`,
+      vibrate: [800, 300, 800, 300, 800],
+      requireInteraction: true,
+      sound: '/sounds/notifica.wav',
+      data: { event: 'test:push', url: '/' },
+    };
+
+    if (delaySeconds > 0) {
+      setTimeout(() => {
+        void sendPushNotification(targetUserId, testNotification, { urgency: 'high' })
+          .catch((error) => request.log.error({ err: error }, '[PushTest] Error en prueba programada'));
+      }, delaySeconds * 1000);
+      return reply.status(202).send({
+        success: true,
+        scheduled: true,
+        message: `Prueba programada en ${delaySeconds} segundos. Bloquea el teléfono ahora y espera la notificación.`,
+      });
+    }
+
+    request.log.info(`[PushTest] Enviando notificación de prueba a usuario ${payload.sub}`);
+    const result = await sendPushNotification(targetUserId, testNotification, { urgency: 'high' });
 
     return reply.send({
       success: result.success,
       message: result.success
-        ? `Notificación enviada (${result.totalSent}/${result.totalAttempted} exitosos)`
+        ? `Notificación enviada (${result.totalSent}/${result.totalAttempted} exitosos). Bloquea el teléfono ahora para comprobar que suena.`
         : 'No se pudo enviar la notificación. ¿Tienes una suscripción push activa?',
       details: result,
     });

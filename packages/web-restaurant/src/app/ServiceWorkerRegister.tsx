@@ -26,9 +26,10 @@ export default function ServiceWorkerRegister() {
       registration?.update().catch(() => {});
     };
 
-    navigator.serviceWorker.register('/sw.js').then((reg) => {
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
       registration = reg;
       reg.addEventListener('updatefound', handleUpdateFound);
+      void reg.update().catch(() => {});
     }).catch(() => {});
 
     // En PWAs instaladas iOS no siempre se detecta el update al abrir; se verifica
