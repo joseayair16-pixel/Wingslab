@@ -4698,53 +4698,103 @@ function triggerHaptic(pattern: number | number[] = 10) {
     ) : null}
 
         {/* Modal de Personalización de Producto (Uber Eats / Rappi Style) */}
-        {customizingProduct && (
-          <div className="wl-customize fixed inset-0 z-[70] flex items-center justify-center bg-black/65 px-4 py-4 backdrop-blur-sm sm:px-6 sm:py-6" onClick={() => { setCustomizingProduct(null); setCustomizingGift(null); }}>
+        {customizingProduct && (() => {
+          const isWeightProduct = customizingProduct.sellBy === 'WEIGHT';
+          const optionGroups = customizingProduct.optionGroups || [];
+          const selectedOptionsFlat = Object.values(selectedOptionsForProduct).flatMap(o => o);
+          const basePrice = isWeightProduct
+            ? (customizingProduct.unitPrice || 0) * customizingWeight / 1000
+            : (customizingProduct.discountPrice ? toMoney(customizingProduct.discountPrice) : toMoney(customizingProduct.price));
+          const extraPrice = customizingGift ? giftExtrasCents(selectedOptionsFlat) / 100 : selectedOptionsFlat.reduce((s, o) => s + toMoney(o.price), 0);
+          const totalItemPrice = customizingGift ? extraPrice : (basePrice + extraPrice) * customizingQuantity;
+          const missingGroups = optionGroups.filter((group: any) => {
+            const selected = selectedOptionsForProduct[group.id] || [];
+            return selected.length < group.minSelection || selected.length > group.maxSelection;
+          });
+          const firstMissingGroup = missingGroups[0];
+          const missingCount = firstMissingGroup
+            ? Math.max(1, firstMissingGroup.minSelection - (selectedOptionsForProduct[firstMissingGroup.id] || []).length)
+            : 0;
+          const isMissingRequired = missingGroups.length > 0;
+          const invalidWeight = isWeightProduct && !isValidWeightInput(weightInput, weightUnit, customizingProduct.minWeightG || 100, customizingProduct.maxWeightG || 5000);
+          const hasDiscount = !isWeightProduct && Number(customizingProduct.discountPrice) > 0 && toMoney(customizingProduct.discountPrice) < toMoney(customizingProduct.price);
+          const closeCustomize = () => { setCustomizingProduct(null); setCustomizingGift(null); };
 
-                <div role="dialog" aria-modal="true" aria-labelledby="customize-product-title" className="relative bg-white dark:bg-neutral-900 rounded-[24px] sm:rounded-[32px] overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.32)] flex flex-col w-full max-w-2xl max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] border border-black/5 dark:border-zinc-800 animate-fade-in" onClick={(e) => e.stopPropagation()}>
-              
-              {/* Botón de Cerrar */}
-              <button
-                type="button"
-                onClick={() => { setCustomizingProduct(null); setCustomizingGift(null); }}
-                className="absolute top-3 right-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-neutral-950/65 text-white shadow-md backdrop-blur-sm transition hover:bg-neutral-950/85 active:scale-95"
-                aria-label="Cerrar personalización"
-              >
-                <X className="h-5 w-5" strokeWidth={2.5} />
-              </button>
+          return (
+          <div className="wl-customize fixed inset-0 z-[70] flex items-end justify-center bg-black/60 backdrop-blur-md sm:items-center sm:px-6 sm:py-6" onClick={closeCustomize}>
+            <div role="dialog" aria-modal="true" aria-labelledby="customize-product-title" className="relative flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[30px] border border-black/5 bg-white text-neutral-950 shadow-[0_-24px_80px_rgba(0,0,0,0.30)] animate-fade-in dark:border-zinc-800 dark:bg-neutral-900 dark:text-white sm:max-h-[90dvh] sm:rounded-[30px] sm:shadow-[0_28px_90px_rgba(0,0,0,0.32)]" onClick={(e) => e.stopPropagation()}>
+              <div className="flex shrink-0 justify-center pb-0.5 pt-2 sm:hidden">
+                <span className="h-1 w-10 rounded-full bg-black/15 dark:bg-white/20" aria-hidden="true" />
+              </div>
 
-              {/* Imagen y Detalles del Producto */}
-              <div className="min-h-0 overflow-y-auto overscroll-contain flex-1">
-                {customizingProduct.image ? (
-                  <div className="relative h-48 w-full overflow-hidden bg-gradient-to-br from-neutral-100 to-neutral-200 min-[420px]:h-56 sm:h-72 dark:from-neutral-900 dark:to-neutral-950">
-                    <img
-                      src={customizingProduct.image}
-                      className="h-full w-full cursor-zoom-in object-contain"
-                      alt={customizingProduct.name}
-                      loading="eager"
-                      decoding="async"
-                      fetchPriority="high"
-                      draggable={false}
-                      onClick={() => setCustomizingLightboxOpen(true)}
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent"></div>
-                    <div className="absolute bottom-6 left-6 right-6 text-white">
-                      <h3 id="customize-product-title" className="text-2xl font-bold tracking-[-0.03em] drop-shadow-sm">{customizingProduct.name}</h3>
+              {/* Header sticky: nombre, precio y cierre */}
+              <div className="shrink-0 border-b border-black/5 bg-white/95 px-4 pb-3 pt-2 backdrop-blur-xl dark:border-zinc-800 dark:bg-neutral-900/95 sm:px-6 sm:pb-4 sm:pt-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-red-600 dark:text-red-400">
+                      {customizingGift ? 'Personalizar regalo' : 'Personalizar'}
+                    </p>
+                    <h3 id="customize-product-title" className="mt-0.5 truncate text-[1.35rem] font-black leading-tight tracking-[-0.03em] sm:text-2xl">
+                      {customizingProduct.name}
+                    </h3>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {customizingGift ? (
+                        <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                          Regalo de lealtad
+                        </span>
+                      ) : isWeightProduct ? (
+                        <>
+                          <span className="text-[15px] font-black text-neutral-950 dark:text-white">{formatCurrency(customizingProduct.unitPrice || 0)}</span>
+                          <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400">/ kg</span>
+                        </>
+                      ) : hasDiscount ? (
+                        <>
+                          <span className="text-xs font-semibold text-neutral-400 line-through dark:text-neutral-500">{formatCurrency(customizingProduct.price)}</span>
+                          <span className="text-[15px] font-black text-red-600 dark:text-red-400">{formatCurrency(toMoney(customizingProduct.discountPrice))}</span>
+                          <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-red-600 dark:bg-red-950/40 dark:text-red-300">Oferta</span>
+                        </>
+                      ) : (
+                        <span className="text-[15px] font-black text-neutral-950 dark:text-white">{formatCurrency(customizingProduct.price)}</span>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setCustomizingLightboxOpen(true)}
-                      aria-label="Ampliar imagen"
-                      className="absolute bottom-4 right-4 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/60"
-                    >
-                      <ZoomIn className="h-4 w-4" />
-                    </button>
                   </div>
-                ) : (
-                  <div className="px-5 pb-4 pt-6 pr-16 sm:px-6 border-b border-black/5 dark:border-zinc-800 dark:bg-neutral-950">
-                    <h3 id="customize-product-title" className="text-2xl font-bold text-neutral-950 dark:text-white tracking-[-0.03em]">{customizingProduct.name}</h3>
+                  <button
+                    type="button"
+                    onClick={closeCustomize}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 dark:bg-zinc-800 dark:text-neutral-200 dark:hover:bg-zinc-700 dark:focus-visible:ring-offset-neutral-900"
+                    aria-label="Cerrar personalización"
+                  >
+                    <X className="h-[18px] w-[18px]" strokeWidth={2.4} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Contenido desplazable */}
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                {customizingProduct.image ? (
+                  <div className="px-4 pt-4 sm:px-6 sm:pt-5">
+                    <div className="relative h-36 w-full overflow-hidden rounded-[22px] bg-gradient-to-br from-neutral-100 to-neutral-200 min-[420px]:h-44 sm:h-56 dark:from-neutral-900 dark:to-neutral-950">
+                      <img
+                        src={customizingProduct.image}
+                        className="h-full w-full cursor-zoom-in object-contain p-1.5"
+                        alt={customizingProduct.name}
+                        loading="eager"
+                        decoding="async"
+                        fetchPriority="high"
+                        draggable={false}
+                        onClick={() => setCustomizingLightboxOpen(true)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCustomizingLightboxOpen(true)}
+                        aria-label="Ampliar imagen"
+                        className="absolute bottom-2.5 right-2.5 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/45 text-white backdrop-blur-md transition hover:bg-black/60 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      >
+                        <ZoomIn className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                )}
+                ) : null}
 
                 <ImageZoomLightbox
                   open={customizingLightboxOpen && !!customizingProduct?.image}
@@ -4756,56 +4806,61 @@ function triggerHaptic(pattern: number | number[] = 10) {
                 />
 
                 {/* Grupos de Modificadores */}
-                <div className="divide-y divide-black/5 dark:divide-zinc-800">
-                  {(customizingProduct.optionGroups || []).map((group: any) => {
+                <div className="space-y-3 px-4 py-4 sm:px-6 sm:py-5">
+                  {optionGroups.map((group: any) => {
                     const selected = selectedOptionsForProduct[group.id] || [];
                     const isRequired = group.minSelection > 0;
                     const isLimitReached = selected.length >= group.maxSelection;
                     const isRequirementMet = selected.length >= group.minSelection && selected.length <= group.maxSelection;
+                    const remaining = isRequired ? Math.max(0, group.minSelection - selected.length) : 0;
+                    const selectionHelp = isRequired
+                      ? group.minSelection === group.maxSelection
+                        ? `Elige ${group.minSelection} ${group.minSelection === 1 ? 'opción' : 'opciones'}`
+                        : `Elige entre ${group.minSelection} y ${group.maxSelection} opciones`
+                      : `Opcional · hasta ${group.maxSelection}`;
 
                     return (
-                      <div key={group.id} className="px-5 py-5 sm:p-6">
-                        <div className="flex items-start justify-between gap-4 mb-4">
-                          <div>
-                            <h4 className="font-semibold text-neutral-950 dark:text-white text-base">
+                      <section key={group.id} aria-labelledby={`option-group-${group.id}`} className="rounded-[22px] border border-black/5 bg-neutral-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40 sm:p-4">
+                        <div className="mb-3 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h4 id={`option-group-${group.id}`} className="text-[15px] font-extrabold leading-tight tracking-[-0.01em] text-neutral-950 dark:text-white sm:text-base">
                               {group.name}
                             </h4>
-                            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400 font-medium">
-                              {isRequired
-                                ? group.minSelection === 1 && group.maxSelection === 1 ? 'Obligatorio · Elige una opción' : `Obligatorio · Elige de ${group.minSelection} a ${group.maxSelection} opciones`
-                                : `Opcional · Elige hasta ${group.maxSelection} opciones`
-                              }
+                            <p className="mt-0.5 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 sm:text-xs">
+                              {selectionHelp}
                             </p>
                           </div>
-                          <div>
-                            {isRequired ? (
-                              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                isRequirementMet
-                                  ? 'bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
-                                  : 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400'
-                              }`}>
-                                {isRequirementMet ? 'Listo' : 'Faltan datos'}
+                          {isRequired ? (
+                            isRequirementMet ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                <Check className="h-3 w-3" strokeWidth={3} aria-hidden="true" />
+                                Listo
                               </span>
                             ) : (
-                              <span className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-1 text-xs font-semibold text-neutral-600 dark:text-neutral-300">
-                                Opcional
+                              <span className="inline-flex shrink-0 items-center rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                                {selected.length === 0 ? 'Requerido' : `Elige ${remaining} más`}
                               </span>
-                            )}
-                          </div>
+                            )
+                          ) : (
+                            <span className="inline-flex shrink-0 items-center rounded-full border border-black/5 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-neutral-400">
+                              Opcional
+                            </span>
+                          )}
                         </div>
 
-                        <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
                           {(group.options || []).map((opt: any) => {
                             const isChecked = selected.some((o) => o.id === opt.id);
                             const isSingleSelection = group.maxSelection === 1;
                             const isSelectionDisabled = isLimitReached && !isChecked && !isSingleSelection;
+                            const isDisabled = !opt.isAvailable || isSelectionDisabled;
 
                             return (
                               <button
                                 key={opt.id}
                                 type="button"
                                 aria-pressed={isChecked}
-                                disabled={!opt.isAvailable || isSelectionDisabled}
+                                disabled={isDisabled}
                                 onClick={() => {
                                   if (isSingleSelection) {
                                     handleSelectRadioOption(group, opt);
@@ -4813,51 +4868,46 @@ function triggerHaptic(pattern: number | number[] = 10) {
                                     handleToggleCheckboxOption(group, opt);
                                   }
                                 }}
-                                className={`flex w-full items-center justify-between gap-4 rounded-2xl border p-4 text-left transition ${
+                                className={`group relative flex min-h-[52px] w-full items-center gap-2.5 rounded-2xl border px-2.5 py-2.5 text-left transition duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-zinc-900 ${
                                   isChecked
-                                    ? 'border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-900/20'
-                                    : 'border-neutral-200 bg-white dark:bg-neutral-900 dark:border-zinc-700 hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
-                                } ${(!opt.isAvailable || isSelectionDisabled) ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                                    ? 'border-red-400 bg-red-50/80 shadow-[0_4px_14px_-6px_rgba(220,38,38,0.35)] dark:border-red-700 dark:bg-red-950/30'
+                                    : 'border-black/10 bg-white hover:border-black/20 hover:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/70'
+                                } ${isDisabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
                               >
-                                <div className="flex items-center gap-3">
-                                  {isSingleSelection ? (
-                                    <div className={`flex h-5 w-5 items-center justify-center rounded-full border transition ${
-                                      isChecked
-                                        ? 'border-red-500 bg-red-500 text-white'
-                                        : 'border-black/20 dark:border-zinc-700 bg-white dark:bg-neutral-800'
-                                    }`}>
-                                      {isChecked && <div className="h-2 w-2 rounded-full bg-white" />}
-                                    </div>
-                                  ) : (
-                                    <div className={`flex h-5 w-5 items-center justify-center rounded-lg border transition ${
-                                      isChecked
-                                        ? 'border-red-500 bg-red-500 text-white'
-                                        : 'border-black/20 dark:border-zinc-700 bg-white dark:bg-neutral-800'
-                                    }`}>
-                                      {isChecked && (
-                                        <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                                      )}
-                                    </div>
-                                  )}
-                                  <div>
-                                    <p className="font-semibold text-neutral-900 dark:text-neutral-100 text-sm">
-                                      {opt.name}
-                                    </p>
-                                    {!opt.isAvailable && (
-                                      <p className="mt-0.5 text-xs text-rose-500 font-semibold">Agotado</p>
-                                    )}
-                                  </div>
-                                </div>
-                                {opt.price > 0 && (
-                                  <span className="text-sm font-semibold text-neutral-600 dark:text-neutral-300">
-                                    + {formatCurrency(opt.price)}
+                                {isSingleSelection ? (
+                                  <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
+                                    isChecked
+                                      ? 'border-red-600 bg-red-600'
+                                      : 'border-black/20 bg-white dark:border-zinc-600 dark:bg-zinc-800'
+                                  }`}>
+                                    {isChecked && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                                  </span>
+                                ) : (
+                                  <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border transition ${
+                                    isChecked
+                                      ? 'border-red-600 bg-red-600 text-white'
+                                      : 'border-black/20 bg-white dark:border-zinc-600 dark:bg-zinc-800'
+                                  }`}>
+                                    {isChecked && <Check className="h-3 w-3" strokeWidth={3.2} />}
                                   </span>
                                 )}
+                                <span className="min-w-0 flex-1">
+                                  <span className={`block text-[13px] font-bold leading-tight ${isChecked ? 'text-red-950 dark:text-red-100' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                                    {opt.name}
+                                  </span>
+                                  {!opt.isAvailable ? (
+                                    <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-wide text-rose-500">Agotado</span>
+                                  ) : opt.price > 0 ? (
+                                    <span className="mt-0.5 block text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                                      + {formatCurrency(opt.price)}
+                                    </span>
+                                  ) : null}
+                                </span>
                               </button>
                             );
                           })}
                         </div>
-                      </div>
+                      </section>
                     );
                   })}
 
@@ -4892,7 +4942,7 @@ function triggerHaptic(pattern: number | number[] = 10) {
                     };
 
                     return (
-                      <div className="px-5 py-5 sm:p-6">
+                      <div className="rounded-[22px] border border-black/5 bg-neutral-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40 sm:p-4">
                         <div className="flex items-center justify-between gap-3">
                           <label htmlFor="custom-weight" className="text-base font-bold text-neutral-950 dark:text-white">Elige el peso</label>
                           {validWeight && <div className="flex items-baseline gap-1.5 rounded-full bg-neutral-950 dark:bg-white text-white dark:text-neutral-950 px-3.5 py-1 shadow-sm">
@@ -4987,84 +5037,102 @@ function triggerHaptic(pattern: number | number[] = 10) {
                   })()}
 
                   {/* Notas Especiales */}
-                  <div className="px-5 py-5 sm:p-6">
-                    <label className="grid gap-2 text-sm text-neutral-600 dark:text-neutral-400 font-semibold">
-                      <span>¿Alguna indicación especial?</span>
-                      <input
+                  <div className="border-t border-black/5 px-1 pb-1 pt-4 dark:border-zinc-800">
+                    <label htmlFor="customize-notes" className="block">
+                      <span className="flex items-center justify-between gap-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-neutral-500 dark:text-neutral-400">
+                        <span>Indicaciones especiales <span className="font-semibold normal-case tracking-normal text-neutral-400 dark:text-neutral-500">(opcional)</span></span>
+                        <span className="text-[10px] font-semibold tabular-nums text-neutral-400 dark:text-neutral-500">{customizingInstructions.length}/300</span>
+                      </span>
+                      <textarea
+                        id="customize-notes"
+                        rows={2}
                         value={customizingInstructions}
                         onChange={(e) => setCustomizingInstructions(e.target.value)}
                         maxLength={300}
                         placeholder="Ej. Salsa aparte, sin cebolla, bien tostado..."
-                        className="rounded-2xl border border-black/10 dark:border-zinc-800 bg-white dark:bg-neutral-800 px-4 py-3 text-neutral-950 dark:text-white outline-none transition placeholder:text-neutral-400 focus:border-black/20"
+                        className="mt-2 w-full resize-none rounded-2xl border border-black/10 bg-neutral-50 px-4 py-3 text-sm leading-5 text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-red-400 focus:bg-white focus:ring-4 focus:ring-red-500/10 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-red-500/70 dark:focus:bg-zinc-900"
                       />
                     </label>
                   </div>
                 </div>
               </div>
 
-              {/* Footer con Sumatorias */}
-              <div className="shrink-0 border-t border-black/5 dark:border-zinc-800 bg-white dark:bg-neutral-900 px-4 py-3 sm:px-6 flex flex-row items-center gap-2 sm:gap-3">
-                {/* Selector de Cantidad */}
-                {!customizingGift && <div className="flex shrink-0 items-center rounded-2xl border border-black/5 dark:border-zinc-800 bg-neutral-50 dark:bg-neutral-950 px-1 py-1 shadow-sm">
+              {/* Footer con cantidad, acción y total */}
+              <div className="shrink-0 border-t border-black/5 bg-white/95 px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl dark:border-zinc-800 dark:bg-neutral-900/95 sm:px-6 sm:pb-4 sm:pt-4">
+                {(isMissingRequired || invalidWeight) && (
+                  <p id="customize-action-hint" role="status" className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold leading-4 text-amber-800 dark:text-amber-200">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+                    {invalidWeight
+                      ? 'Ingresa un peso válido para continuar.'
+                      : firstMissingGroup
+                        ? `Elige ${missingCount} ${missingCount === 1 ? 'opción' : 'opciones'} de ${firstMissingGroup.name} para continuar.`
+                        : 'Completa las opciones obligatorias para continuar.'}
+                  </p>
+                )}
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  {/* Selector de Cantidad */}
+                  {!customizingGift && (
+                    <div className="flex shrink-0 items-center rounded-2xl border border-black/10 bg-neutral-100 p-1 dark:border-zinc-800 dark:bg-zinc-950">
+                      <button
+                        type="button"
+                        onClick={() => setCustomizingQuantity(q => Math.max(1, q - 1))}
+                        aria-label="Disminuir cantidad"
+                        className="flex h-10 w-10 items-center justify-center rounded-xl text-lg font-bold text-neutral-700 transition hover:bg-white active:scale-95 disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-zinc-800"
+                      >
+                        −
+                      </button>
+                      <span className="min-w-8 text-center text-sm font-extrabold tabular-nums text-neutral-950 dark:text-white">
+                        {customizingQuantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomizingQuantity(q => Math.max(1, Math.min(q + 1, getProductAvailability(customizingProduct).tracked ? getProductAvailability(customizingProduct).maxQty : q + 1)))}
+                        aria-label="Aumentar cantidad"
+                        disabled={getProductAvailability(customizingProduct).tracked && customizingQuantity >= getProductAvailability(customizingProduct).maxQty}
+                        className="flex h-10 w-10 items-center justify-center rounded-xl text-lg font-bold text-neutral-700 transition hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-zinc-800"
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setCustomizingQuantity(q => Math.max(1, q - 1))}
-                    aria-label="Disminuir cantidad"
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-lg text-neutral-700 dark:text-neutral-300 transition hover:bg-neutral-200 dark:hover:bg-neutral-800"
+                    disabled={isMissingRequired || invalidWeight}
+                    onClick={addCustomizedItemToCart}
+                    aria-describedby={isMissingRequired || invalidWeight ? 'customize-action-hint' : undefined}
+                    className={`flex min-h-12 min-w-0 flex-1 items-center justify-between gap-2 rounded-2xl px-4 py-3 text-sm font-extrabold transition duration-200 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500 disabled:shadow-none dark:focus-visible:ring-offset-neutral-900 dark:disabled:bg-zinc-800 dark:disabled:text-neutral-500 ${
+                      isMissingRequired || invalidWeight
+                        ? ''
+                        : 'bg-[#bb0a0e] text-white shadow-[0_10px_24px_-10px_rgba(187,10,14,0.85)] hover:bg-[#a2080c] dark:bg-red-600 dark:hover:bg-red-500'
+                    }`}
                   >
-                    -
+                    <span className="truncate">
+                      {invalidWeight
+                        ? 'Revisa el peso'
+                        : customizingGift
+                          ? 'Confirmar regalo'
+                          : customizingQuantity > 1
+                            ? `Agregar ${customizingQuantity}`
+                            : 'Agregar'}
+                    </span>
+                    {!isMissingRequired && !invalidWeight && (
+                      <span className={`shrink-0 rounded-xl px-2.5 py-1 text-[13px] font-black tabular-nums ${
+                        customizingGift
+                          ? 'bg-black/5 text-neutral-700 dark:bg-white/10 dark:text-white'
+                          : 'bg-white/20 text-white'
+                      }`}>
+                        {customizingGift && totalItemPrice <= 0 ? 'Sin costo' : formatCurrency(totalItemPrice)}
+                      </span>
+                    )}
                   </button>
-                  <span className="min-w-[2rem] text-center text-sm font-semibold text-neutral-950 dark:text-white">
-                    {customizingQuantity}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setCustomizingQuantity(q => Math.max(1, Math.min(q + 1, getProductAvailability(customizingProduct).tracked ? getProductAvailability(customizingProduct).maxQty : q + 1)))}
-                    aria-label="Aumentar cantidad"
-                    disabled={getProductAvailability(customizingProduct).tracked && customizingQuantity >= getProductAvailability(customizingProduct).maxQty}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-lg text-neutral-700 dark:text-neutral-300 transition hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    +
-                  </button>
-                </div>}
-
-                {/* Botón de Confirmación */}
-                {(() => {
-                  const isWeightProduct = customizingProduct.sellBy === 'WEIGHT';
-                  const invalidWeight = isWeightProduct && !isValidWeightInput(weightInput, weightUnit, customizingProduct.minWeightG || 100, customizingProduct.maxWeightG || 5000);
-                  const basePrice = isWeightProduct
-                    ? (customizingProduct.unitPrice || 0) * customizingWeight / 1000
-                    : (customizingProduct.discountPrice ? toMoney(customizingProduct.discountPrice) : toMoney(customizingProduct.price));
-                  const selectedOptions = Object.values(selectedOptionsForProduct).flatMap(o => o);
-                  const extraPrice = customizingGift ? giftExtrasCents(selectedOptions) / 100 : selectedOptions.reduce((s, o) => s + toMoney(o.price), 0);
-                  const totalItemPrice = customizingGift ? extraPrice : (basePrice + extraPrice) * customizingQuantity;
-
-                  const isMissingRequired = (customizingProduct.optionGroups || []).some((group: any) => {
-                    const selected = selectedOptionsForProduct[group.id] || [];
-                    return selected.length < group.minSelection || selected.length > group.maxSelection;
-                  });
-
-                  return (
-                    <button
-                      type="button"
-                      disabled={isMissingRequired || invalidWeight}
-                      onClick={addCustomizedItemToCart}
-                      className="min-w-0 flex-1 rounded-2xl bg-red-700 text-white text-sm font-bold min-h-12 py-3 px-3 sm:px-4 shadow-sm transition duration-200 flex items-center justify-between gap-2 disabled:bg-neutral-200 disabled:text-neutral-600 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-400 disabled:cursor-not-allowed active:scale-[0.98]"
-                    >
-                      <span>{invalidWeight ? 'Revisa el peso' : isMissingRequired ? 'Elige las opciones obligatorias' : customizingGift ? 'Confirmar regalo · extras' : 'Agregar al carrito'}</span>
-                      {!isMissingRequired && !invalidWeight && (
-                        <span className="bg-white/10 dark:bg-black/10 px-3 py-1 rounded-lg text-sm font-semibold">
-                          {formatCurrency(totalItemPrice)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })()}
+                </div>
               </div>
 
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Modal de límite de peso */}
         {weightLimitWarning && customizingProduct && (() => {
