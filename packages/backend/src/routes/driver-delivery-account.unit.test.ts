@@ -124,7 +124,7 @@ describe('API de reparto por cuenta', () => {
       tag: 'delivery-assignment-order',
       requireInteraction: true,
       nativeRing: false,
-      data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto' },
+      data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto/' },
     }));
     await app.inject(request);
     expect(sendPushNotification).toHaveBeenCalledTimes(1);
@@ -184,7 +184,7 @@ describe('API de reparto por cuenta', () => {
         tag: 'delivery-assignment-order',
         requireInteraction: true,
         nativeRing: false,
-        data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto' },
+        data: { orderId: 'order', event: 'delivery:assigned', url: '/reparto/' },
       }));
     } finally {
       delete process.env.WINGSLAB_DRIVER_DELIVERY_REASSIGN_LAB;

@@ -21,7 +21,7 @@ export function assertOrigin(value: string | undefined, role: string, profile: '
 
 /** Strict public origin validation for explicitly configured remote deployments. */
 export function assertDeploymentOrigin(value: string | undefined, role: string, socket = false): string {
-  if (!['backend', 'customer', 'restaurant'].includes(role)) {
+  if (!['backend', 'customer', 'restaurant', 'driver'].includes(role)) {
     throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
   }
   let url: URL;

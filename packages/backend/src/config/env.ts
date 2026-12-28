@@ -86,7 +86,7 @@ function railwayConnection(value: string | undefined, kind: 'postgres' | 'redis'
   return { url: url.toString(), name, user };
 }
 
-function httpsOrigin(value: string | undefined, role: 'customer' | 'restaurant'): string {
+function httpsOrigin(value: string | undefined, role: 'customer' | 'restaurant' | 'driver'): string {
   return assertDeploymentOrigin(value, role);
 }
 
@@ -110,7 +110,10 @@ function parseRailwayConfiguration(env: Record<string, string | undefined>): Bac
   const redis = railwayConnection(env.WINGSLAB_REDIS_URL, 'redis');
   const customerWebUrl = httpsOrigin(env.WINGSLAB_CUSTOMER_WEB_URL, 'customer');
   const restaurantPanelUrl = httpsOrigin(env.WINGSLAB_RESTAURANT_PANEL_URL, 'restaurant');
-  const driverAppUrl = httpsOrigin(env.WINGSLAB_DRIVER_APP_URL || env.WINGSLAB_CUSTOMER_WEB_URL, 'customer');
+  // La PWA de reparto debe tener un origen propio para no ser capturada por el
+  // alcance `/` de la PWA del comensal. En Railway puede servirse desde el mismo
+  // host del API (proxy interno) o desde otro origen HTTPS explícito.
+  const driverAppUrl = httpsOrigin(env.WINGSLAB_DRIVER_APP_URL || env.WINGSLAB_CUSTOMER_WEB_URL, 'driver');
   const corsOrigins = (env.WINGSLAB_CORS_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean);
   const requiredCors = [customerWebUrl, restaurantPanelUrl];
   if (new Set(corsOrigins).size !== corsOrigins.length ||
@@ -118,9 +121,6 @@ function parseRailwayConfiguration(env: Record<string, string | undefined>): Bac
       requiredCors.some((origin) => !corsOrigins.includes(origin)) ||
       corsOrigins.some((origin) => assertDeploymentOrigin(origin, 'customer') !== origin)) {
     throw new Error('[WingsLab] WINGSLAB_CORS_ORIGINS must exactly list the HTTPS customer and restaurant origins.');
-  }
-  if (driverAppUrl !== customerWebUrl) {
-    throw new Error('[WingsLab] The driver PWA currently shares the customer web origin.');
   }
   const port = Number(env.PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -229,7 +229,9 @@ export function parseBackendConfiguration(env: Record<string, string | undefined
     corsOrigins: Object.freeze([]),
     customerWebUrl: assertOrigin('http://127.0.0.1:3103', 'customer'),
     restaurantPanelUrl: assertOrigin('http://127.0.0.1:3102', 'restaurant'),
-    driverAppUrl: assertOrigin('http://127.0.0.1:3104', 'driver'),
+    driverAppUrl: env.WINGSLAB_DRIVER_APP_URL
+      ? assertOrigin(env.WINGSLAB_DRIVER_APP_URL, 'driver')
+      : assertOrigin('http://127.0.0.1:3103', 'customer'),
     deliveryQrOrigin: parseDeliveryQrOrigin(env.WINGSLAB_DELIVERY_QR_ORIGIN),
     firebaseAuth: firebaseAuthValues.every(Boolean)
       ? Object.freeze({ projectId: firebaseProjectId, clientEmail: firebaseClientEmail, privateKey: firebasePrivateKey })

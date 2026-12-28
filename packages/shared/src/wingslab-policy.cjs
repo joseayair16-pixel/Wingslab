@@ -23,7 +23,7 @@ function assertOrigin(value, role, profile = 'host') {
 
 /** @param {string | undefined} value @param {string} role @param {boolean} [socket] */
 function assertDeploymentOrigin(value, role, socket = false) {
-  if (!['backend', 'customer', 'restaurant'].includes(role)) {
+  if (!['backend', 'customer', 'restaurant', 'driver'].includes(role)) {
     throw new Error(`[WingsLab] Unapproved deployment origin: ${role}`);
   }
   let url;

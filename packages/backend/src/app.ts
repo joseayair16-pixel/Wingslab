@@ -18,6 +18,7 @@ import { prisma } from './config/database';
 import { getRedis } from './config/redis';
 import { errorHandler } from './middleware/error.handler';
 import { setupRoutes } from './routes';
+import { registerDriverWebRoutes } from './routes/driver-web.routes';
 import { registerSingleRestaurantBoundary } from './middleware/single-restaurant';
 import { setupSocketIO } from './services/socket.service';
 import { verifySocketAccountSession } from './services/account-session.service';
@@ -114,6 +115,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     // Dev proxies (Next rewrites) reuse pooled sockets; an abrupt reset makes
     // the next request fail with ECONNRESET/500 even though the backend is up.
     forceCloseConnections: false,
+    // La app de reparto en su propio origen llama a `/api/...`; el backend
+    // expone sus rutas en la raíz, igual que el rewrite de Next en Amplify.
+    rewriteUrl: (req) => {
+      const url = req.url || '/';
+      if (url === '/api' || url.startsWith('/api?')) return `/${url.slice(4)}`;
+      return url.startsWith('/api/') ? url.slice(4) : url;
+    },
     // Local runtime trusts only the fixed edge relay. Railway trusts exactly
     // the single ingress hop; do not expose the service port outside Railway's
     // proxy, or a client could spoof X-Forwarded-For and evade rate limits.
@@ -372,6 +380,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       uptime: process.uptime(),
     });
   });
+
+  registerDriverWebRoutes(fastify);
 
   return fastify;
 }

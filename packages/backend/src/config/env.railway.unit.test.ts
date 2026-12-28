@@ -43,6 +43,19 @@ test('Railway staging configuration is explicit, private, and accepts only the t
   expect(new URL(config.databaseUrl).searchParams.get('connection_limit')).toBe('5');
 });
 
+test('Railway accepts a dedicated HTTPS driver origin to isolate the driver PWA', () => {
+  const config = parseBackendConfiguration({
+    ...railwayValues(),
+    WINGSLAB_DRIVER_APP_URL: 'https://api.example.com',
+  });
+  expect(config.driverAppUrl).toBe('https://api.example.com');
+  expect(config.customerWebUrl).toBe('https://customer.example.com');
+  expect(() => parseBackendConfiguration({
+    ...railwayValues(),
+    WINGSLAB_DRIVER_APP_URL: 'http://api.example.com',
+  })).toThrow();
+});
+
 test('Railway PostgreSQL pool limit is configurable within the safe bound', () => {
   const values = railwayValues();
   values.WINGSLAB_DATABASE_POOL_SIZE = '3';

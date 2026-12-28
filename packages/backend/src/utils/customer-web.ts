@@ -17,8 +17,19 @@ export function getCustomerWebUrl(): string {
   return getWingslabCustomerUrl();
 }
 
+/**
+ * Origen de la PWA de reparto. Debe ser distinto del origen del comensal para
+ * que Android no abra la PWA del comensal al tocar un enlace `/reparto/...`.
+ * Si no se configuró un origen propio, conserva el comportamiento histórico.
+ */
+export function getDriverAppUrl(): string {
+  const configured = (process.env.DRIVER_APP_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  return getCustomerWebUrl();
+}
+
 /** URL pública de entrega que codifica el QR de reparto (token de un solo uso). */
 export function buildCustomerDeliveryUrl(token: string): string {
-  const base = getCustomerWebUrl();
+  const base = getDriverAppUrl();
   return `${base}/reparto/ver/${encodeURIComponent(token)}`;
 }
