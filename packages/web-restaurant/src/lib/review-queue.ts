@@ -16,3 +16,14 @@ export function reviewQueueIds(queue: ReviewQueueInfo | null | undefined, orders
     .sort((a, b) => a.reviewQueue!.position! - b.reviewQueue!.position!);
   return [head.id, ...waiting.map(order => order.id)];
 }
+
+/** Evita re-renders y desmontajes innecesarios del modal cuando la cola no cambió. */
+export function sameReviewQueue(current: readonly string[], next: readonly string[]): boolean {
+  return current.length === next.length && current.every((id, index) => id === next[index]);
+}
+
+/** Retira solo el pedido resuelto; conserva el orden y la referencia del resto de la cola. */
+export function withoutReviewQueueOrder(current: string[], orderId: string): string[] {
+  if (!current.includes(orderId)) return current;
+  return current.filter((id) => id !== orderId);
+}

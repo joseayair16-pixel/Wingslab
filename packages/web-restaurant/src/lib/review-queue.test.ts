@@ -1,4 +1,4 @@
-import { reviewQueueIds, type ReviewQueueOrder } from './review-queue';
+import { reviewQueueIds, sameReviewQueue, withoutReviewQueueOrder, type ReviewQueueOrder } from './review-queue';
 
 const order = (id: string, queued: boolean | null, eligible: boolean | null, position: number | null, status = 'PENDING'): ReviewQueueOrder =>
   ({ id, status, reviewQueue: { queued, eligible, position } });
@@ -29,5 +29,22 @@ describe('authoritative review queue', () => {
     expect(reviewQueueIds({ available: true, headOrderId: 'normal' }, before)).toEqual(['normal']);
     const after = [order('scheduled', true, true, 1), order('normal', true, false, 2)];
     expect(reviewQueueIds({ available: true, headOrderId: 'scheduled' }, after)).toEqual(['scheduled', 'normal']);
+  });
+
+  it('keeps queue identity when the authoritative snapshot has the same order', () => {
+    expect(sameReviewQueue(['a', 'b'], ['a', 'b'])).toBe(true);
+    expect(sameReviewQueue([], [])).toBe(true);
+    expect(sameReviewQueue(['a', 'b'], ['b', 'a'])).toBe(false);
+    expect(sameReviewQueue(['a'], ['a', 'b'])).toBe(false);
+  });
+
+  it('avanza A -> B -> C sin perder ni reordenar los pedidos restantes', () => {
+    const queue = ['A', 'B', 'C'];
+    const afterA = withoutReviewQueueOrder(queue, 'A');
+    expect(afterA).toEqual(['B', 'C']);
+    const afterB = withoutReviewQueueOrder(afterA, 'B');
+    expect(afterB).toEqual(['C']);
+    expect(withoutReviewQueueOrder(afterB, 'C')).toEqual([]);
+    expect(withoutReviewQueueOrder(queue, 'missing')).toBe(queue);
   });
 });

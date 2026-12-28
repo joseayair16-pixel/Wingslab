@@ -4,7 +4,7 @@ import { getWingslabApiUrl, getWingslabSocketUrl, getWingslabCustomerUrl, wingsl
   restaurantOrderTargetStatus, CATEGORY_ICON_LIBRARY, CATEGORY_ICON_GROUPS, filterCategoryIcons } from '@sadel/shared';
 import { createOrderSyncGate, createOrderActionFlight, mergeConfirmedOrder, reconcileOrders } from '../lib/order-sync';
 import { OrderHistory } from '../components/sections/OrderHistory';
-import { reviewQueueIds, type ReviewQueueInfo } from '../lib/review-queue';
+import { reviewQueueIds, sameReviewQueue, withoutReviewQueueOrder, type ReviewQueueInfo } from '../lib/review-queue';
 import { scheduledPanelReviewMessage, type ScheduledPanelReview } from '../lib/scheduled-panel-review';
 import {
   mexicoCityDateInputValue,
@@ -2928,7 +2928,8 @@ function LegacyHome({ v2, v2Login }: {
           }
           if (ordersSyncGateRef.current.current(ordersTicket)) {
             setOrders(current => reconcileOrders(current, data.data));
-            setIncomingOrderQueue(reviewQueueIds(data.reviewQueue, data.data));
+            const nextQueue = reviewQueueIds(data.reviewQueue, data.data);
+            setIncomingOrderQueue(current => sameReviewQueue(current, nextQueue) ? current : nextQueue);
             data.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
             setOrderSyncError('');
           }
@@ -3032,7 +3033,6 @@ function LegacyHome({ v2, v2Login }: {
       setProfile(null);
       setProfileLoadState('error');
       if (dashboardOrdersFailed && ordersSyncGateRef.current.current(ordersTicket)) {
-        setIncomingOrderQueue([]);
         setOrderSyncError('No se pudieron sincronizar los pedidos. Se conservan los últimos datos confirmados.');
       }
       setProducts([]);
@@ -3075,7 +3075,8 @@ function LegacyHome({ v2, v2Login }: {
         if (!ordersData.success || !Array.isArray(ordersData.data)) throw new Error('Respuesta de pedidos no válida.');
         if (!ordersSyncGateRef.current.current(ticket)) return false;
         setOrders(current => ordersSyncGateRef.current.current(ticket) ? reconcileOrders(current, ordersData.data) : current);
-        setIncomingOrderQueue(reviewQueueIds(ordersData.reviewQueue, ordersData.data));
+        const nextQueue = reviewQueueIds(ordersData.reviewQueue, ordersData.data);
+        setIncomingOrderQueue(current => sameReviewQueue(current, nextQueue) ? current : nextQueue);
         ordersData.data.forEach(order => uncertainOrderIdsRef.current.delete(order.id));
         setOrderSyncError('');
         const arrived: Record<string, true> = {};
@@ -3084,7 +3085,8 @@ function LegacyHome({ v2, v2Login }: {
         return true;
       } catch (requestError) {
         if (ordersSyncGateRef.current.current(ticket)) {
-          setIncomingOrderQueue([]);
+          // Conservar la cola confirmada mientras se reintenta: vaciarla aquí
+          // desmontaba el modal de pedido entrante y producía un flash visual.
           const reason = getRequestErrorMessage(requestError, 'No hubo respuesta del servidor.');
           setOrderSyncError(`No se pudieron sincronizar los pedidos: ${reason} Se muestran los últimos datos confirmados. Intentaremos actualizar de nuevo automáticamente.`);
         }
@@ -3312,7 +3314,9 @@ function LegacyHome({ v2, v2Login }: {
   loadOrdersOnlyCurrentRef.current = loadOrdersOnly;
   const refreshReviewQueueAfterEvent = async () => {
     ordersSyncGateRef.current.invalidate();
-    setIncomingOrderQueue([]);
+    // No vaciar incomingOrderQueue antes de consultar: el modal debe permanecer
+    // montado mientras llega la respuesta autoritativa. Vaciar la cola aquí
+    // desmontaba y remontaba el modal en cada evento/reconexión (flashazo).
     // Un GET iniciado antes del evento puede traer una instantánea anterior.
     const inFlight = ordersLoadFlightRef.current || ordersRequestFlightRef.current;
     if (inFlight) await inFlight.catch(() => undefined);
@@ -3860,7 +3864,6 @@ function LegacyHome({ v2, v2Login }: {
 
     if (actionKey === 'accept' || actionKey === 'reject') {
       ordersSyncGateRef.current.invalidate();
-      setIncomingOrderQueue([]);
     }
 
     // Optimistic UI: al solicitar apoyo, el panel de "esperando respuesta" debe
@@ -3934,6 +3937,9 @@ function LegacyHome({ v2, v2Login }: {
       if (actionKey === 'accept') {
         setAcceptancePromptOrderId(null);
       }
+      if (actionKey === 'accept' || actionKey === 'reject') {
+        setIncomingOrderQueue(current => withoutReviewQueueOrder(current, orderId));
+      }
 
       setAuthMessage(
         actionKey === 'reject'
@@ -3994,6 +4000,11 @@ function LegacyHome({ v2, v2Login }: {
         throw new Error('La respuesta no confirmó el estado esperado. Consulta el pedido antes de reintentar.');
       }
       ordersSyncGateRef.current.invalidate();
+      if (actionKey === 'accept' || actionKey === 'reject') {
+        // Liberar solo este pedido de forma optimista: el siguiente ya conocido
+        // aparece de inmediato sin vaciar la cola ni mostrar un hueco.
+        setIncomingOrderQueue(current => withoutReviewQueueOrder(current, orderId));
+      }
       setOrders(current => current.map(order => order.id === orderId ? mergeConfirmedOrder(order, res.data) : order));
       if (actionKey === 'accept' && profile?.enableTicketPrinting) {
         const existing = ordersRef.current.find(order => order.id === orderId);
@@ -4073,6 +4084,9 @@ function LegacyHome({ v2, v2Login }: {
           ordersSyncGateRef.current.invalidate();
           setOrders(current => current.map(order => order.id === orderId ? mergeConfirmedOrder(order, verified) : order));
           if (expected && expected.includes(currentStatus || '')) {
+            if (actionKey === 'accept' || actionKey === 'reject') {
+              setIncomingOrderQueue(current => withoutReviewQueueOrder(current, orderId));
+            }
             uncertainOrderIdsRef.current.delete(orderId);
             await loadOrdersOnly();
             if (!isSessionCurrent()) return;
