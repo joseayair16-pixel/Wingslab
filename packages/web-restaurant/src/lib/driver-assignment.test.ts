@@ -1,4 +1,4 @@
-import { assignmentLabel, canAssignDriver, canReassignDriver, parseAssignableDrivers, parseAssignments, readReassignCapability, reassignCapabilityConfirmed, reassignConfirmed, releaseConfirmed, type AssignmentState } from './driver-assignment';
+import { assignmentLabel, canAssignDriver, canReassignDriver, deliveryQrAvailability, parseAssignableDrivers, parseAssignments, readReassignCapability, reassignCapabilityConfirmed, reassignConfirmed, releaseConfirmed, type AssignmentState } from './driver-assignment';
 
 test('release requiere acuse válido y actualización sin asignación; una ausencia aislada no confirma', () => {
   const receipt = { success: true, data: { orderId: 'order' } };
@@ -94,5 +94,43 @@ describe('repartidores seleccionables', () => {
       expect(() => parseAssignableDrivers({ success: true, data })).toThrow();
     }
     expect(() => parseAssignableDrivers({ success: false, data: [] })).toThrow();
+  });
+});
+
+describe('disponibilidad y motivo del código QR', () => {
+  const empty: AssignmentState = { state: 'ready', assignments: {} };
+  const base = { id: 'order', status: 'READY', fulfillmentType: 'DELIVERY' };
+
+  it('oculta el QR mientras el pedido no está listo y explica el siguiente paso', () => {
+    const result = deliveryQrAvailability({ order: { ...base, status: 'PREPARING' }, state: empty });
+    expect(result.available).toBe(false);
+    expect(result.showOption).toBe(false);
+    expect(result.reason).toContain('listo');
+  });
+
+  it('habilita el QR solo cuando el pedido está listo, sin repartidor y con asignaciones cargadas', () => {
+    expect(deliveryQrAvailability({ order: base, state: empty })).toEqual({ available: true, showOption: true, reason: null });
+    expect(deliveryQrAvailability({ order: { ...base, driverId: 'driver' }, state: empty }).showOption).toBe(false);
+    expect(deliveryQrAvailability({ order: { ...base, status: 'PREPARING' }, state: { state: 'loading' } }).showOption).toBe(false);
+  });
+
+  it('deja visible el botón con motivo mientras carga o falla la consulta de asignaciones', () => {
+    const loading = deliveryQrAvailability({ order: base, state: { state: 'loading' } });
+    expect(loading.available).toBe(false);
+    expect(loading.showOption).toBe(true);
+    expect(loading.reason).toContain('Actualizando');
+    const failed = deliveryQrAvailability({ order: base, state: { state: 'error' } });
+    expect(failed.showOption).toBe(true);
+    expect(failed.reason).toContain('No se pudieron');
+    const ticketLoading = deliveryQrAvailability({ order: base, state: empty, ticketState: 'loading' });
+    expect(ticketLoading.showOption).toBe(true);
+    expect(ticketLoading.reason).toContain('Actualizando');
+  });
+
+  it('explica cuando ya hay repartidor, es entrega de apoyo o no es a domicilio', () => {
+    expect(deliveryQrAvailability({ order: { ...base, driverId: 'driver' }, state: empty }).reason).toContain('repartidor asignado');
+    expect(deliveryQrAvailability({ order: base, state: empty, ticketAssignment: { orderId: 'order' } }).reason).toContain('repartidor asignado');
+    expect(deliveryQrAvailability({ order: { ...base, supportRestaurantId: 'support' }, state: empty }).reason).toContain('apoyo');
+    expect(deliveryQrAvailability({ order: { ...base, fulfillmentType: 'PICKUP' }, state: empty }).reason).toContain('domicilio');
   });
 });

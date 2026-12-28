@@ -9,7 +9,7 @@ import { AssignDriver } from './AssignDriver';
 import { DeliveryAssignmentChoice } from '../DeliveryAssignmentChoice';
 import { ReassignDriver } from './ReassignDriver';
 import { ReleaseDriver } from './ReleaseDriver';
-import { assignmentLabel, canAssignDriver, canReassignDriver, parseAssignments, type AssignmentState, type DeliveryAssignment } from '../../lib/driver-assignment';
+import { assignmentLabel, canAssignDriver, canReassignDriver, deliveryQrAvailability, parseAssignments, type AssignmentState, type DeliveryAssignment } from '../../lib/driver-assignment';
 import { useReassignCapability } from '../../lib/use-reassign-capability';
 
 function incrementRef(ref: { current: number }): void {
@@ -131,6 +131,9 @@ export const DashboardSection = React.memo(function DashboardSection({
   }, [loadAssignments, profile?.hasOwnDelivery, assignOrderId, choiceOrderId, reassign, release]);
   const assignOrder = orders.find(order => order.id === assignOrderId);
   const choiceOrder = orders.find(order => order.id === choiceOrderId);
+  const choiceQr = choiceOrder
+    ? deliveryQrAvailability({ order: choiceOrder, state: assignments, uncertain: uncertainAssignments[choiceOrder.id] })
+    : null;
   const reassignOrder = orders.find(order => order.id === reassign?.orderId);
   const releaseOrder = orders.find(order => order.id === release?.orderId);
   const mexicoToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(kitchenClockNow));
@@ -209,9 +212,11 @@ export const DashboardSection = React.memo(function DashboardSection({
         </>}
       </section>
       {choiceOrder && <DeliveryAssignmentChoice onClose={() => { if (!checkingQr && !qrBusy) setChoiceOrderId(null); }} qrBusy={checkingQr || qrBusy}
-        qrAvailable={choiceOrder.status === 'READY' && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])}
+        qrAvailable={choiceQr?.available ?? false}
+        showQrOption={choiceQr?.showOption ?? false}
+        qrUnavailableReason={choiceQr?.reason ?? null}
         onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
-        onGenerateQr={() => { if (qrFlight.current || choiceOrder.status !== 'READY' || !canAssignDriver(choiceOrder, assignments, uncertainAssignments[choiceOrder.id])) return; qrFlight.current = true; setCheckingQr(true); void (async () => {
+        onGenerateQr={() => { if (qrFlight.current || !choiceQr?.available) return; qrFlight.current = true; setCheckingQr(true); void (async () => {
           const epoch = choiceEpoch.current;
           try {
             const [data, updated] = await Promise.all([loadAssignments(), onRefreshOrders()]);

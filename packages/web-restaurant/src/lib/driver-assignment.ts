@@ -77,6 +77,62 @@ export function canAssignDriver(order: { id: string; status: string; fulfillment
     !order.driverId && !order.driver && !order.supportRestaurantId;
 }
 
+export type DeliveryQrAvailability = {
+  available: boolean;
+  showOption: boolean;
+  reason: string | null;
+};
+
+/**
+ * Explica al operador por qué el QR está disponible o no, sin mostrar un botón
+ * desactivado sin contexto. Si el pedido todavía no está listo, oculta la opción
+ * y guía al siguiente paso; si falta una consulta, la deja visible con el motivo.
+ */
+export function deliveryQrAvailability({
+  order,
+  state,
+  uncertain = false,
+  ticketState,
+  ticketAssignment,
+}: {
+  order: { id: string; status: string; fulfillmentType?: string; driverId?: string | null; driver?: unknown; supportRestaurantId?: string | null };
+  state: AssignmentState;
+  uncertain?: boolean;
+  ticketState?: 'loading' | 'error' | 'ready';
+  ticketAssignment?: unknown;
+}): DeliveryQrAvailability {
+  if (order.fulfillmentType !== 'DELIVERY') {
+    return { available: false, showOption: false, reason: 'El código QR solo aplica a pedidos a domicilio.' };
+  }
+  if (order.supportRestaurantId) {
+    return { available: false, showOption: false, reason: 'Este pedido pertenece a una entrega de apoyo.' };
+  }
+  if (order.status !== 'READY') {
+    return {
+      available: false,
+      showOption: false,
+      reason: order.status === 'PREPARING'
+        ? 'Primero marca el pedido como listo para habilitar el código QR.'
+        : 'El código QR estará disponible cuando el pedido esté listo.',
+    };
+  }
+  const alreadyAssigned = Boolean(order.driverId || order.driver || ticketAssignment) ||
+    (state.state === 'ready' && Boolean(state.assignments[order.id]));
+  if (alreadyAssigned) {
+    return { available: false, showOption: false, reason: 'Este pedido ya tiene un repartidor asignado.' };
+  }
+  if (ticketState === 'loading' || state.state === 'loading') {
+    return { available: false, showOption: true, reason: 'Actualizando asignaciones de reparto…' };
+  }
+  if (ticketState === 'error' || state.state === 'error') {
+    return { available: false, showOption: true, reason: 'No se pudieron consultar las asignaciones. Cierra y vuelve a intentar.' };
+  }
+  if (uncertain) {
+    return { available: false, showOption: true, reason: 'La asignación está pendiente de confirmar. Actualiza los pedidos antes de generar el QR.' };
+  }
+  return { available: true, showOption: true, reason: null };
+}
+
 export function assignmentLabel(order: { id: string; driver?: { user?: { name?: string } } | null; deliveredByRestaurant?: boolean }, state: AssignmentState, uncertain = false): string | null {
   if (uncertain) return 'Asignación no confirmada; consulta al equipo de reparto antes de volver a intentar.';
   if (state.state !== 'ready') return null;

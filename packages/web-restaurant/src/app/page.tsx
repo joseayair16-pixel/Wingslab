@@ -19,7 +19,7 @@ import { CategoryIcon } from '../components/CategoryIcon';
 import { IncomingRouteDistance } from '../components/IncomingRouteDistance';
 import { TicketDeliveryAssignment, useTicketDeliveryAssignment } from '../components/TicketDeliveryAssignment';
 import { useOrderAssignments } from '../lib/use-order-assignments';
-import { canAssignDriver, canReassignDriver, type DeliveryAssignment } from '../lib/driver-assignment';
+import { canAssignDriver, canReassignDriver, deliveryQrAvailability, type DeliveryAssignment } from '../lib/driver-assignment';
 import { useReassignCapability } from '../lib/use-reassign-capability';
 import { ReassignDriver } from '../components/sections/ReassignDriver';
 import { ReleaseDriver } from '../components/sections/ReleaseDriver';
@@ -11944,6 +11944,13 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
     || visibleOrders.find((order: OrderItem) => order.id === rejectPromptOrderId)
     || (selectedOrderForTicket?.id === rejectPromptOrderId ? selectedOrderForTicket : null);
   const { uncertainAssignments, setUncertainAssignments, onGenerateAssignmentQr, onRefreshAssignmentOrders } = props;
+  const choiceQr = choiceOrder ? deliveryQrAvailability({
+    order: choiceOrder,
+    state: orderAssignments,
+    uncertain: uncertainAssignments[choiceOrder.id],
+    ticketState: assignment.result.state,
+    ticketAssignment: assignment.result.state === 'ready' ? assignment.result.assignment : null,
+  }) : null;
   const [reassign, setReassign] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
   const [release, setRelease] = useState<{ orderId: string; observed: DeliveryAssignment } | null>(null);
   const reassignOrder = periodOrders.find((order: OrderItem) => order.id === reassign?.orderId) || (selectedOrderForTicket?.id === reassign?.orderId ? selectedOrderForTicket : null);
@@ -11956,9 +11963,11 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
   return (
                    <section className="wl-orders" aria-labelledby="orders-title">
                     {choiceOrder && <DeliveryAssignmentChoice qrBusy={checkingQr || Boolean(activeActionKey)} onClose={() => { if (!checkingQr && !activeActionKey) setChoiceOrderId(null); }}
-                      qrAvailable={choiceOrder.status === 'READY' && assignment.result.state === 'ready' && !assignment.result.assignment && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])}
+                      qrAvailable={choiceQr?.available ?? false}
+                      showQrOption={choiceQr?.showOption ?? false}
+                      qrUnavailableReason={choiceQr?.reason ?? null}
                       onChooseDriver={() => { if (!qrFlight.current && canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) { setChoiceOrderId(null); setAssignOrderId(choiceOrder.id); } }}
-                      onGenerateQr={() => { if (qrFlight.current || choiceOrder.status !== 'READY' || assignment.result.state !== 'ready' || assignment.result.assignment || !canAssignDriver(choiceOrder, orderAssignments, uncertainAssignments[choiceOrder.id])) return;
+                      onGenerateQr={() => { if (qrFlight.current || !choiceQr?.available) return;
                         const isSessionCurrent = captureSessionGuard();
                         if (!isSessionCurrent()) return;
                         qrFlight.current = true; setCheckingQr(true);

@@ -8,6 +8,8 @@ export type DeliveryAssignmentChoiceProps = {
   onGenerateQr: () => void;
   onClose: () => void;
   qrAvailable?: boolean;
+  showQrOption?: boolean;
+  qrUnavailableReason?: string | null;
   qrBusy: boolean;
 };
 
@@ -17,6 +19,8 @@ export function DeliveryAssignmentChoice({
   onGenerateQr,
   onClose,
   qrAvailable = false,
+  showQrOption = true,
+  qrUnavailableReason = null,
   qrBusy,
 }: DeliveryAssignmentChoiceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -50,13 +54,31 @@ export function DeliveryAssignmentChoice({
           <Bike className="h-5 w-5 shrink-0" aria-hidden="true" />
           Elegir repartidor
         </button>
-        <button type="button" onClick={onGenerateQr} disabled={!qrAvailable || qrBusy} className="flex min-h-14 items-center gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-left font-bold text-neutral-900 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700">
-          <QrCode className="h-5 w-5 shrink-0" aria-hidden="true" />
-          {qrBusy ? 'Generando QR…' : 'Generar código QR'}
-        </button>
+        {showQrOption ? (
+          <button type="button" onClick={onGenerateQr} disabled={!qrAvailable || qrBusy} className="flex min-h-14 items-center gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-left font-bold text-neutral-900 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700">
+            <QrCode className="h-5 w-5 shrink-0" aria-hidden="true" />
+            {qrBusy ? 'Generando QR…' : 'Generar código QR'}
+          </button>
+        ) : (
+          <div className="flex items-start gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-neutral-300">
+            <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-neutral-400" aria-hidden="true" />
+            <div>
+              <p className="font-bold text-neutral-800 dark:text-neutral-100">Código QR no disponible todavía</p>
+              <p className="mt-0.5 leading-5">{qrUnavailableReason || 'El QR requiere un pedido listo y sin repartidor asignado.'}</p>
+            </div>
+          </div>
+        )}
       </div>
-      <p className="mt-3 text-sm text-neutral-500 dark:text-zinc-300">El repartidor escanea el QR para recibir la entrega.</p>
-      {!qrAvailable && <p className="mt-1 text-sm text-neutral-500 dark:text-zinc-400">El QR requiere un pedido listo y sin repartidor asignado.</p>}
+      {showQrOption && (
+        <>
+          <p className="mt-3 text-sm text-neutral-500 dark:text-zinc-300">El repartidor escanea el QR para recibir la entrega.</p>
+          {!qrAvailable && (
+            <p role="status" className="mt-1 text-sm text-amber-700 dark:text-amber-300">
+              {qrUnavailableReason || 'El QR requiere un pedido listo y sin repartidor asignado.'}
+            </p>
+          )}
+        </>
+      )}
     </dialog>
   );
 }
