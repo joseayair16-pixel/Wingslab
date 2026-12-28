@@ -5041,15 +5041,15 @@ function triggerHaptic(pattern: number | number[] = 10) {
                     <label htmlFor="customize-notes" className="block">
                       <span className="flex items-center justify-between gap-3 text-[11px] font-extrabold uppercase tracking-[0.12em] text-neutral-500 dark:text-neutral-400">
                         <span>Indicaciones especiales <span className="font-semibold normal-case tracking-normal text-neutral-400 dark:text-neutral-500">(opcional)</span></span>
-                        <span className="text-[10px] font-semibold tabular-nums text-neutral-400 dark:text-neutral-500">{customizingInstructions.length}/300</span>
+                        <span className="text-[10px] font-semibold tabular-nums text-neutral-400 dark:text-neutral-500">{customizingInstructions.length}/50</span>
                       </span>
                       <textarea
                         id="customize-notes"
                         rows={2}
                         value={customizingInstructions}
-                        onChange={(e) => setCustomizingInstructions(e.target.value)}
-                        maxLength={300}
-                        placeholder="Ej. Salsa aparte, sin cebolla, bien tostado..."
+                        onChange={(e) => setCustomizingInstructions(e.target.value.slice(0, 50))}
+                        maxLength={50}
+                        placeholder="Ej. Salsa aparte, sin cebolla..."
                         className="mt-2 w-full resize-none rounded-2xl border border-black/10 bg-neutral-50 px-4 py-3 text-sm leading-5 text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-red-400 focus:bg-white focus:ring-4 focus:ring-red-500/10 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-red-500/70 dark:focus:bg-zinc-900"
                       />
                     </label>
