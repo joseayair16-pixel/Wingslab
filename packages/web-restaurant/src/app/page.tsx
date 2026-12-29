@@ -760,6 +760,18 @@ const orderStatusOptions: Array<{ label: string; value: 'ACTIVE' | 'REJECTED' | 
   { label: 'Rechazados', value: 'REJECTED' },
   { label: 'Cancelados', value: 'CANCELLED' },
 ];
+type OrdersQuickFilter = 'ALL' | 'PREPARING' | 'READY' | 'DELIVERY';
+const orderQuickFilterLabels: Record<Exclude<OrdersQuickFilter, 'ALL'>, string> = {
+  PREPARING: 'Por preparar',
+  READY: 'Listas',
+  DELIVERY: 'En entrega',
+};
+const orderQuickFilterStatuses: Record<Exclude<OrdersQuickFilter, 'ALL'>, readonly string[]> = {
+  PREPARING: ['PENDING', 'CONFIRMED', 'PREPARING'],
+  READY: ['READY'],
+  DELIVERY: ['PICKED_UP', 'IN_TRANSIT'],
+};
+const completedOrderStatuses = ['DELIVERED', 'COMPLETED'] as const;
 
 /**
  * Worker que reenvía un tick cada 3 s para el bucle de alarma web.
@@ -1213,6 +1225,7 @@ function LegacyHome({ v2, v2Login }: {
   const [ordersSearch, setOrdersSearch] = useState('');
   const [ordersFulfillment, setOrdersFulfillment] = useState<'ALL' | 'DELIVERY' | 'PICKUP'>('ALL');
   const [ordersPeriod, setOrdersPeriod] = useState<'today' | 'week' | 'month'>('today');
+  const [ordersQuickFilter, setOrdersQuickFilter] = useState<OrdersQuickFilter>('ALL');
   const [activeActionKey, setActiveActionKey] = useState<string | null>(null);
   const [showLogoutWarningModal, setShowLogoutWarningModal] = useState(false);
   const [logoutCloseError, setLogoutCloseError] = useState('');
@@ -5423,14 +5436,18 @@ function LegacyHome({ v2, v2Login }: {
     ),
     [periodOrders, periodStartKey]
   );
+  const quickFilterStatuses = ordersQuickFilter === 'ALL' ? null : orderQuickFilterStatuses[ordersQuickFilter];
+  const completedStatuses: readonly string[] = completedOrderStatuses;
   const statusOrders =
     selectedStatus === 'ACTIVE'
       ? periodOrders.filter(
           (order) =>
-            !['CANCELLED', 'REJECTED', 'DELIVERED', 'COMPLETED'].includes(order.status)
+            !completedStatuses.includes(order.status) &&
+            !['CANCELLED', 'REJECTED'].includes(order.status) &&
+            (!quickFilterStatuses || quickFilterStatuses.includes(order.status))
         )
       : selectedStatus === 'DELIVERED'
-        ? periodOrders.filter((order) => !order.id.startsWith('mock-order-') && ['DELIVERED', 'COMPLETED'].includes(order.status))
+        ? periodOrders.filter((order) => !order.id.startsWith('mock-order-') && completedStatuses.includes(order.status))
         : periodOrders.filter((order) => !order.id.startsWith('mock-order-') && order.status === selectedStatus);
   const orderSearchTerm = ordersSearch.trim().toLocaleLowerCase();
   const visibleOrders = statusOrders.filter((order) => {
@@ -9266,7 +9283,7 @@ function LegacyHome({ v2, v2Login }: {
 
 
 
-                {activeSection === 'orders' ? <OrdersSection activeActionKey={activeActionKey} apiBase={apiBase} driverArrivedOrders={driverArrivedOrders} driverContactOpen={driverContactOpen} hasCarriedOverActiveOrders={hasCarriedOverActiveOrders} kitchenClockNow={kitchenClockNow} lastFailedAction={lastFailedAction} loading={loading} openAcceptOrderPrompt={openAcceptOrderPrompt} orderModalId={orderModalId} orderSearchTerm={orderSearchTerm} orderSyncError={orderSyncError} ordersFulfillment={ordersFulfillment} ordersPeriod={ordersPeriod} ordersSearch={ordersSearch} periodOrders={periodOrders} profile={profile} profileLoadState={profileLoadState} pushToast={pushToast} refreshOrders={refreshOrders} refreshingOrders={refreshingOrders} retryLastFailedAction={retryLastFailedAction} runOrderAction={runOrderAction} selectedStatus={selectedStatus} sessionUser={sessionUser} setActiveQrCodeData={setActiveQrCodeData} setActiveTicketTab={setActiveTicketTab} setDriverContactOpen={setDriverContactOpen} setEmergencyConfirmed={setEmergencyConfirmed} setEmergencyDeliveryOrderId={setEmergencyDeliveryOrderId} setEmergencyReason={setEmergencyReason} setHandoverPromptOrderId={setHandoverPromptOrderId} selectedOrderForTicket={selectedOrderForTicket} activeTicketTab={activeTicketTab}
+                {activeSection === 'orders' ? <OrdersSection activeActionKey={activeActionKey} apiBase={apiBase} driverArrivedOrders={driverArrivedOrders} driverContactOpen={driverContactOpen} hasCarriedOverActiveOrders={hasCarriedOverActiveOrders} kitchenClockNow={kitchenClockNow} lastFailedAction={lastFailedAction} loading={loading} openAcceptOrderPrompt={openAcceptOrderPrompt} orderModalId={orderModalId} orderSearchTerm={orderSearchTerm} orderSyncError={orderSyncError} ordersFulfillment={ordersFulfillment} ordersPeriod={ordersPeriod} ordersQuickFilter={ordersQuickFilter} ordersSearch={ordersSearch} periodOrders={periodOrders} profile={profile} profileLoadState={profileLoadState} pushToast={pushToast} refreshOrders={refreshOrders} refreshingOrders={refreshingOrders} retryLastFailedAction={retryLastFailedAction} runOrderAction={runOrderAction} selectedStatus={selectedStatus} sessionUser={sessionUser} setActiveQrCodeData={setActiveQrCodeData} setActiveTicketTab={setActiveTicketTab} setDriverContactOpen={setDriverContactOpen} setEmergencyConfirmed={setEmergencyConfirmed} setEmergencyDeliveryOrderId={setEmergencyDeliveryOrderId} setEmergencyReason={setEmergencyReason} setHandoverPromptOrderId={setHandoverPromptOrderId} selectedOrderForTicket={selectedOrderForTicket} activeTicketTab={activeTicketTab}
                   onPrintTicket={handlePrintTicket} isPrintingTicket={isPrintingTicket} captureSessionGuard={captureSessionGuard}
                   uncertainAssignments={uncertainAssignments} setUncertainAssignments={setUncertainAssignments} onGenerateAssignmentQr={generateAssignmentQr}
                   onRefreshAssignmentOrders={async () => {
@@ -9393,7 +9410,7 @@ function LegacyHome({ v2, v2Login }: {
                       </div>
                     )}
                   </div>
-)} onCancelOrder={(order: OrderItem) => { setCancelReason(''); setCancelConfirmOrder(order); }} setOrdersFulfillment={setOrdersFulfillment} setOrdersPeriod={setOrdersPeriod} setOrdersSearch={setOrdersSearch} setPickupConfirmAttemptsLeft={setPickupConfirmAttemptsLeft} setPickupConfirmError={setPickupConfirmError} setPickupConfirmOrderId={setPickupConfirmOrderId} setPickupConfirmPinInput={setPickupConfirmPinInput} setSelectedOrderForEtaExtension={setSelectedOrderForEtaExtension} setSelectedOrderForTicket={setSelectedOrderForTicket} setSelectedStatus={setSelectedStatus} setUnassignConfirmOrderId={setUnassignConfirmOrderId} supportAliadoNamesByOrder={supportAliadoNamesByOrder} supportCountdownNow={supportCountdownNow} supportNotifyByOrder={supportNotifyByOrder} token={token} unreadMessagesMap={unreadMessagesMap} visibleOrders={visibleOrders} /> : null}
+)} onCancelOrder={(order: OrderItem) => { setCancelReason(''); setCancelConfirmOrder(order); }} setOrdersFulfillment={setOrdersFulfillment} setOrdersPeriod={setOrdersPeriod} setOrdersQuickFilter={setOrdersQuickFilter} setOrdersSearch={setOrdersSearch} setPickupConfirmAttemptsLeft={setPickupConfirmAttemptsLeft} setPickupConfirmError={setPickupConfirmError} setPickupConfirmOrderId={setPickupConfirmOrderId} setPickupConfirmPinInput={setPickupConfirmPinInput} setSelectedOrderForEtaExtension={setSelectedOrderForEtaExtension} setSelectedOrderForTicket={setSelectedOrderForTicket} setSelectedStatus={setSelectedStatus} setUnassignConfirmOrderId={setUnassignConfirmOrderId} supportAliadoNamesByOrder={supportAliadoNamesByOrder} supportCountdownNow={supportCountdownNow} supportNotifyByOrder={supportNotifyByOrder} token={token} unreadMessagesMap={unreadMessagesMap} visibleOrders={visibleOrders} /> : null}
 
                 {activeSection === 'store' && loading ? (
                   <div className="flex flex-col items-center justify-center rounded-[32px] border border-black/5 bg-white px-6 py-20 text-center shadow-[0_10px_30px_rgba(15,15,15,0.04)]">
@@ -11926,7 +11943,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
   const authenticatedTransport = useRestaurantAuthenticatedTransport();
   const captureSessionGuard = props.captureSessionGuard as () => () => boolean;
   const { onPrintTicket, isPrintingTicket } = props;
-  const { activeActionKey, apiBase, driverArrivedOrders, driverContactOpen, hasCarriedOverActiveOrders, lastFailedAction, loading, openAcceptOrderPrompt, orderModalId, orderSearchTerm, orderSyncError, ordersFulfillment, ordersPeriod, ordersSearch, periodOrders, profile, profileLoadState, pushToast, refreshOrders, refreshingOrders, retryLastFailedAction, runOrderAction, selectedStatus, sessionUser, setActiveQrCodeData, setActiveTicketTab, setDriverContactOpen, setEmergencyConfirmed, setEmergencyDeliveryOrderId, setEmergencyReason, setHandoverPromptOrderId, selectedOrderForTicket, activeTicketTab, renderTicketChat, onCancelOrder, setOrdersFulfillment, setOrdersPeriod, setOrdersSearch, setPickupConfirmAttemptsLeft, setPickupConfirmError, setPickupConfirmOrderId, setPickupConfirmPinInput, setSelectedOrderForEtaExtension, setSelectedOrderForTicket, setSelectedStatus, setUnassignConfirmOrderId, supportAliadoNamesByOrder, supportCountdownNow, supportNotifyByOrder, token, unreadMessagesMap, visibleOrders } = props;
+  const { activeActionKey, apiBase, driverArrivedOrders, driverContactOpen, hasCarriedOverActiveOrders, lastFailedAction, loading, openAcceptOrderPrompt, orderModalId, orderSearchTerm, orderSyncError, ordersFulfillment, ordersPeriod, ordersQuickFilter, ordersSearch, periodOrders, profile, profileLoadState, pushToast, refreshOrders, refreshingOrders, retryLastFailedAction, runOrderAction, selectedStatus, sessionUser, setActiveQrCodeData, setActiveTicketTab, setDriverContactOpen, setEmergencyConfirmed, setEmergencyDeliveryOrderId, setEmergencyReason, setHandoverPromptOrderId, selectedOrderForTicket, activeTicketTab, renderTicketChat, onCancelOrder, setOrdersFulfillment, setOrdersPeriod, setOrdersQuickFilter, setOrdersSearch, setPickupConfirmAttemptsLeft, setPickupConfirmError, setPickupConfirmOrderId, setPickupConfirmPinInput, setSelectedOrderForEtaExtension, setSelectedOrderForTicket, setSelectedStatus, setUnassignConfirmOrderId, supportAliadoNamesByOrder, supportCountdownNow, supportNotifyByOrder, token, unreadMessagesMap, visibleOrders } = props;
   const kitchenClockNow = useSharedClock();
   const [ordersView, setOrdersView] = useState<'current' | 'history'>('current');
   const assignment = useTicketDeliveryAssignment(apiBase, token, orderModalId ?? null);
@@ -11959,6 +11976,62 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
    useEffect(() => { incrementRef(choiceEpoch); setChoiceOrderId(null); setAssignOrderId(null); return () => { incrementRef(choiceEpoch); }; }, [apiBase, token, profile?.id, ordersView, orderModalId]);
   useEffect(() => { setReassign(null); }, [apiBase, token, profile?.id, ordersView, orderModalId]);
   useEffect(() => { setRelease(null); }, [apiBase, token, profile?.id, ordersView, orderModalId]);
+  const periodLabel = ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes';
+  const quickFilterLabel = ordersQuickFilter === 'ALL' ? null : orderQuickFilterLabels[ordersQuickFilter as Exclude<OrdersQuickFilter, 'ALL'>];
+  const statusFilterLabel = orderStatusOptions.find((option) => option.value === selectedStatus)?.label || 'Activas';
+  const fulfillmentFilterLabel = ordersFulfillment === 'PICKUP' ? 'Para recoger' : ordersFulfillment === 'DELIVERY' ? 'A domicilio' : 'Todos los tipos';
+  const hasListFilters = Boolean(orderSearchTerm) || ordersFulfillment !== 'ALL' || Boolean(quickFilterLabel);
+  const listSummary = [
+    `${visibleOrders.length} ${visibleOrders.length === 1 ? 'pedido' : 'pedidos'}`,
+    `Estado: ${statusFilterLabel}`,
+    ...(quickFilterLabel ? [`Vista: ${quickFilterLabel}`] : []),
+    ...(ordersFulfillment !== 'ALL' ? [`Tipo: ${fulfillmentFilterLabel}`] : []),
+    ...(orderSearchTerm ? [`Búsqueda: “${ordersSearch.trim()}”`] : []),
+  ].join(' · ');
+  const statValue = (statuses: readonly string[]) => (
+    profileLoadState === 'ready' && (!orderSyncError || periodOrders.length > 0)
+      ? periodOrders.filter((order: any) => statuses.includes(order.status)).length
+      : '—'
+  );
+  const completedCount = profileLoadState === 'ready'
+    ? periodOrders.filter((order: any) => (completedOrderStatuses as readonly string[]).includes(order.status)).length
+    : 0;
+  const activeStatCards = [
+    { filter: 'PREPARING' as const, label: 'Por preparar', hint: 'Pendientes o en cocina', statuses: orderQuickFilterStatuses.PREPARING, Icon: ChefHat, tone: 'preparing' },
+    { filter: 'READY' as const, label: 'Listas', hint: 'Para entregar o recoger', statuses: orderQuickFilterStatuses.READY, Icon: Package, tone: 'ready' },
+    { filter: 'DELIVERY' as const, label: 'En entrega', hint: 'Repartidor en ruta', statuses: orderQuickFilterStatuses.DELIVERY, Icon: Bike, tone: 'delivery' },
+  ];
+  const completedStatCard = {
+    filter: 'DONE' as const,
+    label: 'Completadas',
+    hint: `Entregadas o recogidas ${periodLabel}`,
+    statuses: completedOrderStatuses as readonly string[],
+    Icon: Check,
+    tone: 'done',
+  };
+  const isStatActive = (filter: 'PREPARING' | 'READY' | 'DELIVERY' | 'DONE') => (
+    filter === 'DONE'
+      ? selectedStatus === 'DELIVERED'
+      : selectedStatus === 'ACTIVE' && ordersQuickFilter === filter
+  );
+  const selectStatFilter = (filter: 'PREPARING' | 'READY' | 'DELIVERY' | 'DONE') => {
+    if (filter === 'DONE') {
+      setOrdersQuickFilter('ALL');
+      setSelectedStatus(selectedStatus === 'DELIVERED' ? 'ACTIVE' : 'DELIVERED');
+      return;
+    }
+    if (selectedStatus === 'ACTIVE' && ordersQuickFilter === filter) {
+      setOrdersQuickFilter('ALL');
+      return;
+    }
+    setSelectedStatus('ACTIVE');
+    setOrdersQuickFilter(filter);
+  };
+  const clearListFilters = () => {
+    setOrdersSearch('');
+    setOrdersFulfillment('ALL');
+    setOrdersQuickFilter('ALL');
+  };
   return (
                    <section className="wl-orders" aria-labelledby="orders-title">
                     {choiceOrder && <DeliveryAssignmentChoice qrBusy={checkingQr || Boolean(activeActionKey)} onClose={() => { if (!checkingQr && !activeActionKey) setChoiceOrderId(null); }}
@@ -12006,25 +12079,98 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                     </header>
                     {ordersView === 'history' ? <OrderHistory<OrderItem> apiBase={apiBase} token={token} renderDetail={order => <HistoryTicketReading order={order} />} /> : <>
                     <div className="wl-orders-controls">
-                    <div className="wl-orders-overview" aria-label="Resumen de pedidos cargados">
-                      {[
-                        { label: 'Por preparar', statuses: ['PENDING', 'CONFIRMED', 'PREPARING'], Icon: ChefHat, tone: 'preparing' },
-                        { label: 'Listas', statuses: ['READY'], Icon: Package, tone: 'ready' },
-                        { label: 'En entrega', statuses: ['PICKED_UP', 'IN_TRANSIT'], Icon: Bike, tone: 'delivery' },
-                        { label: 'Entregadas', statuses: ['DELIVERED', 'COMPLETED'], Icon: Check, tone: 'done' },
-                      ].map(({ label, statuses, Icon, tone }) => (
-                        <div className={`wl-orders-stat wl-orders-stat--${tone}`} key={label}>
-                          <div className="wl-orders-stat-head">
-                            <span className="wl-orders-stat-label">{label}</span>
-                            <span className="wl-orders-stat-icon" aria-hidden="true"><Icon /></span>
+                    <div className="wl-orders-overview-head">
+                      <div className="wl-orders-overview-title">
+                        <strong className="wl-orders-overview-eyebrow">Resumen de pedidos</strong>
+                        <span className="wl-orders-overview-subtitle">Toca un contador para filtrar la lista · Los activos se muestran siempre</span>
+                      </div>
+                    </div>
+                    <div className="wl-orders-overview-groups">
+                      <section className="wl-orders-group" aria-label="Pedidos en curso ahora">
+                        <div className="wl-orders-group-head">
+                          <div className="wl-orders-group-title-wrap">
+                            <span className="wl-orders-group-title">En curso ahora</span>
+                            <span className="wl-orders-group-note">Siempre visibles</span>
                           </div>
-                          <strong>{profileLoadState === 'ready' && (!orderSyncError || periodOrders.length > 0) ? periodOrders.filter((order: any) => statuses.includes(order.status)).length : '—'}</strong>
                         </div>
-                      ))}
+                        <div className="wl-orders-overview wl-orders-overview--active" aria-label="Pedidos en curso por estado">
+                          {activeStatCards.map(({ filter, label, hint, statuses, Icon, tone }) => {
+                            const active = isStatActive(filter);
+                            const value = statValue(statuses);
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                aria-pressed={active}
+                                aria-label={`${label}: ${value} (${hint}). ${active ? 'Filtro activo' : 'Tocar para filtrar la lista'}`}
+                                onClick={() => selectStatFilter(filter)}
+                                className={`wl-orders-stat wl-orders-stat--${tone}${active ? ' is-active' : ''}`}
+                              >
+                                <div className="wl-orders-stat-head">
+                                  <span className="wl-orders-stat-label-wrap">
+                                    <span className="wl-orders-stat-label">{label}</span>
+                                    <span className="wl-orders-stat-caption">{hint}</span>
+                                  </span>
+                                  <span className="wl-orders-stat-icon" aria-hidden="true"><Icon /></span>
+                                </div>
+                                <strong>{value}</strong>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                      <section className="wl-orders-group wl-orders-group--closed" aria-label="Pedidos completados en el periodo">
+                        <div className="wl-orders-group-head">
+                          <div className="wl-orders-group-title-wrap">
+                            <span className="wl-orders-group-title">Completadas en el periodo</span>
+                          </div>
+                          <div className="wl-orders-period-switch" role="group" aria-label="Periodo para pedidos completados">
+                            {[
+                              { value: 'today', label: 'Hoy' },
+                              { value: 'week', label: 'Esta semana' },
+                              { value: 'month', label: 'Este mes' },
+                            ].map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                aria-pressed={ordersPeriod === option.value}
+                                onClick={() => setOrdersPeriod(option.value as 'today' | 'week' | 'month')}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="wl-orders-overview wl-orders-overview--closed" aria-label="Pedidos completados">
+                          {(() => {
+                            const active = isStatActive(completedStatCard.filter);
+                            const value = statValue(completedStatCard.statuses);
+                            const Icon = completedStatCard.Icon;
+                            return (
+                              <button
+                                type="button"
+                                aria-pressed={active}
+                                aria-label={`${completedStatCard.label}: ${value} (${completedStatCard.hint}). ${active ? 'Filtro activo' : 'Tocar para filtrar la lista'}`}
+                                onClick={() => selectStatFilter(completedStatCard.filter)}
+                                className={`wl-orders-stat wl-orders-stat--${completedStatCard.tone}${active ? ' is-active' : ''}`}
+                              >
+                                <div className="wl-orders-stat-head">
+                                  <span className="wl-orders-stat-label-wrap">
+                                    <span className="wl-orders-stat-label">{completedStatCard.label}</span>
+                                    <span className="wl-orders-stat-caption">{completedStatCard.hint}</span>
+                                  </span>
+                                  <span className="wl-orders-stat-icon" aria-hidden="true"><Icon /></span>
+                                </div>
+                                <strong>{value}</strong>
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      </section>
                     </div>
                     <p className="wl-orders-overview-note wl-orders-controls-note">
                       <Info aria-hidden="true" />
-                      <span>Incluye pedidos activos y finalizados de {ordersPeriod === 'today' ? 'hoy' : ordersPeriod === 'week' ? 'esta semana' : 'este mes'}.{hasCarriedOverActiveOrders ? ' Incluye pedidos activos anteriores al periodo.' : ''}{orderSyncError ? ' Los datos podrían estar desactualizados.' : ''}</span>
+                      <span>Las completadas se cuentan por la fecha en que se entregaron o recogieron: {periodLabel}.{hasCarriedOverActiveOrders ? ' Hay pedidos activos de días anteriores incluidos.' : ''}{orderSyncError ? ' Los datos podrían estar desactualizados.' : ''}</span>
                     </p>
                     {lastFailedAction ? (
                       <div className="mb-4 rounded-[28px] border border-rose-100 bg-rose-50 p-4">
@@ -12046,13 +12192,13 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       <div className="wl-orders-toolbar-head">
                         <div className="wl-orders-toolbar-title">
                           <span className="wl-orders-toolbar-icon" aria-hidden="true"><SlidersHorizontal /></span>
-                          <span>Buscar y filtrar</span>
+                          <span>Filtrar lista de pedidos</span>
                         </div>
                         <div className="wl-orders-toolbar-actions">
                           {selectedStatus !== 'ACTIVE' ? (
                             <button
                               type="button"
-                              onClick={() => setSelectedStatus('ACTIVE')}
+                              onClick={() => { setSelectedStatus('ACTIVE'); setOrdersQuickFilter('ALL'); }}
                               className="wl-orders-refresh wl-orders-active"
                             >
                               <RotateCcw aria-hidden="true" />
@@ -12078,25 +12224,13 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                             <CircleDot aria-hidden="true" />
                             <select
                               value={selectedStatus}
-                              onChange={(event) => setSelectedStatus(event.target.value as 'ACTIVE' | 'REJECTED' | 'CANCELLED' | 'DELIVERED' | 'COMPLETED')}
+                              onChange={(event) => { setSelectedStatus(event.target.value as 'ACTIVE' | 'REJECTED' | 'CANCELLED' | 'DELIVERED' | 'COMPLETED'); setOrdersQuickFilter('ALL'); }}
                             >
                               {orderStatusOptions.map((option) => (
                                 <option key={option.value} value={option.value}>
                                   {option.label}
                                 </option>
                               ))}
-                            </select>
-                            <ChevronDown aria-hidden="true" className="wl-orders-select-chevron" />
-                          </span>
-                        </label>
-                        <label className="wl-orders-filter wl-orders-period">
-                          <span>Fecha</span>
-                          <span className="wl-orders-select">
-                            <CalendarDays aria-hidden="true" />
-                            <select value={ordersPeriod} onChange={(event) => setOrdersPeriod(event.target.value as 'today' | 'week' | 'month')}>
-                              <option value="today">Hoy</option>
-                              <option value="week">Esta semana</option>
-                              <option value="month">Este mes</option>
                             </select>
                             <ChevronDown aria-hidden="true" className="wl-orders-select-chevron" />
                           </span>
@@ -12115,6 +12249,12 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                         </label>
                       </div>
                     </div>
+                    </div>
+                    <div className="wl-orders-list-meta" role="status">
+                      <span className="wl-orders-list-meta-title">Lista de pedidos</span>
+                      <span className="wl-orders-list-meta-detail">
+                        {loading || profileLoadState !== 'ready' ? 'Cargando pedidos…' : listSummary}
+                      </span>
                     </div>
                     {visibleOrders.length > 0 || selectedOrderForTicket ? (
                       <div className="wl-orders-list space-y-2">
@@ -12883,7 +13023,7 @@ const OrdersSection = memo(function OrdersSection(props: { onPrintTicket: (order
                       </div>
                     ) : (
                       <>
-                        <div className="wl-orders-empty" role="status"><span><ClipboardList aria-hidden="true" /></span><h2>{loading ? 'Cargando órdenes' : orderSyncError ? 'No se pudieron actualizar las órdenes' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Sin resultados para estos filtros' : selectedStatus === 'ACTIVE' ? 'No hay órdenes activas' : 'No hay órdenes en este estado'}</h2><p>{loading ? 'Espera un momento.' : orderSyncError ? 'Revisa la conexión e intenta consultar de nuevo.' : orderSearchTerm || ordersFulfillment !== 'ALL' ? 'Prueba otra búsqueda o limpia los filtros.' : selectedStatus === 'ACTIVE' ? 'Los nuevos pedidos aparecerán aquí.' : 'Prueba con otra fecha o estado.'}</p>{!loading && !orderSyncError && (orderSearchTerm || ordersFulfillment !== 'ALL') ? <button type="button" className="wl-orders-empty-reset" onClick={() => { setOrdersSearch(''); setOrdersFulfillment('ALL'); }}>Limpiar búsqueda y tipo de entrega</button> : null}</div>
+                        <div className="wl-orders-empty" role="status"><span><ClipboardList aria-hidden="true" /></span><h2>{loading ? 'Cargando órdenes' : orderSyncError ? 'No se pudieron actualizar las órdenes' : hasListFilters ? 'Sin resultados para estos filtros' : selectedStatus === 'ACTIVE' ? 'No hay órdenes activas' : 'No hay órdenes en este estado'}</h2><p>{loading ? 'Espera un momento.' : orderSyncError ? 'Revisa la conexión e intenta consultar de nuevo.' : hasListFilters ? 'Prueba con otro filtro o limpia la búsqueda.' : selectedStatus === 'ACTIVE' ? 'Los nuevos pedidos aparecerán aquí.' : 'Prueba con otra fecha o estado.'}</p>{!loading && !orderSyncError && hasListFilters ? <button type="button" className="wl-orders-empty-reset" onClick={clearListFilters}>Limpiar filtros de la lista</button> : null}{!loading && !orderSyncError && selectedStatus === 'ACTIVE' && !hasListFilters && completedCount > 0 ? <button type="button" className="wl-orders-empty-reset" onClick={() => setSelectedStatus('DELIVERED')}>Ver completadas del periodo ({completedCount})</button> : null}</div>
                       </>
                     )}
                     </>}

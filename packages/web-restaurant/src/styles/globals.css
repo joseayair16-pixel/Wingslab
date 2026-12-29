@@ -2198,6 +2198,15 @@ html.dark .wl-menu-layout-option.is-selected { border-color:#7a4d50; background:
 
 /* Centro de pedidos: resumen operativo y filtros con jerarquía clara. */
 .wl-orders-controls { margin:18px 0 14px; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
+.wl-orders-controls .wl-orders-overview-head { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; margin-bottom:10px; }
+.wl-orders-controls .wl-orders-overview-title { display:grid; gap:3px; min-width:0; }
+.wl-orders-controls .wl-orders-overview-eyebrow { color:var(--wl-admin-text); font-size:13px; font-weight:850; letter-spacing:-.015em; line-height:1.25; }
+.wl-orders-controls .wl-orders-overview-subtitle { color:var(--wl-admin-secondary); font-size:11px; font-weight:500; line-height:1.35; }
+.wl-orders-controls .wl-orders-period-switch { display:inline-flex; align-items:center; gap:3px; padding:3px; border:1px solid var(--wl-admin-border); border-radius:999px; background:var(--wl-admin-muted); }
+.wl-orders-controls .wl-orders-period-switch button { min-height:34px; padding:0 13px; border-radius:999px; color:var(--wl-admin-secondary); font-size:11px; font-weight:750; line-height:1; white-space:nowrap; transition:background .15s, color .15s, box-shadow .15s; }
+.wl-orders-controls .wl-orders-period-switch button:hover { color:var(--wl-admin-text); }
+.wl-orders-controls .wl-orders-period-switch button[aria-pressed="true"] { background:var(--wl-admin-surface); color:#a30a0e; box-shadow:0 1px 4px rgb(0 0 0 / .12); }
+.wl-orders-controls .wl-orders-period-switch button:focus-visible { outline:2px solid #bb0a0e; outline-offset:2px; }
 .wl-orders-controls .wl-orders-overview { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .wl-orders-controls .wl-orders-stat {
   position:relative;
@@ -2218,6 +2227,7 @@ html.dark .wl-menu-layout-option.is-selected { border-color:#7a4d50; background:
 .wl-orders-controls .wl-orders-stat:hover { transform:none; box-shadow:0 4px 14px rgb(39 22 14 / .04); }
 .wl-orders-controls .wl-orders-stat::before { display:none; }
 .wl-orders-controls .wl-orders-stat-head { display:flex; flex:none; flex-direction:row; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.wl-orders-controls .wl-orders-stat-label-wrap { display:grid; gap:2px; min-width:0; }
 .wl-orders-controls .wl-orders-stat-label {
   overflow:hidden;
   color:var(--wl-admin-secondary);
@@ -2229,6 +2239,7 @@ html.dark .wl-menu-layout-option.is-selected { border-color:#7a4d50; background:
   text-transform:uppercase;
   white-space:nowrap;
 }
+.wl-orders-controls .wl-orders-stat .wl-orders-stat-caption { color:var(--wl-admin-secondary); font-size:10px; font-weight:500; letter-spacing:0; line-height:1.25; text-transform:none; white-space:normal; overflow-wrap:anywhere; }
 .wl-orders-controls .wl-orders-stat-icon { display:grid; place-items:center; width:28px; height:28px; flex:none; border-radius:9px; background:var(--wl-admin-muted); color:var(--wl-admin-secondary); }
 .wl-orders-controls .wl-orders-stat .wl-orders-stat-icon svg { box-sizing:border-box; width:15px; height:15px; padding:0; border-radius:0; background:transparent; color:inherit; }
 .wl-orders-controls .wl-orders-stat > strong { flex:none; color:var(--wl-admin-text); font-size:28px; font-weight:850; letter-spacing:-.035em; line-height:1; font-variant-numeric:tabular-nums; }
@@ -2285,7 +2296,7 @@ html.dark .wl-menu-layout-option.is-selected { border-color:#7a4d50; background:
 .wl-orders-controls .wl-orders-active { border-color:#f0c4c2; background:#fff1f0; color:#a30a0e; box-shadow:none; }
 .wl-orders-controls .wl-orders-active:hover:not(:disabled) { border-color:#e1a3a0; background:#ffe7e5; color:#95080b; }
 
-.wl-orders-controls .wl-orders-toolbar-fields { display:grid; grid-template-columns:minmax(220px,1.6fr) repeat(3,minmax(150px,1fr)); align-items:end; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--wl-admin-border); }
+.wl-orders-controls .wl-orders-toolbar-fields { display:grid; grid-template-columns:minmax(220px,1.6fr) repeat(2,minmax(160px,1fr)); align-items:end; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--wl-admin-border); }
 .wl-orders-controls .wl-orders-search,
 .wl-orders-controls .wl-orders-filter { display:grid; gap:5px; min-width:0; color:var(--wl-admin-secondary); font-size:12px; font-weight:700; }
 .wl-orders-controls .wl-orders-search > span:first-child,
@@ -2341,6 +2352,8 @@ html.dark .wl-orders-controls .wl-orders-stat--ready .wl-orders-stat-icon { back
 html.dark .wl-orders-controls .wl-orders-stat--delivery { border-top-color:#356447; }
 html.dark .wl-orders-controls .wl-orders-stat--delivery .wl-orders-stat-icon { background:#1f3a2b; color:#8fd6a8; }
 html.dark .wl-orders-controls .wl-orders-stat--done { border-top-color:#57504d; }
+html.dark .wl-orders-controls .wl-orders-period-switch button[aria-pressed="true"] { color:#ffb5b5; }
+html.dark .wl-orders-list-meta { color:var(--wl-admin-secondary); }
 html.dark .wl-orders-controls .wl-orders-toolbar { box-shadow:0 4px 16px rgb(0 0 0 / .18); }
 html.dark .wl-orders-controls .wl-orders-toolbar-icon { background:rgba(255,146,149,.12); color:#ff9295; }
 html.dark .wl-orders-controls .wl-orders-refresh { box-shadow:none; }
@@ -2350,15 +2363,23 @@ html.dark .wl-orders-controls .wl-orders-active:hover:not(:disabled) { border-co
 html.dark .wl-orders-controls .wl-orders-search input:hover,
 html.dark .wl-orders-controls .wl-orders-filter select:hover { border-color:#57504d; }
 
+.wl-orders-list-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; margin:10px 2px 0; color:var(--wl-admin-secondary); font-size:11px; line-height:1.4; }
+.wl-orders-list-meta-title { color:var(--wl-admin-text); font-size:12px; font-weight:800; letter-spacing:-.01em; }
+.wl-orders-list-meta-detail { min-width:0; overflow-wrap:anywhere; }
+
 @media(max-width:1100px) {
-  .wl-orders-controls .wl-orders-toolbar-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .wl-orders-controls .wl-orders-toolbar-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-search { grid-area:auto; grid-column:1 / -1; }
 }
 @media(max-width:760px) {
   .wl-orders-controls { margin:12px 0; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
+  .wl-orders-controls .wl-orders-overview-head { align-items:stretch; gap:9px; }
+  .wl-orders-controls .wl-orders-period-switch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; }
+  .wl-orders-controls .wl-orders-period-switch button { min-height:40px; padding:0 6px; font-size:11px; }
   .wl-orders-controls .wl-orders-overview { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .wl-orders-controls .wl-orders-stat { min-height:84px; gap:8px; padding:11px 12px; border-radius:14px; }
   .wl-orders-controls .wl-orders-stat-label { font-size:9px; letter-spacing:.05em; }
+  .wl-orders-controls .wl-orders-stat .wl-orders-stat-caption { font-size:9px; }
   .wl-orders-controls .wl-orders-stat-icon { width:24px; height:24px; border-radius:8px; }
   .wl-orders-controls .wl-orders-stat-icon svg { width:13px; height:13px; }
   .wl-orders-controls .wl-orders-stat > strong { font-size:23px; }
@@ -2369,16 +2390,17 @@ html.dark .wl-orders-controls .wl-orders-filter select:hover { border-color:#575
   .wl-orders-controls .wl-orders-refresh { width:100%; min-height:44px; }
   .wl-orders-controls .wl-orders-toolbar-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px; padding-top:12px; }
   .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-search,
-  .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-fulfillment-filter { grid-area:auto; grid-column:1 / -1; }
   .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-status,
-  .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-period { grid-area:auto; }
+  .wl-orders-controls .wl-orders-toolbar-fields .wl-orders-fulfillment-filter { grid-area:auto; grid-column:1 / -1; }
   .wl-orders-controls .wl-orders-search input,
   .wl-orders-controls .wl-orders-filter select { height:46px; }
+  .wl-orders-list-meta { margin-top:8px; font-size:10.5px; }
 }
 @media(min-width:560px) and (max-width:760px) {
   .wl-orders-controls .wl-orders-overview { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
   .wl-orders-controls .wl-orders-stat { min-height:78px; padding:10px; }
   .wl-orders-controls .wl-orders-stat-label { font-size:8.5px; letter-spacing:.02em; }
+  .wl-orders-controls .wl-orders-stat .wl-orders-stat-caption { font-size:8.5px; }
   .wl-orders-controls .wl-orders-stat-icon { width:22px; height:22px; }
   .wl-orders-controls .wl-orders-stat-icon svg { width:12px; height:12px; }
   .wl-orders-controls .wl-orders-stat > strong { font-size:20px; }
@@ -2387,6 +2409,43 @@ html.dark .wl-orders-controls .wl-orders-filter select:hover { border-color:#575
   .wl-orders-controls .wl-orders-refresh,
   .wl-orders-controls .wl-orders-search input,
   .wl-orders-controls .wl-orders-filter select { transition:none; }
+}
+
+/* Resumen de pedidos: dos grupos claros (en curso vs completadas) y contadores accionables. */
+.wl-orders-controls .wl-orders-overview-head { margin-bottom:12px; }
+.wl-orders-controls .wl-orders-overview-groups { display:grid; grid-template-columns:minmax(0,2.65fr) minmax(255px,1fr); gap:12px; align-items:start; }
+.wl-orders-controls .wl-orders-group { display:grid; min-width:0; }
+.wl-orders-controls .wl-orders-group-head { display:flex; flex-direction:column; gap:6px; min-height:64px; margin-bottom:8px; }
+.wl-orders-controls .wl-orders-group-title-wrap { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; min-width:0; }
+.wl-orders-controls .wl-orders-group-title { color:var(--wl-admin-text); font-size:11px; font-weight:850; letter-spacing:.045em; line-height:1.3; text-transform:uppercase; }
+.wl-orders-controls .wl-orders-group-note { color:var(--wl-admin-secondary); font-size:10px; font-weight:500; line-height:1.3; }
+.wl-orders-controls .wl-orders-overview--active { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.wl-orders-controls .wl-orders-overview--closed { grid-template-columns:1fr; }
+.wl-orders-controls .wl-orders-period-switch { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:2px; padding:3px; }
+.wl-orders-controls .wl-orders-period-switch button { min-height:32px; padding:0 5px; font-size:10.5px; font-weight:750; }
+.wl-orders-controls button.wl-orders-stat { width:100%; font:inherit; text-align:left; color:inherit; cursor:pointer; appearance:none; -webkit-appearance:none; }
+.wl-orders-controls button.wl-orders-stat:hover { border-color:#d7c8c6; box-shadow:0 6px 18px rgb(39 22 14 / .07); }
+.wl-orders-controls button.wl-orders-stat.is-active { border-color:#bb0a0e; background-image:linear-gradient(180deg, rgba(187,10,14,.07), transparent 68%); box-shadow:0 0 0 2px rgba(187,10,14,.16), 0 4px 14px rgb(39 22 14 / .05); }
+.wl-orders-controls button.wl-orders-stat.is-active .wl-orders-stat-label { color:#a30a0e; }
+.wl-orders-controls button.wl-orders-stat:focus-visible { outline:2px solid #bb0a0e; outline-offset:2px; }
+.wl-orders-controls .wl-orders-stat .wl-orders-stat-caption { font-size:10.5px; line-height:1.3; }
+html.dark .wl-orders-controls button.wl-orders-stat:hover { border-color:#57504d; }
+html.dark .wl-orders-controls button.wl-orders-stat.is-active { border-color:#ff9295; background-image:linear-gradient(180deg, rgba(255,146,149,.1), transparent 68%); box-shadow:0 0 0 2px rgba(255,146,149,.18), 0 4px 14px rgb(0 0 0 / .18); }
+html.dark .wl-orders-controls button.wl-orders-stat.is-active .wl-orders-stat-label { color:#ffb5b5; }
+@media(max-width:900px) {
+  .wl-orders-controls .wl-orders-overview-groups { grid-template-columns:1fr; gap:14px; }
+  .wl-orders-controls .wl-orders-group-head { min-height:0; margin-bottom:6px; }
+  .wl-orders-controls .wl-orders-overview--active { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:760px) {
+  .wl-orders-controls .wl-orders-overview-head { margin-bottom:10px; }
+  .wl-orders-controls .wl-orders-overview--active { grid-template-columns:1fr; gap:8px; }
+  .wl-orders-controls .wl-orders-overview--active .wl-orders-stat { flex-direction:row; align-items:center; justify-content:space-between; min-height:58px; padding:10px 12px; gap:10px; }
+  .wl-orders-controls .wl-orders-overview--active .wl-orders-stat-head { flex:1; }
+  .wl-orders-controls .wl-orders-overview--active .wl-orders-stat > strong { font-size:24px; }
+  .wl-orders-controls .wl-orders-overview--closed .wl-orders-stat { min-height:72px; }
+  .wl-orders-controls .wl-orders-period-switch button { min-height:40px; font-size:11px; }
+  .wl-orders-controls .wl-orders-stat .wl-orders-stat-caption { font-size:10px; }
 }
 
 /* Clientes: dashboard útil y directorio con mejor jerarquía visual. */
