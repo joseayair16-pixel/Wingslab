@@ -50,6 +50,8 @@ const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   'x-real-ip',
 ]);
 
+const STATIC_ASSET_EXTENSION_RE = /\.(?:png|jpe?g|webp|svg|ico|mp3|css|js|woff2?)$/i;
+
 const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   'connection',
   'keep-alive',
@@ -72,6 +74,9 @@ export function resolveDriverWebProxyTarget(rawUrl: string): { pathname: string;
   }
   if (pathname.startsWith('/_next/') || pathname.startsWith('/sounds/')) return { pathname, query };
   if (EXACT_ASSETS.includes(pathname)) return { pathname, query };
+  // Recursos públicos de la app (imágenes, iconos, etc.). Evita 404 si el
+  // frontend agrega un asset nuevo sin actualizar la lista explícita.
+  if (STATIC_ASSET_EXTENSION_RE.test(pathname)) return { pathname, query };
   return null;
 }
 

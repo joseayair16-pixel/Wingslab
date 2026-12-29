@@ -12,6 +12,8 @@ describe('driver web proxy helpers', () => {
     });
     expect(resolveDriverWebProxyTarget('/sw.js')).toEqual({ pathname: '/sw.js', query: '' });
     expect(resolveDriverWebProxyTarget('/app-icon-192.png')).toEqual({ pathname: '/app-icon-192.png', query: '' });
+    expect(resolveDriverWebProxyTarget('/seguimiento-moto.webp')).toEqual({ pathname: '/seguimiento-moto.webp', query: '' });
+    expect(resolveDriverWebProxyTarget('/seguimiento-moto-mapa.png')).toEqual({ pathname: '/seguimiento-moto-mapa.png', query: '' });
     expect(resolveDriverWebProxyTarget('/restaurant-panel/pedidos')).toBeNull();
     expect(resolveDriverWebProxyTarget('/api/public/delivery-ticket/x')).toBeNull();
     expect(resolveDriverWebProxyTarget('//evil.example/reparto')).toBeNull();
