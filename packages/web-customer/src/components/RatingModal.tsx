@@ -1,7 +1,12 @@
 'use client';
 
 import { memo, useState } from 'react';
-import { Bike, Loader2, Star, Store } from 'lucide-react';
+import { Loader2, Star } from 'lucide-react';
+import redWordmark from '../assets/wingslab-wordmark-red.png';
+import redWordmarkAvif400 from '../assets/wingslab-wordmark-red-400.avif';
+import redWordmarkAvif600 from '../assets/wingslab-wordmark-red-600.avif';
+import redWordmarkWebp400 from '../assets/wingslab-wordmark-red-400.webp';
+import redWordmarkWebp600 from '../assets/wingslab-wordmark-red-600.webp';
 
 type RatingModalProps = {
   open: boolean;
@@ -98,14 +103,27 @@ export default memo(function RatingModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="text-center">
-          <div
-            aria-hidden="true"
-            className="mx-auto flex h-14 w-14 items-center justify-center rounded-[20px] bg-[#fff1f0] text-[#bb0a0e] ring-1 ring-[#f7d3d0] dark:bg-red-950/40 dark:text-red-300 dark:ring-red-900/50"
-          >
-            {isPickup
-              ? <Store className="h-6 w-6" strokeWidth={1.9} />
-              : <Bike className="h-6 w-6" strokeWidth={1.9} />}
-          </div>
+          <picture>
+            <source
+              type="image/avif"
+              srcSet={`${redWordmarkAvif400.src} 400w, ${redWordmarkAvif600.src} 600w`}
+              sizes="190px"
+            />
+            <source
+              type="image/webp"
+              srcSet={`${redWordmarkWebp400.src} 400w, ${redWordmarkWebp600.src} 600w`}
+              sizes="190px"
+            />
+            <img
+              src={redWordmark.src}
+              alt="WingsLab"
+              width={783}
+              height={229}
+              decoding="async"
+              draggable={false}
+              className="mx-auto h-12 w-auto max-w-[190px] object-contain dark:brightness-0 dark:invert"
+            />
+          </picture>
           <h3 id="rating-title" className="mt-3 text-xl font-black tracking-[-0.03em] text-neutral-950 dark:text-white">
             {isPickup ? '¡Pedido recogido!' : '¡Tu pedido ha llegado!'}
           </h3>
