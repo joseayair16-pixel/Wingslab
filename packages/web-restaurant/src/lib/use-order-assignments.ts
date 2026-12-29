@@ -28,11 +28,12 @@ export function useOrderAssignments(apiBase: string, token: string, enabled: boo
   }, [apiBase, token, enabled, scope, requestJson]);
   useEffect(() => {
     if (!enabled || !token) return;
+    const sequenceRef = sequence;
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
     void refresh();
     const timer = window.setInterval(onVisible, 30000);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { sequence.current++; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { sequenceRef.current++; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [enabled, token, refresh]);
   const state: AssignmentState = enabled && result.scope === scope ? result.value : { state: 'loading' };
   const previousAssignments = enabled && lastReady?.scope === scope ? lastReady.assignments : null;

@@ -2,7 +2,7 @@
 
 import { ApiRequestError, getRequestErrorMessage } from '@sadel/shared';
 import { useRestaurantRequestJson } from '../../lib/restaurant-authenticated-context';
-import { Bike, Check, Clock, Eye, EyeOff, PackageCheck, Plus, RefreshCw, ShieldCheck, UserCheck, UserPlus, Users, UserX, WifiOff, X } from 'lucide-react';
+import { Bike, Check, ChevronLeft, ChevronRight, Clock, Eye, EyeOff, PackageCheck, Plus, RefreshCw, ShieldCheck, UserCheck, UserPlus, Users, UserX, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './DriverAccounts.module.css';
 
@@ -19,10 +19,12 @@ type Driver = {
 type Response<T> = { success: true; data: T };
 type Delivery = { id: string; reference: string; dailyCounter: number | null; confirmedAt: string };
 type DeliveryPage = { deliveries: Delivery[]; nextCursor: string | null };
+type HistoryPage = { deliveries: Delivery[]; nextCursor: string | null };
 const path = '/wingslab/restaurant/drivers';
 const emptyForm = { name: '', lastName: '', phone: '', password: '' };
 const availabilityLabels = { AVAILABLE: 'Disponible', BUSY: 'En reparto', OFFLINE: 'Sin conexión' } as const;
 const formatDateTime = (value: string) => new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' }).format(new Date(value));
+const formatHistoryDate = (value: string) => new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(new Date(value));
 
 export function DriverAccounts({ apiBase, token }: { apiBase: string; token: string }) {
   const requestJson = useRestaurantRequestJson();
@@ -40,14 +42,15 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
   const [editForm, setEditForm] = useState({ name: '', lastName: '', phone: '' });
   const [editError, setEditError] = useState('');
   const [uncertain, setUncertain] = useState(false);
-  const [history, setHistory] = useState<Delivery[]>([]);
-  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+  const [historyPages, setHistoryPages] = useState<Array<HistoryPage | undefined>>([]);
+  const [historyPage, setHistoryPage] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const historyRequest = useRef(0);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const successRef = useRef<HTMLDialogElement>(null);
   const detailRef = useRef<HTMLDialogElement>(null);
+  const historyRef = useRef<HTMLDialogElement>(null);
   const loadingRef = useRef(false);
 
   function openCreate() {
@@ -92,7 +95,7 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [load, busy, modalOpen, selected]);
 
-  const loadHistory = useCallback(async (driverId: string, cursor?: string) => {
+  const loadHistoryPage = useCallback(async (driverId: string, pageIndex: number, cursor?: string) => {
     const requestId = ++historyRequest.current;
     setHistoryLoading(true);
     setHistoryError('');
@@ -101,8 +104,11 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
         apiBase, token, path: `${path}/${encodeURIComponent(driverId)}/deliveries${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
       });
       if (historyRequest.current !== requestId) return;
-      setHistory(current => cursor ? [...current, ...result.data.deliveries] : result.data.deliveries);
-      setHistoryCursor(result.data.nextCursor);
+      setHistoryPages(current => {
+        const next = [...current];
+        next[pageIndex] = result.data;
+        return next;
+      });
     } catch (e) {
       if (historyRequest.current === requestId) setHistoryError(getRequestErrorMessage(e, 'No se pudo cargar el historial.'));
     } finally {
@@ -110,20 +116,50 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
     }
   }, [apiBase, token, requestJson]);
 
-  useEffect(() => {
-    if (!selected?.id) return;
-    setHistory([]);
-    setHistoryCursor(null);
-    void loadHistory(selected.id);
-    return () => { historyRequest.current += 1; };
-  }, [selected?.id, loadHistory]);
+  function closeHistory() {
+    historyRef.current?.close();
+  }
+
+  function openHistory() {
+    if (!selected) return;
+    setHistoryPages([]);
+    setHistoryPage(0);
+    setHistoryError('');
+    historyRef.current?.showModal();
+    void loadHistoryPage(selected.id, 0);
+  }
+
+  function goToHistoryPage(target: number) {
+    if (!selected || historyLoading || target < 0) return;
+    if (historyPages[target]) {
+      setHistoryPage(target);
+      setHistoryError('');
+      return;
+    }
+    if (target !== historyPage + 1) return;
+    const cursor = historyPages[historyPage]?.nextCursor;
+    if (!cursor) return;
+    setHistoryPage(target);
+    setHistoryError('');
+    void loadHistoryPage(selected.id, target, cursor);
+  }
+
+  function retryHistory() {
+    if (!selected || historyLoading) return;
+    const cursor = historyPage > 0 ? historyPages[historyPage - 1]?.nextCursor || undefined : undefined;
+    void loadHistoryPage(selected.id, historyPage, cursor);
+  }
 
   function openDetail(driver: Driver) {
+    if (historyRef.current?.open) historyRef.current.close();
     setSelected(driver);
     setEditForm({ name: driver.user.name, lastName: driver.user.lastName || '', phone: driver.user.phone || '' });
     setEditError('');
     setUncertain(false);
     setNotice('');
+    setHistoryPages([]);
+    setHistoryPage(0);
+    setHistoryError('');
     detailRef.current?.showModal();
   }
 
@@ -222,6 +258,9 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
   const driversWithDeliveries = drivers.filter(driver => (driver.deliveriesConfirmed ?? 0) > 0).length;
   const newDrivers30 = drivers.filter(driver => driver.createdAt && Date.now() - new Date(driver.createdAt).getTime() <= 30 * 24 * 60 * 60 * 1000).length;
   const latestDelivery = drivers.map(driver => driver.lastDeliveryAt).filter((value): value is string => Boolean(value)).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+  const currentHistory = historyPages[historyPage];
+  const selectedName = selected ? [selected.user.name, selected.user.lastName].filter(Boolean).join(' ') : '';
+  const selectedDeliveries = selected?.deliveriesConfirmed ?? 0;
 
   return (
     <div className={styles.root}>
@@ -290,7 +329,7 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
       </dialog>
       <dialog ref={detailRef} className={styles.modal} aria-labelledby="driver-detail-title"
         onCancel={event => { if (busy) event.preventDefault(); }}
-        onClose={() => { setSelected(null); setEditError(''); if (uncertain) void load(); }}>
+        onClose={() => { if (historyRef.current?.open) historyRef.current.close(); setSelected(null); setEditError(''); if (uncertain) void load(); }}>
         {selected && <form onSubmit={saveDetail} className={styles.modalForm}>
           <div className={styles.modalHeading}>
             <div className={styles.sectionHeading}><h4 id="driver-detail-title">Ficha del repartidor</h4><p>Consulta y actualiza sus datos.</p></div>
@@ -316,21 +355,74 @@ export function DriverAccounts({ apiBase, token }: { apiBase: string; token: str
             </label>
           </div>
           {editError && <p role="alert" className={styles.error}>{editError}</p>}
-          <div className={styles.history} aria-busy={historyLoading}>
-            <strong>Historial de entregas confirmadas</strong>
-            <p>Pedidos cuya entrega fue confirmada desde la cuenta del repartidor. Los registros anteriores o confirmados por otra persona podrían no aparecer.</p>
-            {history.length > 0 && <ul className={styles.historyList}>{history.map(delivery => <li key={delivery.id}>
-              <span>Pedido {delivery.dailyCounter != null ? `#${delivery.dailyCounter}` : delivery.reference}</span>
-              <time dateTime={delivery.confirmedAt}>{new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(new Date(delivery.confirmedAt))}</time>
-            </li>)}</ul>}
-            {historyLoading && <p role="status">Cargando historial…</p>}
-            {!historyLoading && !historyError && history.length === 0 && <p>No hay entregas confirmadas registradas para esta cuenta.</p>}
-            {historyError && <p role="alert" className={styles.error}>{historyError}</p>}
-            {historyError && <button type="button" className={styles.secondaryButton} onClick={() => void loadHistory(selected.id, history.length ? historyCursor || undefined : undefined)}>Reintentar</button>}
-            {!historyError && historyCursor && <button type="button" className={styles.secondaryButton} disabled={historyLoading} onClick={() => void loadHistory(selected.id, historyCursor)}>Ver más</button>}
-          </div>
+          <button type="button" className={styles.historyOpenButton} onClick={openHistory}>
+            <span className={styles.historyOpenIcon} aria-hidden="true"><PackageCheck size={18} /></span>
+            <span className={styles.historyOpenText}>
+              <strong>Ver pedidos completados</strong>
+              <small>{selectedDeliveries === 1 ? '1 entrega confirmada' : `${selectedDeliveries} entregas confirmadas`}</small>
+            </span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
           <div className={styles.formFooter}><span /><button className={styles.primaryButton} disabled={busy || uncertain} type="submit">{busy ? 'Guardando…' : 'Guardar cambios'}</button></div>
         </form>}
+      </dialog>
+      <dialog ref={historyRef} className={styles.historyModal} aria-labelledby="driver-history-title"
+        onCancel={event => { event.preventDefault(); closeHistory(); }}
+        onClose={() => { historyRequest.current += 1; setHistoryLoading(false); setHistoryError(''); }}>
+        <div className={styles.historySheet}>
+          <span className={styles.historyHandle} aria-hidden="true" />
+          <header className={styles.historyModalHeader}>
+            <div className={styles.historyModalTitle}>
+              <span className={styles.historyModalIcon} aria-hidden="true"><PackageCheck size={19} /></span>
+              <div>
+                <h4 id="driver-history-title">Pedidos completados</h4>
+                <p>{selectedName || 'Repartidor'} · {selectedDeliveries === 1 ? '1 entrega confirmada' : `${selectedDeliveries} entregas confirmadas`}</p>
+              </div>
+            </div>
+            <button type="button" className={styles.closeButton} aria-label="Cerrar pedidos completados" onClick={closeHistory}><X size={20} aria-hidden="true" /></button>
+          </header>
+          <div className={styles.historyModalBody} aria-busy={historyLoading}>
+            {historyLoading && !currentHistory && !historyError && (
+              <div className={styles.historyState} role="status">
+                <span className={styles.historySpinner} aria-hidden="true" />
+                <p>Cargando pedidos…</p>
+              </div>
+            )}
+            {historyError && (
+              <div className={styles.historyState} role="alert">
+                <p className={styles.error}>{historyError}</p>
+                <button type="button" className={styles.secondaryButton} disabled={historyLoading} onClick={retryHistory}><RefreshCw size={15} aria-hidden="true" />Reintentar</button>
+              </div>
+            )}
+            {!historyError && !historyLoading && currentHistory && currentHistory.deliveries.length === 0 && (
+              <div className={styles.historyState} role="status">
+                <span className={styles.historyStateIcon} aria-hidden="true"><PackageCheck size={22} /></span>
+                <strong>Sin pedidos completados</strong>
+                <p>Aún no hay entregas confirmadas registradas desde esta cuenta.</p>
+              </div>
+            )}
+            {!historyError && currentHistory && currentHistory.deliveries.length > 0 && (
+              <ul className={styles.historyItems}>
+                {currentHistory.deliveries.map(delivery => (
+                  <li key={delivery.id} className={styles.historyItem}>
+                    <span className={styles.historyItemIcon} aria-hidden="true"><Check size={15} strokeWidth={2.6} /></span>
+                    <div className={styles.historyItemInfo}>
+                      <strong>Pedido {delivery.dailyCounter != null ? `#${delivery.dailyCounter}` : delivery.reference}</strong>
+                      <time dateTime={delivery.confirmedAt}>{formatHistoryDate(delivery.confirmedAt)}</time>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <footer className={styles.historyModalFooter}>
+            <span className={styles.historyPageInfo}>Página {historyPage + 1} · 20 por página</span>
+            <div className={styles.historyPager}>
+              <button type="button" className={styles.secondaryButton} disabled={historyLoading || historyPage === 0} onClick={() => goToHistoryPage(historyPage - 1)}><ChevronLeft size={16} aria-hidden="true" />Anterior</button>
+              <button type="button" className={styles.secondaryButton} disabled={historyLoading || !currentHistory?.nextCursor} onClick={() => goToHistoryPage(historyPage + 1)}>Siguiente<ChevronRight size={16} aria-hidden="true" /></button>
+            </div>
+          </footer>
+        </div>
       </dialog>
       <dialog ref={successRef} className={styles.successModal} aria-label="Cuenta creada"
         onCancel={event => event.preventDefault()}>

@@ -86,7 +86,7 @@ la clave de firma de Google, que Play muestra en la consola.
 | --- | --- |
 | PWA del comensal | `src/app/manifest.ts` + `public/sw.js`; correcta |
 | PWA del restaurante | `public/manifest.json` + `public/sw.js`; correcta |
-| PWA del repartidor | Entrada instalable en `/reparto/`, con manifest propio |
+| PWA del repartidor | Entrada instalable en `/reparto`, con manifest propio |
 | Contenedor Android | `apps/*-android` con Capacitor; build bloqueado a propósito |
 | Contenedor iOS | **No existe**; hay que crear `ios/` antes de App Store |
 | Firebase | Configurado con los paquetes `app.sadel.*`; requiere apps nuevas |
@@ -122,7 +122,7 @@ la clave de firma de Google, que Play muestra en la consola.
   backend o una distribución controlada, para no acumular instalaciones viejas.
 - **PWA del repartidor y tokens.** El enlace de reparto es único por pedido y no
   puede ser un `start_url` fijo. La PWA necesita un `start_url` estable
-  (por ejemplo `/reparto/`) que recupere el último token del dispositivo y
+  (`/reparto`) que recupere el último token del dispositivo y
   permita borrarlo. El token es una capacidad: no debe registrarse en logs ni
   compartirse.
 - **Dos identidades en el teléfono.** Al cambiar el `applicationId`, la app
@@ -162,22 +162,25 @@ Es correcto porque los nuevos `applicationId` aún no están publicados.
 
 ## PWA del repartidor (implementada; falta prueba de dispositivo)
 
-- La página de entrada es `/reparto/`, con manifest propio en
-  `/reparto/manifest.webmanifest` y `scope`/`start_url` `/reparto/`. El
-  comensal conserva su manifest raíz; en producción la PWA de reparto se sirve
-  desde el origen del API (`WINGSLAB_DRIVER_APP_URL`) para que el alcance `/`
-  de la PWA del comensal no capture los enlaces de reparto.
-- `/reparto/` reabre el reparto activo más reciente desde la lista local que ya
+- La página de entrada canónica es `/reparto`, con manifest propio en
+  `/reparto/manifest.webmanifest` e `id`/`start_url`/`scope` `/reparto`. El
+  comensal conserva su manifest raíz (alcance `/`); en producción la PWA de
+  reparto se sirve desde el origen del API (`WINGSLAB_DRIVER_APP_URL`) para
+  aislarla de la PWA del comensal.
+- `/reparto` reabre el reparto activo más reciente desde la lista local que ya
   mantiene `/reparto/ver/[token]`. No crea identidad de repartidor ni comparte
   el token a un nuevo backend.
 - También permite pegar el enlace/token del restaurante cuando no hay una
   entrega guardada. Se valida el formato URL-safe antes de navegar.
-- El service worker raíz conserva navegación network-first, precachea el
-  arranque/manifest del repartidor y, sin red, una ruta profunda de reparto cae
-  en `/reparto/` (no en el inicio del comensal). No se cachean respuestas
-  privadas de `/api/`.
+- El service worker del comensal ya no precachea ni sirve rutas `/reparto`. En
+  el origen de reparto, el service worker se registra con alcance `/reparto` y
+  precachea `/reparto`; conserva navegación network-first y, sin red, una ruta
+  profunda de reparto cae en `/reparto` (no en el inicio del comensal). No se
+  cachean respuestas privadas de `/api/`.
+- Los enlaces viejos del dominio del comensal (`/reparto` y `/reparto/...`)
+  redirigen 307 al origen de reparto.
 - El CTA global de instalación muestra el nombre “WingsLab Repartidor” dentro
-  de `/reparto/`.
+  de `/reparto`.
 
 **Pendiente para considerar la PWA lista:** probar `Add to Home Screen`,
 apertura de enlaces compartidos, permisos de cámara/ubicación, notificaciones,
@@ -191,7 +194,7 @@ específica del repartidor.
 | --- | --- | --- |
 | 0 | Documento, branding y renombrado de identidad | Nada (hecho) |
 | 1 | Desbloquear Gradle y compilar APK de prueba del restaurante | Hecho |
-| 2 | PWA del repartidor sobre `/reparto/` | Implementada; falta verificación en dispositivos |
+| 2 | PWA del repartidor sobre `/reparto` | Implementada; falta verificación en dispositivos |
 | 2b | APK del repartidor | Requiere Firebase propio y autorización para desbloquearlo |
 | 3 | Comensal: AAB en Play Store y proyecto iOS | Cuentas, Firebase y firma |
 | 4 | Actualizaciones, push, privacidad y monitoreo | Fases anteriores |

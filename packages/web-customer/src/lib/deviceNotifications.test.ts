@@ -27,10 +27,12 @@ const ENDPOINT = 'https://push.example/dev-123';
 
 describe('revokeDevicePush', () => {
   let storage: Record<string, string>;
+  let randomCounter: number;
   const mockFetch = jest.fn();
 
   beforeEach(() => {
     storage = {};
+    randomCounter = 0;
     mockFetch.mockReset();
     (global as any).fetch = mockFetch;
     (global as any).window = {
@@ -42,14 +44,37 @@ describe('revokeDevicePush', () => {
         removeItem: (key: string) => {
           delete storage[key];
         },
+        key: (index: number) => Object.keys(storage)[index] ?? null,
+        get length() {
+          return Object.keys(storage).length;
+        },
+      },
+      crypto: {
+        getRandomValues: (bytes: Uint8Array) => {
+          randomCounter += 1;
+          for (let i = 0; i < bytes.length; i += 1) {
+            bytes[i] = (randomCounter * 31 + i) & 0xff;
+          }
+          return bytes;
+        },
       },
     };
+    Object.defineProperty(global, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: (_name: string, _options: unknown, callback: () => unknown) =>
+            Promise.resolve(callback()),
+        },
+      },
+    });
     clearPendingDeviceUnpair();
   });
 
   afterEach(() => {
     delete (global as any).window;
     delete (global as any).fetch;
+    Reflect.deleteProperty(global, 'navigator');
   });
 
   it('sin identificadores no llama a la red', async () => {
@@ -167,7 +192,13 @@ describe('revokeDevicePush', () => {
     expect(result).toEqual({ attempted: true, success: false });
     expect(readPendingDeviceUnpair()).toEqual({ fcmToken: FCM });
     // La cola jamás debe contener la sesión ni usuarios: solo ids del dispositivo.
-    expect(storage['sadel.pending_device_unpair']).not.toContain(JWT);
+    const queuedKeys = Object.keys(storage).filter((key) =>
+      key.startsWith('sadel.pending_device_unpair'),
+    );
+    expect(queuedKeys).toHaveLength(2);
+    for (const key of queuedKeys) {
+      expect(storage[key]).not.toContain(JWT);
+    }
     mockFetch.mockReset();
     mockFetch.mockResolvedValue({ ok: true });
     expect(await flushPendingDeviceUnpair(API)).toBe(true);

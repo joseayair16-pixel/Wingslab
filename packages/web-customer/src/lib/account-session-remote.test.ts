@@ -56,17 +56,33 @@ test('refresh y logout se serializan y se revoca el token rotado', async () => {
 });
 
 test('publica el access token después del refresh y no vuelve a escribir fuera del bloqueo', async () => {
-  const writes: Array<[string, string]> = [];
+  const writes: Array<[string, string, boolean]> = [];
+  let lockDepth = 0;
+  const locks = (globalThis as any).navigator.locks;
+  const request = locks.request;
+  locks.request = (name: string, fn: () => Promise<unknown>) =>
+    request(name, async () => {
+      lockDepth += 1;
+      try {
+        return await fn();
+      } finally {
+        lockDepth -= 1;
+      }
+    });
   const storage = window.localStorage;
   const setItem = storage.setItem.bind(storage);
   storage.setItem = (name: string, value: string) => {
-    writes.push([name, value]);
+    writes.push([name, value, lockDepth > 0]);
     setItem(name, value);
   };
   jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200,
     json: async () => ({ success: true, data: { token: 'new', refreshToken: 'rotated' } }) } as Response);
   expect(await refreshStoredSessionForSocket({ apiBase: api, storageKey: key })).toEqual({ ok: true, token: 'new' });
-  expect(writes).toEqual([[`${key}.refreshToken`, 'rotated'], [`${key}.token`, 'new']]);
+  expect(writes).toEqual([
+    [`${key}.refreshOperation`, expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), true],
+    [`${key}.refreshToken`, 'rotated', true],
+    [`${key}.token`, 'new', true],
+  ]);
 });
 
 test('sin Web Locks falla de forma segura sin revocar ni borrar credenciales', async () => {

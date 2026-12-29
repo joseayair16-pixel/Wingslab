@@ -65,3 +65,13 @@ test('customer CSP always allows the Mercado Pago card SDK, device script and ch
   assert.match(customerPolicy, /frame-src[^;]*https:\/\/www\.mercadopago\.com\.mx/);
   assert.doesNotMatch(restaurantPolicy, /mercadopago\.com\/v2\/security\.js/);
 });
+
+test('service workers are never cached by CDN in either frontend', async () => {
+  for (const role of ['customer', 'restaurant']) {
+    const entries = await withFrontendEnvironment('production', () => frontendConfig(role).headers());
+    const sw = entries.find(entry => entry.source === '/sw.js');
+    assert.ok(sw, `${role} must define headers for /sw.js`);
+    const cacheControl = sw.headers.find(header => header.key === 'Cache-Control');
+    assert.equal(cacheControl?.value, 'no-cache, no-store, must-revalidate');
+  }
+});

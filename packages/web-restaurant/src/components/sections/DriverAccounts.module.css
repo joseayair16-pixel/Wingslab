@@ -98,17 +98,52 @@
 .successContent p { margin: 0; font-size: 15px; font-weight: 750; }
 .modalForm { --da-surface: var(--wl-admin-surface, #fff); --da-soft: var(--wl-admin-muted, #faf9f8); --da-border: var(--wl-admin-border, #e8e3e1); --da-text: var(--wl-admin-text, #272220); --da-muted: var(--wl-admin-secondary, #706967); display: grid; gap: 18px; padding: 22px; }
 .modalHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.detailSummary, .history { padding: 14px; border: 1px solid var(--da-border); border-radius: 13px; background: var(--da-soft); font-size: 12px; line-height: 1.5; }
-.detailSummary p, .history p { margin: 0; }
+.detailSummary { padding: 14px; border: 1px solid var(--da-border); border-radius: 13px; background: var(--da-soft); font-size: 12px; line-height: 1.5; }
+.detailSummary p { margin: 0; }
 .detailSummary p + p { margin-top: 5px; }
-.history strong { font-size: 13px; }
-.history p { margin-top: 4px; color: var(--da-muted); }
-.historyList { list-style: none; margin: 12px 0; padding: 0; }
-.historyList li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 9px 0; border-top: 1px solid var(--da-border); }
-.historyList time { color: var(--da-muted); }
-.history button { margin-top: 10px; }
+.historyOpenButton { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 12px 14px; border: 1px solid var(--da-border); border-radius: 14px; background: var(--da-soft); color: var(--da-text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s, transform .12s; }
+.historyOpenButton:hover { border-color: #d9b4b2; background: var(--da-surface); box-shadow: 0 4px 14px rgb(39 22 14 / .06); }
+.historyOpenButton:active { transform: scale(.985); }
+.historyOpenButton > svg { flex: none; color: var(--da-muted); }
+.historyOpenIcon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px; background: #fff4df; color: #a16207; }
+.historyOpenText { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.historyOpenText strong { font-size: 13px; font-weight: 800; line-height: 1.3; }
+.historyOpenText small { color: var(--da-muted); font-size: 11px; font-weight: 500; line-height: 1.35; }
 .closeButton { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 1px solid var(--da-border); border-radius: 11px; background: var(--da-surface); color: inherit; cursor: pointer; }
 .closeButton:hover { background: var(--da-soft); }
+
+.historyModal { --da-border: var(--wl-admin-border, #e8e3e1); --da-text: var(--wl-admin-text, #272220); --da-muted: var(--wl-admin-secondary, #706967); width: min(520px, calc(100% - 32px)); max-height: min(660px, calc(100dvh - 48px)); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--da-border); border-radius: 22px; background: var(--wl-admin-surface, #fff); color: var(--da-text); box-shadow: 0 24px 80px rgb(0 0 0 / .28); }
+.historyModal[open] { display: flex; flex-direction: column; animation: historyModalIn .2s ease-out; }
+.historyModal::backdrop { background: rgb(0 0 0 / .55); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.historySheet { display: flex; flex-direction: column; flex: 1; min-height: 0; max-height: inherit; }
+.historyHandle { display: none; }
+.historyModalHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: none; padding: 18px 18px 14px; border-bottom: 1px solid var(--da-border); background: linear-gradient(180deg, color-mix(in srgb, var(--wl-admin-surface, #fff), var(--wl-admin-muted, #f5f5f5) 38%), var(--wl-admin-surface, #fff)); }
+.historyModalTitle { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.historyModalIcon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: #fff4df; color: #a16207; }
+.historyModalTitle > div { min-width: 0; }
+.historyModalTitle h4 { margin: 0; font-size: 16px; font-weight: 850; letter-spacing: -.02em; line-height: 1.25; }
+.historyModalTitle p { margin: 2px 0 0; overflow: hidden; color: var(--da-muted); font-size: 11.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.historyModalBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 4px 18px; background: var(--wl-admin-surface, #fff); }
+.historyItems { list-style: none; margin: 0; padding: 0; }
+.historyItem { display: flex; align-items: center; gap: 11px; padding: 12px 2px; border-bottom: 1px solid var(--da-border); }
+.historyItem:last-child { border-bottom: 0; }
+.historyItemIcon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: #eaf7ef; color: #1b7a45; }
+.historyItemInfo { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; flex: 1; min-width: 0; }
+.historyItemInfo strong { font-size: 13px; font-weight: 750; line-height: 1.3; }
+.historyItemInfo time { color: var(--da-muted); font-size: 11.5px; line-height: 1.35; font-variant-numeric: tabular-nums; text-align: right; }
+.historyState { display: grid; justify-items: center; gap: 8px; padding: 44px 12px; color: var(--da-muted); font-size: 12px; line-height: 1.45; text-align: center; }
+.historyState p { margin: 0; }
+.historyState strong { color: var(--da-text); font-size: 13.5px; font-weight: 800; }
+.historyState .error { width: 100%; text-align: left; }
+.historyStateIcon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: var(--wl-admin-muted, #f5f5f5); color: var(--da-muted); }
+.historySpinner { width: 26px; height: 26px; border: 2.5px solid var(--da-border); border-top-color: #bb0a0e; border-radius: 50%; animation: historySpin .7s linear infinite; }
+.historyModalFooter { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; padding: 12px 18px 14px; border-top: 1px solid var(--da-border); background: linear-gradient(180deg, var(--wl-admin-muted, #f5f5f5), var(--wl-admin-surface, #fff)); }
+.historyPageInfo { color: var(--da-muted); font-size: 11.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; }
+.historyPager { display: flex; gap: 8px; }
+.historyPager button { min-height: 38px; padding: 8px 12px; }
+@keyframes historyModalIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes historySheetIn { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: none; } }
+@keyframes historySpin { to { transform: rotate(360deg); } }
 .loading { margin: 0; color: var(--da-muted); font-size: 12px; }
 .list { display: grid; gap: 10px; }
 .list:empty { display: none; }
@@ -162,6 +197,11 @@
 :global(html.dark) .availBusy { background: #1e2b3f; color: #9ec3f2; }
 :global(html.dark) .availOffline { background: #383638; color: #d3cdca; }
 :global(html.dark) .closeButton:hover { background: var(--wl-admin-muted, #222225); }
+:global(html.dark) .historyOpenIcon,
+:global(html.dark) .historyModalIcon { background: #3c3220; color: #f0c674; }
+:global(html.dark) .historyOpenButton:hover { border-color: #6a4a47; background: #1c181a; box-shadow: 0 4px 14px rgb(0 0 0 / .2); }
+:global(html.dark) .historyItemIcon { background: #1f3a2b; color: #8fd6a8; }
+:global(html.dark) .historyModal::backdrop { background: rgb(0 0 0 / .65); }
 
 @media (max-width: 900px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -188,9 +228,28 @@
   .insightIcon { width: 26px; height: 26px; border-radius: 8px; }
   .formFooter .primaryButton { width: 100%; }
 }
+@media (max-width: 640px) {
+  .historyModal { inset: auto 0 0 0; width: 100%; max-width: 100%; max-height: 86dvh; margin: 0; border-width: 1px 0 0; border-radius: 24px 24px 0 0; box-shadow: 0 -18px 50px rgb(0 0 0 / .28); }
+  .historyModal[open] { animation: historySheetIn .24s cubic-bezier(.2, .9, .3, 1); }
+  .historySheet { max-height: 86dvh; }
+  .historyHandle { display: block; flex: none; width: 38px; height: 4px; margin: 9px auto 0; border-radius: 999px; background: var(--da-border); }
+  .historyModalHeader { padding: 13px 18px 12px; }
+  .historyModalBody { padding: 4px 16px 6px; }
+  .historyModalFooter { padding: 11px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .historyPager button { min-width: 96px; min-height: 44px; }
+  .historyPageInfo { font-size: 11px; }
+}
+@media (max-width: 380px) {
+  .historyModalFooter { align-items: stretch; flex-direction: column; }
+  .historyPageInfo { text-align: center; }
+  .historyPager { display: grid; grid-template-columns: 1fr 1fr; }
+  .historyItemInfo { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .historyItemInfo time { text-align: left; }
+}
 @media (max-width: 420px) {
   .insights { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .field input, .primaryButton, .secondaryButton, .dangerButton, .driver { transition: none; }
+  .field input, .primaryButton, .secondaryButton, .dangerButton, .driver, .historyOpenButton { transition: none; }
+  .historyModal[open] { animation: none; }
 }

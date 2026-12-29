@@ -36,7 +36,8 @@ export function useReassignCapability(apiBase: string, token: string, restaurant
     if (enabled && token) void load();
     const onVisible = () => { if (document.visibilityState === 'visible' && enabled && token && !recovery.current) void load(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { sequence.current++; document.removeEventListener('visibilitychange', onVisible); };
+    const sequenceRef = sequence;
+    return () => { sequenceRef.current++; document.removeEventListener('visibilitychange', onVisible); };
   }, [load, enabled, token]);
   return { enabled: enabled && result.scope === scope && result.enabled && !unavailable && !recovering, unavailable, recovering, refreshAfterConflict, markUnavailable: () => { invalidate(); setUnavailable(true); } };
 }

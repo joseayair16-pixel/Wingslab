@@ -3,7 +3,10 @@ import {
   actOnDriverDelivery, claimDriverDelivery, claimAvailableDriverDelivery, DriverDeliveryError, getDriverDelivery, getDriverDeliveryHistorySummary, listAvailableDriverDeliveries, listDriverDeliveries, listDriverDeliveryHistory,
 } from './driver-delivery-account';
 
-jest.mock('@sadel/shared', () => ({ getWingslabApiUrl: () => 'https://api.example.test/api' }));
+jest.mock('@sadel/shared', () => ({
+  getWingslabApiUrl: () => 'https://api.example.test/api',
+  hasRecentUserActivity: () => false,
+}));
 
 const session = { token: 'session-test', expiresAt: Date.now() + 3_600_000 };
 const qr = 'q'.repeat(43);
@@ -61,7 +64,7 @@ describe('cliente aislado de reparto por cuenta', () => {
     await expect(listDriverDeliveryHistory(session, '')).rejects.toMatchObject({ kind: 'invalid-input' });
   });
   it('no borra ni reintenta una acción cuando otra pestaña renovó durante un 401', async () => {
-    const current = { token: 'old', expiresAt: Date.now() + 120000, refreshToken: 'A'.repeat(43),
+    const current = { token: 'old', expiresAt: Date.now() + 3600000, refreshToken: 'A'.repeat(43),
       refreshExpiresAt: Date.now() + 3600000, sessionKey: 'family' };
     let value = JSON.stringify(current);
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -75,6 +78,7 @@ describe('cliente aislado de reparto por cuenta', () => {
       await expect(actOnDriverDelivery(current, 'o', { action: 'start' })).rejects.toMatchObject({ kind: 'network' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(JSON.parse(value).token).toBe('new');
+      expect(JSON.parse(value).refreshToken).toBe(current.refreshToken);
     } finally { Reflect.deleteProperty(globalThis, 'localStorage'); }
   });
   it('conserva nombre y pago sin exponer datos adicionales y reclama por ID', async () => {

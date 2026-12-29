@@ -9,6 +9,7 @@
 import {
   ApiRequestError,
   clearStoredSession,
+  forceSessionExpired,
   handleSocketUnauthorized,
   isSessionInvalidError,
   persistStoredSession,
@@ -110,6 +111,9 @@ function wireDefaultConfig(spies: { refreshed: Array<{ t: string; r: string }>; 
     },
     onRefreshFailed: () => {
       spies.failed += 1;
+      // Igual que SessionRefreshBootstrap en producción: el default config
+      // propaga el fallo definitivo al cierre global de sesión.
+      forceSessionExpired();
     },
   });
 }

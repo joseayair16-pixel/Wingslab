@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v33';
+const CACHE_NAME = 'wingslab-customer-v34';
 
 // El worker puede registrarse con alcance `/` (comensal) o `/reparto/`
 // (PWA de reparto en su origen dedicado). El arranque offline debe ser el de
