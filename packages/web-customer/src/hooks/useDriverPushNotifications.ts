@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DriverAuthError, ensureDriverSession, readDriverSession, sameDriverSession } from '../lib/driver-session';
 
 const API_URL = '/api';
-const RECONCILE_TIMEOUT_MS = 6000;
+const RECONCILE_TIMEOUT_MS = 15000;
 
 type NotificationPermissionState = 'default' | 'granted' | 'denied';
 

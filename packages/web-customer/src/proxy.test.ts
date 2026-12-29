@@ -51,6 +51,13 @@ describe('dedicated driver origin redirect', () => {
     expect(response.headers.get('location')).toBe('https://api.example.test/reparto/ver/token?x=1');
   });
 
+  it('keeps the canonical /reparto entry without trailing slash', () => {
+    const request = new NextRequest('https://customer.example.test/reparto');
+    const response = proxy(request);
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toBe('https://api.example.test/reparto');
+  });
+
   it('allows the backend internal proxy to render the original driver page', () => {
     const request = new NextRequest('https://customer.example.test/reparto/ver/token', {
       headers: { 'x-wingslab-driver-proxy': '1' },

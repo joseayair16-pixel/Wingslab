@@ -31,8 +31,10 @@ export function proxy(request: NextRequest) {
     const driverOrigin = process.env.NEXT_PUBLIC_DRIVER_URL;
     const environment = process.env.NEXT_PUBLIC_WINGSLAB_ENVIRONMENT;
     if (environment !== 'local' && driverOrigin && request.nextUrl.origin !== driverOrigin) {
-      const pathname = request.nextUrl.pathname === '/reparto' ? '/reparto/' : request.nextUrl.pathname;
-      const destination = new URL(`${pathname}${request.nextUrl.search}`, driverOrigin);
+      const destination = new URL(
+        `${request.nextUrl.pathname}${request.nextUrl.search}`,
+        driverOrigin,
+      );
       return NextResponse.redirect(destination, 307);
     }
   }

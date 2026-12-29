@@ -37,14 +37,25 @@ export default function ServiceWorkerRegister() {
     navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
     // En el origen dedicado de reparto el mismo worker debe quedar acotado a
-    // `/reparto/`; así su alcance coincide con el manifest de RepartoWL y no
-    // interfiere con el resto del host.
+    // `/reparto` (ruta canónica sin barra final). Así controla `/reparto` y
+    // `/reparto/...`, coincide con el manifest de RepartoWL y no interfiere con
+    // el resto del host.
     const driverOrigin = process.env.NEXT_PUBLIC_DRIVER_URL;
     const isDedicatedDriverOrigin = Boolean(driverOrigin && window.location.origin === driverOrigin);
     const registerOptions: RegistrationOptions = { updateViaCache: 'none' };
-    if (isDedicatedDriverOrigin) registerOptions.scope = '/reparto/';
-    navigator.serviceWorker
-      .register('/sw.js', registerOptions)
+    if (isDedicatedDriverOrigin) registerOptions.scope = '/reparto';
+    const registerWorker = async (): Promise<ServiceWorkerRegistration> => {
+      if (isDedicatedDriverOrigin) {
+        // Limpia el registro antiguo con alcance `/reparto/` para que
+        // `navigator.serviceWorker.ready` use el alcance canónico.
+        const registrations = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        await Promise.all(registrations
+          .filter((item) => new URL(item.scope).pathname === '/reparto/')
+          .map((item) => item.unregister().catch(() => false)));
+      }
+      return navigator.serviceWorker.register('/sw.js', registerOptions);
+    };
+    void registerWorker()
       .then((reg) => {
         registration = reg;
         reg.addEventListener('updatefound', handleUpdateFound);

@@ -3,22 +3,23 @@ import type { MetadataRoute } from 'next';
 /**
  * Manifest de la PWA del repartidor.
  *
- * Se publica en `/reparto/manifest.webmanifest` con alcance `/reparto/` para
- * que sea una aplicación instalable distinta de la del comensal, que usa
- * `/manifest.webmanifest` con alcance `/`. Ambas conviven en el mismo origen.
+ * Se publica en `/reparto/manifest.webmanifest` con alcance `/reparto` para
+ * que sea una aplicación instalable distinta de la del comensal. La ruta
+ * canónica de entrada es `/reparto` (Next elimina la barra final), por lo que
+ * el alcance debe coincidir sin barra para controlar también `/reparto/...`.
  *
  * No crea cuentas ni cambia el reparto: la interfaz sigue siendo un enlace con
  * token en `/reparto/ver/[token]`.
  */
 export const driverManifest: MetadataRoute.Manifest = {
-  id: '/reparto/',
+  id: '/reparto',
   name: 'RepartoWL',
   short_name: 'RepartoWL',
   description:
     'Consulta tus repartos asignados, confirma recogida, sigue la ruta y registra la entrega.',
   lang: 'es-MX',
-  start_url: '/reparto/',
-  scope: '/reparto/',
+  start_url: '/reparto',
+  scope: '/reparto',
   display: 'standalone',
   background_color: '#f20d12',
   theme_color: '#ffffff',

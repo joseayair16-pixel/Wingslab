@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wingslab-customer-v32';
+const CACHE_NAME = 'wingslab-customer-v33';
 
 // El worker puede registrarse con alcance `/` (comensal) o `/reparto/`
 // (PWA de reparto en su origen dedicado). El arranque offline debe ser el de
@@ -11,13 +11,13 @@ const IS_DRIVER_SCOPE = (function () {
     return false;
   }
 })();
-const HOME_PATH = IS_DRIVER_SCOPE ? '/reparto/' : '/';
+const HOME_PATH = IS_DRIVER_SCOPE ? '/reparto' : '/';
 
 // App shell mínimo para que la PWA instalada abra aunque no haya red
 // (la navegación sigue siendo network-first; esto solo garantiza un arranque offline).
 const PRECACHE_URLS = IS_DRIVER_SCOPE
   ? [
-    '/reparto/',
+    '/reparto',
     '/reparto/manifest.webmanifest',
     '/app-icon-192.png',
     '/app-icon-512.png',
@@ -148,7 +148,7 @@ self.addEventListener('notificationclick', function (event) {
   let urlToOpen = self.location.origin + HOME_PATH;
   try {
     const target = new URL(relativePath, self.location.origin);
-    if (IS_DRIVER_SCOPE && target.pathname === '/reparto') target.pathname = '/reparto/';
+    if (IS_DRIVER_SCOPE && target.pathname === '/reparto/') target.pathname = '/reparto';
     if (target.origin === self.location.origin && target.protocol === new URL(self.location.origin).protocol) urlToOpen = target.href;
   } catch {}
 
@@ -556,8 +556,9 @@ self.addEventListener('fetch', function (event) {
         return caches.match(event.request).then(function (cached) {
           if (cached) return cached;
           // La app del repartidor no debe caer en el inicio del comensal: si el
-          // destino no está cacheado, usa su propio arranque.
-          var fallbackUrl = requestUrl.pathname.indexOf('/reparto/') === 0 ? '/reparto/' : '/';
+          // destino no está cacheado, usa su propio arranque canónico.
+          var isDriverRoute = requestUrl.pathname === '/reparto' || requestUrl.pathname.indexOf('/reparto/') === 0;
+          var fallbackUrl = isDriverRoute ? '/reparto' : '/';
           return caches.match(fallbackUrl).then(function (fallback) { return fallback || Response.error(); });
         });
       })

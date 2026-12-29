@@ -150,7 +150,7 @@ test('customer worker leaves timestamped Next development assets to the browser'
   assert.equal(intercepted, false);
 });
 
-test('customer worker precaches the separate driver PWA shell and manifest', async () => {
+test('customer worker does not precache reparto routes in its own scope', async () => {
   const cached = [];
   const { install } = loadHandlers({ skipWaiting: () => {} }, {
     caches: {
@@ -163,16 +163,54 @@ test('customer worker precaches the separate driver PWA shell and manifest', asy
   install({ waitUntil: (promise) => { completed = promise; } });
   await completed;
 
-  assert.ok(cached.includes('/reparto/'));
-  assert.ok(cached.includes('/reparto/manifest.webmanifest'));
+  assert.ok(cached.includes('/'));
+  assert.ok(!cached.includes('/reparto'));
+  assert.ok(!cached.includes('/reparto/manifest.webmanifest'));
 });
 
-test('offline driver deep links fall back to the driver entry, not customer home', async () => {
+test('driver-scope worker precaches only its own PWA shell and manifest', async () => {
+  const cached = [];
+  const { install } = loadHandlers({
+    registration: { scope: 'https://customer.wingslab.example/reparto' },
+    skipWaiting: () => {},
+  }, {
+    caches: {
+      open: async () => ({
+        add: async (url) => { cached.push(url); },
+      }),
+    },
+  });
+  let completed;
+  install({ waitUntil: (promise) => { completed = promise; } });
+  await completed;
+
+  assert.ok(cached.includes('/reparto'));
+  assert.ok(cached.includes('/reparto/manifest.webmanifest'));
+  assert.ok(!cached.includes('/'));
+});
+
+test('customer-scope worker leaves reparto navigations to the browser redirect', () => {
+  const { fetch: fetchHandler } = loadHandlers();
+  let intercepted = false;
+  fetchHandler({
+    request: {
+      url: 'https://customer.wingslab.example/reparto/ver/valid-delivery-token',
+      method: 'GET',
+      mode: 'navigate',
+    },
+    respondWith: () => { intercepted = true; },
+  });
+  assert.equal(intercepted, false);
+});
+
+test('offline driver deep links fall back to the canonical driver entry, not customer home', async () => {
   const driverEntry = new Response('driver-entry');
-  const { fetch: fetchHandler } = loadHandlers({}, {
+  const { fetch: fetchHandler } = loadHandlers({
+    registration: { scope: 'https://customer.wingslab.example/reparto' },
+  }, {
     fetch: async () => { throw new Error('offline'); },
     caches: {
-      match: async (url) => (url === '/reparto/' ? driverEntry : null),
+      match: async (url) => (url === '/reparto' ? driverEntry : null),
     },
   });
   let responsePromise;

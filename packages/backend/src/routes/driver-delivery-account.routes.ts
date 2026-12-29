@@ -250,7 +250,7 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
           requireInteraction: true,
           tag: `delivery-assignment-${params.data.id}`,
           nativeRing: false,
-          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto/' },
+          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto' },
         }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
       }
       return reply.send({ success: true, data: { orderId: result.orderId } });
@@ -287,7 +287,7 @@ export async function registerDriverDeliveryAccountRoutes(fastify: FastifyInstan
           requireInteraction: true,
           tag: `delivery-assignment-${params.data.id}`,
           nativeRing: false,
-          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto/' },
+          data: { orderId: params.data.id, event: 'delivery:assigned', url: '/reparto' },
         }).catch(() => request.log.warn('No se pudo enviar el aviso de reparto'));
       }
       return reply.send({ success: true, data: { orderId: result.orderId, claimVersion: result.claimVersion } });
