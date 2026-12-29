@@ -173,9 +173,9 @@ export function registerDriverWebProxyRoutes(
   for (const url of EXACT_ASSETS) {
     app.get(url, routeOptions, handler);
   }
-  for (const url of ['/reparto/*', '/_next/*', '/sounds/*']) {
-    app.get(url, routeOptions, handler);
-  }
+  // Catch-all acotado por `resolveDriverWebProxyTarget`; solo reenvía rutas
+  // de reparto, `_next`, sonidos y recursos estáticos con extensión conocida.
+  app.get('/*', routeOptions, handler);
 }
 
 export function registerDriverWebRoutes(app: FastifyInstance): void {
