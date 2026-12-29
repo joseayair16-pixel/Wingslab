@@ -128,7 +128,7 @@ export default memo(function RatingModal({
             {isPickup ? '¡Pedido recogido!' : '¡Tu pedido ha llegado!'}
           </h3>
           <p id="rating-thanks" className="mt-1 text-sm text-neutral-500 dark:text-zinc-400">
-            Gracias por elegir WingsLab.
+            Gracias por elegir wingslab.
           </p>
         </div>
 
