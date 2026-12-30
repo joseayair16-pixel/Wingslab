@@ -257,13 +257,9 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           redeemed: card.redemptionState === 'COMPLETED',
           reserved: card.redemptionState === 'RESERVED',
         }));
-        // While a reward is still available or reserved, keep showing the
-        // completed card that earned it instead of an empty new cycle.
-        const displayCard = live.open
-          ?? live.available[0]
-          ?? completedCards.find((card: any) => card.redemptionState === 'RESERVED')
-          ?? null;
-        // Show the terms of the card that actually holds/earns the next reward.
+        // Completed cards live in history; the main card always represents the
+        // open cycle (or a fresh 0/goal card if the next one has not started).
+        const displayCard = live.open ?? null;
         const rewardProgram = displayCard ?? live.program ?? currentProgram;
         const rewardProductPromise = rewardProgram.rewardKind === 'PRODUCT' && rewardProgram.rewardProductId
           ? prisma.product.findFirst({ where: { id: rewardProgram.rewardProductId, restaurantId: RESTAURANT_ID, deleted: false }, select: { image: true } })
@@ -282,15 +278,10 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
         const programGoal = displayCard?.goal ?? live.program.stampGoal;
         const openStamps = Math.min(programGoal, displayCard?.stamps ?? 0);
         const terms = displayCard?.terms ?? live.program.stampTerms;
-        const cardState = displayCard
-          ? displayCard.state === 'COMPLETED'
-            ? displayCard.redemptionState === 'RESERVED' ? 'reserved' : 'completed'
-            : 'open'
-          : 'new';
         return reply.send({ success: true, data: {
           enabled: live.program.enabled, redemptionEnabled: true,
           stamps: openStamps, stampGoal: programGoal,
-          cardState,
+          cardState: displayCard ? 'open' : 'new',
           cardSequence: displayCard?.sequence ?? null,
           stampDetails: stampRecords.slice(0, openStamps).map(stamp => ({
             id: stamp.id, source: stamp.source, earnedAt: stamp.earnedAt,

@@ -786,11 +786,9 @@ export default function CustomerAccount() {
                 <span style={{ width: `${Math.min(100, (loyalty.stamps / Math.max(1, loyalty.stampGoal)) * 100)}%` }} />
               </div>
               <p className="wl-loyalty-progress-copy">
-                {loyalty.cardState === 'reserved'
-                  ? 'Recompensa en uso en un pedido en curso'
-                  : loyalty.cardState === 'completed' || loyalty.stamps >= loyalty.stampGoal
-                    ? `${loyalty.cardSequence ? `Tarjeta #${loyalty.cardSequence} completada. ` : ''}Recompensa disponible para tu próxima compra`
-                    : `Faltan ${loyalty.stampGoal - loyalty.stamps} ${loyalty.stampGoal - loyalty.stamps === 1 ? 'sello' : 'sellos'} para tu recompensa`}
+                {loyalty.stamps >= loyalty.stampGoal
+                  ? 'Recompensa disponible'
+                  : `Faltan ${loyalty.stampGoal - loyalty.stamps} ${loyalty.stampGoal - loyalty.stamps === 1 ? 'sello' : 'sellos'} para tu ${Array.isArray(loyalty.history) && loyalty.history.length > 0 ? 'próxima ' : ''}recompensa`}
               </p>
             </div>
 
