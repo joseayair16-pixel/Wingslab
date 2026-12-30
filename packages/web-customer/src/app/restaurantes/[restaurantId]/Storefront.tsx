@@ -2468,6 +2468,9 @@ export default function RestaurantPage({
         if (process.env.NODE_ENV !== 'production') {
           console.log(`[Socket.io] [Restaurante] Evento recibido: "${eventName}"`, payload);
         }
+        if (eventName === 'order:delivered' || eventName === 'order:completed' || eventName === 'order:picked-up' || eventName === 'order:cancelled' || eventName === 'order:rejected') {
+          setLoyaltyRevision(value => value + 1);
+        }
 
         if (eventName === 'order:driver-location') {
           if (trackingOrderIdRef.current === payload.orderId && Number.isFinite(payload.latitude) && Number.isFinite(payload.longitude) && Math.abs(payload.latitude) <= 90 && Math.abs(payload.longitude) <= 180) {
@@ -3187,6 +3190,7 @@ export default function RestaurantPage({
       ? Math.round(effectiveSubtotal * restaurant.promoMinOrderPercent / 100 * 100) / 100
       : 0;
   const [loyaltyQuote, setLoyaltyQuote] = useState<{ source: string; version: number; eligible: boolean; eligibility?: 'earned' | 'completing'; cardId?: string; discountCents?: number; gift?: { id: string; name: string } | null; rewardDescription?: string; reason?: string } | null>(null);
+  const [loyaltyRevision, setLoyaltyRevision] = useState(0);
   const loyaltyQuoteVersion = useRef(0);
   const [selectedLoyaltyCard, setSelectedLoyaltyCard] = useState<string | null>(null);
   const [loyaltyReviewRequired, setLoyaltyReviewRequired] = useState(false);
@@ -3198,7 +3202,18 @@ export default function RestaurantPage({
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [loyaltyQuoteFailed, setLoyaltyQuoteFailed] = useState(false);
   const loyaltyKey = JSON.stringify({ subtotalCents: Math.round(effectiveSubtotal * 100), productIds: Array.from(new Set(cart.map(item => item.productId))), otherPromotion: couponDiscount > 0 || minOrderDiscount > 0 || discountAmount > 0 || (fulfillmentType !== 'PICKUP' && restaurant?.promoFreeDeliveryThreshold != null && effectiveSubtotal >= restaurant.promoFreeDeliveryThreshold) });
-  const loyaltySource = JSON.stringify([sessionUser?.id ?? null, token, loyaltyKey]);
+  const loyaltySource = JSON.stringify([sessionUser?.id ?? null, token, loyaltyKey, loyaltyRevision]);
+  // The card progress can change while the cart stays untouched (a previous
+  // order is delivered or an in-person stamp is added). Refresh the quote when
+  // the customer returns, when an order finishes, or before opening the cart.
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') setLoyaltyRevision(value => value + 1); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+  useEffect(() => {
+    if (isCartOpen) setLoyaltyRevision(value => value + 1);
+  }, [isCartOpen]);
   useEffect(() => {
     if (!token || !sessionUser?.id || !cart.length) { setLoyaltyQuote(null); setLoyaltyLoading(false); setLoyaltyQuoteFailed(false); return; }
     let active = true;

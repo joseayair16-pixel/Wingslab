@@ -37,7 +37,7 @@ export function LoyaltyCardModal({ onClose }: { onClose: () => void }) {
       {!card.enabled && <p role="status">Programa en pausa. Tus sellos y premios se conservan.</p>}
       {card.enabled && <button type="button" className="wl-loyalty-qr-trigger" onClick={() => setShowQr(true)}><QrCode aria-hidden="true"/><span><strong>Mostrar QR en caja</strong><small>Recibe un sello por tu compra en el local</small></span></button>}
       <LoyaltyCard logoUrl={card.brand?.logo || logo.src} fallbackLogoUrl={logo.src} name={card.brand?.name} logoOnDark={!card.brand?.logo} goal={goal} stamps={card.stamps} reward={card.rewardDescription} terms={card.stampTerms} />
-      <div className="wl-reward-summary"><Gift aria-hidden="true" /><div><span className="wl-kicker">Tu recompensa</span><h3>{card.rewardDescription || 'Consulta la recompensa con el restaurante'}</h3><p>Completa {goal} compras para alcanzar la meta.</p></div></div>
+      <div className="wl-reward-summary"><Gift aria-hidden="true" /><div><span className="wl-kicker">Tu recompensa</span><h3>{card.rewardDescription || 'Consulta la recompensa con el restaurante'}</h3><p>{card.stamps >= goal ? '¡Tarjeta completada! Tu recompensa está guardada.' : `Completa ${goal} compras para alcanzar la meta.`}</p></div></div>
       <div className="wl-card-explanation" aria-labelledby="loyalty-modal-how-title">
         <h3 id="loyalty-modal-how-title">Cómo funciona</h3>
         <ol className="wl-card-explanation-steps">

@@ -37,13 +37,13 @@ export type LoyaltyOfferLineProps = OfferDetails & {
 
 function statusCopy(status: LoyaltyOfferStatus): string {
   return status === 'earned'
-    ? 'Ya ganaste esta recompensa.'
-    : 'Puedes incluir esta recompensa en el pedido que completará tu tarjeta.';
+    ? 'Ya ganaste esta recompensa. Puedes aplicarla ahora o guardarla para después.'
+    : 'Este pedido completa tu tarjeta. Puedes aplicar tu recompensa ahora o guardarla para después.';
 }
 
 function lineStatusCopy(status: LoyaltyOfferStatus, applied: boolean): string {
   if (applied) return 'En este pedido';
-  return status === 'earned' ? 'Disponible' : 'Completa tu pedido';
+  return status === 'earned' ? 'Disponible' : 'Disponible en esta compra';
 }
 
 function RewardIcon({ type }: { type: LoyaltyOfferReward['type'] }) {
@@ -80,7 +80,7 @@ export function LoyaltyOfferModal({ open, reward, status, disabled = false, onAp
         <button type="button" className={styles.close} aria-label="Cerrar" onClick={onClose}><X aria-hidden="true" /></button>
         <span className={styles.heroIcon}><RewardIcon type={reward.type} /></span>
         <p className={styles.eyebrow}>Tu recompensa</p>
-        <h2 id={titleId}>{status === 'earned' ? (reward.type === 'gift' ? 'Tienes un regalo' : 'Tienes un descuento') : 'Tu próxima compra tiene premio'}</h2>
+        <h2 id={titleId}>{status === 'earned' ? (reward.type === 'gift' ? 'Tienes un regalo' : 'Tienes un descuento') : 'Este pedido tiene premio'}</h2>
         <p id={descriptionId}>{statusCopy(status)}</p>
         <div className={styles.reward}>
           <span className={styles.rewardIcon}><RewardIcon type={reward.type} /></span>
@@ -90,7 +90,7 @@ export function LoyaltyOfferModal({ open, reward, status, disabled = false, onAp
         <p className={styles.notice}><Info aria-hidden="true" /><span>Se reserva al confirmar el pedido y vuelve a estar disponible si se cancela o rechaza. No se combina con promociones.</span></p>
         <div className={styles.actions}>
           <button type="button" className={styles.primary} disabled={disabled} onClick={onApply}><Gift aria-hidden="true" /> Aplicar recompensa <ArrowRight aria-hidden="true" /></button>
-          <button type="button" className={styles.secondary} onClick={onClose}>Ahora no</button>
+          <button type="button" className={styles.secondary} onClick={onClose}>Guardar para después</button>
         </div>
       </div>
     </dialog>

@@ -242,24 +242,7 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
       if (!customer) return reply.status(404).send({ success: false, error: { code: 'CUSTOMER_NOT_FOUND', message: 'No se encontró la cuenta.' } });
       const currentProgram = await getLoyaltyConfiguration();
       const live = currentProgram.redemptionReady ? await prisma.$transaction(tx => loyaltyState(tx, customer.id), { timeout: 30000 }) : null;
-      // Show the terms of the card that actually earns the next stamp. A
-      // completed card keeps its own reward in history.
-      const rewardProgram = live?.open ?? live?.program ?? currentProgram;
-      const rewardProductPromise = rewardProgram.rewardKind === 'PRODUCT' && rewardProgram.rewardProductId
-        ? prisma.product.findFirst({ where: { id: rewardProgram.rewardProductId, restaurantId: RESTAURANT_ID, deleted: false }, select: { image: true } })
-        : Promise.resolve(null);
       if (live) {
-        const [brand, rewardProduct, stampRecords] = await Promise.all([
-          prisma.restaurant.findUnique({ where: { id: RESTAURANT_ID }, select: { name: true, logo: true } }),
-          rewardProductPromise,
-          live.open ? prisma.loyaltyStamp.findMany({
-            where: { cardId: live.open.id, card: { customerId: customer.id, restaurantId: RESTAURANT_ID } },
-            orderBy: [{ earnedAt: 'asc' }, { id: 'asc' }],
-            select: { id: true, source: true, earnedAt: true,
-              order: { select: { customerId: true, restaurantId: true, orderReference: true, dailyCounter: true, status: true, totalAmount: true } },
-              visit: { select: { customerId: true, restaurantId: true, totalCents: true, amountCents: true, paymentMethod: true } } },
-          }) : Promise.resolve([]),
-        ]);
         const completedCards = live.list
           .filter((card: any) => card.state === 'COMPLETED')
           .sort((a: any, b: any) => b.sequence - a.sequence);
@@ -274,12 +257,41 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           redeemed: card.redemptionState === 'COMPLETED',
           reserved: card.redemptionState === 'RESERVED',
         }));
-        const programGoal = live.open?.goal ?? live.program.stampGoal;
-        const openStamps = Math.min(programGoal, live.open?.stamps ?? 0);
-        const terms = live.open?.terms ?? live.program.stampTerms;
+        // While a reward is still available or reserved, keep showing the
+        // completed card that earned it instead of an empty new cycle.
+        const displayCard = live.open
+          ?? live.available[0]
+          ?? completedCards.find((card: any) => card.redemptionState === 'RESERVED')
+          ?? null;
+        // Show the terms of the card that actually holds/earns the next reward.
+        const rewardProgram = displayCard ?? live.program ?? currentProgram;
+        const rewardProductPromise = rewardProgram.rewardKind === 'PRODUCT' && rewardProgram.rewardProductId
+          ? prisma.product.findFirst({ where: { id: rewardProgram.rewardProductId, restaurantId: RESTAURANT_ID, deleted: false }, select: { image: true } })
+          : Promise.resolve(null);
+        const [brand, rewardProduct, stampRecords] = await Promise.all([
+          prisma.restaurant.findUnique({ where: { id: RESTAURANT_ID }, select: { name: true, logo: true } }),
+          rewardProductPromise,
+          displayCard ? prisma.loyaltyStamp.findMany({
+            where: { cardId: displayCard.id, card: { customerId: customer.id, restaurantId: RESTAURANT_ID } },
+            orderBy: [{ earnedAt: 'asc' }, { id: 'asc' }],
+            select: { id: true, source: true, earnedAt: true,
+              order: { select: { customerId: true, restaurantId: true, orderReference: true, dailyCounter: true, status: true, totalAmount: true } },
+              visit: { select: { customerId: true, restaurantId: true, totalCents: true, amountCents: true, paymentMethod: true } } },
+          }) : Promise.resolve([]),
+        ]);
+        const programGoal = displayCard?.goal ?? live.program.stampGoal;
+        const openStamps = Math.min(programGoal, displayCard?.stamps ?? 0);
+        const terms = displayCard?.terms ?? live.program.stampTerms;
+        const cardState = displayCard
+          ? displayCard.state === 'COMPLETED'
+            ? displayCard.redemptionState === 'RESERVED' ? 'reserved' : 'completed'
+            : 'open'
+          : 'new';
         return reply.send({ success: true, data: {
           enabled: live.program.enabled, redemptionEnabled: true,
           stamps: openStamps, stampGoal: programGoal,
+          cardState,
+          cardSequence: displayCard?.sequence ?? null,
           stampDetails: stampRecords.slice(0, openStamps).map(stamp => ({
             id: stamp.id, source: stamp.source, earnedAt: stamp.earnedAt,
             order: stamp.order?.customerId === customer.id && stamp.order.restaurantId === RESTAURANT_ID
@@ -296,14 +308,17 @@ export async function registerCustomerRoutes(fastify: FastifyInstance): Promise<
           stampTerms: terms,
           availableRewards: live.available.length, reserved: live.reserved,
           eligibleForNextOrder: live.eligible, brand,
-          completedCount: history.filter((item: any) => item.redeemed).length,
+          completedCount: history.length,
           history,
         } });
       }
+      const legacyRewardProductPromise = currentProgram.rewardKind === 'PRODUCT' && currentProgram.rewardProductId
+        ? prisma.product.findFirst({ where: { id: currentProgram.rewardProductId, restaurantId: RESTAURANT_ID, deleted: false }, select: { image: true } })
+        : Promise.resolve(null);
       const [program, orders, rewardProduct] = await Promise.all([
         Promise.resolve(currentProgram),
         prisma.order.findMany({ where: { restaurantId: RESTAURANT_ID, customerId: customer.id, paymentStatus: 'COMPLETED', noShowReleasedAt: null, OR: [{ status: { in: ['DELIVERED', 'COMPLETED'] } }, { status: 'PICKED_UP', fulfillmentType: 'PICKUP' }] }, select: { id: true, totalAmount: true, createdAt: true }, orderBy: { createdAt: 'desc' } }),
-        rewardProductPromise,
+        legacyRewardProductPromise,
       ]);
       const points = program.enabled ? Math.floor(orders.reduce((sum, order) => sum + order.totalAmount, 0) / 100 * program.pointsPer100) : 0;
       const stamps = program.enabled && program.stampStartsAt ? orders.filter(order => order.createdAt >= new Date(program.stampStartsAt)).length : 0;

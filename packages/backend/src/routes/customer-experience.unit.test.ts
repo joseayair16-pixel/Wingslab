@@ -83,6 +83,30 @@ describe('WingsLab customer support and stamp card', () => {
     expect(response.json().data).toMatchObject({ rewardKind: 'PRODUCT', rewardProductImage: 'https://example.com/gift.png' });
     expect(product).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'gift', restaurantId: expect.any(String), deleted: false }), select: { image: true } }));
   });
+  it('keeps showing the completed card while its reward is available', async () => {
+    jest.spyOn(marketing, 'getLoyaltyConfiguration').mockResolvedValue({ enabled: true, redemptionReady: true } as never);
+    jest.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => fn(prisma) as never);
+    const completedCard = {
+      id: 'card-2', sequence: 2, goal: 6, stamps: 6, state: 'COMPLETED',
+      rewardKind: 'PRODUCT', rewardValue: null, rewardProductId: 'gift', rewardDescription: 'Malteada Tradicional de regalo', terms: '',
+      completedAt: new Date('2026-12-30T18:00:00Z'), redemptionState: null, reservedOrderId: null,
+    };
+    jest.spyOn(loyaltyRuntime, 'loyaltyState').mockResolvedValue({
+      program: { enabled: true, programVersion: 2, stampGoal: 6, rewardKind: 'PRODUCT', rewardProductId: 'gift', rewardValue: null, rewardDescription: 'Malteada Tradicional de regalo', stampTerms: '', stampStartsAt: null, redemptionReady: true },
+      list: [completedCard], reserved: false, available: [completedCard], open: undefined, next: completedCard, eligible: true,
+    } as never);
+    jest.spyOn(prisma.loyaltyStamp, 'findMany').mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: `stamp-${i}`, source: 'ONLINE', earnedAt: new Date('2026-12-30T18:00:00Z'), order: null, visit: null })) as never);
+    jest.spyOn(prisma.product, 'findFirst').mockResolvedValue({ image: 'https://example.com/gift.png' } as never);
+    const response = await app.inject({ url: '/customer/lealtad', headers: auth(UserRole.CUSTOMER) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toMatchObject({
+      stamps: 6, stampGoal: 6, cardState: 'completed', cardSequence: 2,
+      availableRewards: 1, completedCount: 1,
+      rewardDescription: 'Malteada Tradicional de regalo', rewardProductImage: 'https://example.com/gift.png',
+      history: [expect.objectContaining({ sequence: 2, stamps: 6, goal: 6, redeemed: false, reserved: false })],
+    });
+    expect(response.json().data.stampDetails).toHaveLength(6);
+  });
   it('only returns a verified order stamp for the authenticated customer when loyalty is enabled', async () => {
     jest.spyOn(marketing, 'getLoyaltyConfiguration').mockResolvedValue({ enabled: true } as never);
     const find = jest.spyOn(prisma.loyaltyStamp, 'findFirst').mockResolvedValue({
